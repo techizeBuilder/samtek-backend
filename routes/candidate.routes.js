@@ -15,6 +15,9 @@ import { authMiddleware } from "../middleware/auth.js";
 import { uploadResume } from "../utils/uploadResume.js";
 import { checkPermission, checkAnyPermission } from "../middleware/permissions.js";
 
+// Security row 4 (28 Nov 2026): a refused file (wrong type) answers 400 with the reason, not 500.
+const resumeOne = (req, res, next) => uploadResume.single("resume")(req, res, (err) => (err ? res.status(400).json({ success: false, message: err.message }) : next()));
+
 const CandidateRouter = Router();
 
 // Who may do what (2026-11-11): the same permissions the screens use, because a
@@ -27,17 +30,17 @@ const canAny = (features, action) => checkAnyPermission(features.map((f) => ["hr
  * POST /api/candidates/apply/:jobId
  * Stays above the login check below, so the website can reach it.
  */
-CandidateRouter.post("/apply/:jobId", uploadResume.single("resume"), applyToJob);
+CandidateRouter.post("/apply/:jobId", resumeOne, applyToJob);
 
 CandidateRouter.use(authMiddleware);
-CandidateRouter.post("/", authMiddleware, can("candidates", "add"), uploadResume.single("resume"), addCandidate);
+CandidateRouter.post("/", authMiddleware, can("candidates", "add"), resumeOne, addCandidate);
 CandidateRouter.get("/", authMiddleware, canAny(["candidates", "interviewPipeline"], "view"), getAllCandidates);
 CandidateRouter.get("/manager/interviews", authMiddleware, canAny(["interviewFeedback", "interviewPipeline"], "view"), getCandidatesForManager);
 CandidateRouter.put(
   "/:id",
   authMiddleware,
   can("candidates", "edit"),
-  uploadResume.single("resume"),
+  resumeOne,
   updateCandidate
 );
 CandidateRouter.patch("/:id/status", authMiddleware, canAny(["candidates", "interviewPipeline"], "edit"), updateCandidateStatus);

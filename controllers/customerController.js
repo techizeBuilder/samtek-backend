@@ -4,31 +4,17 @@ import Sale from '../models/Sale.js';
 import Order from '../models/Order.js';
 import OrderForm from '../models/OrderForm.js';
 import * as XLSX from 'xlsx';
-import multer from 'multer';
 import { body, validationResult, query } from 'express-validator';
 import notificationService from '../services/notificationService.js';
 import mongoose from 'mongoose';
 import { computeOrderFinancials } from '../utils/orderFinancials.js';
 
 
-// Configure multer for file upload
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
-  fileFilter: (req, file, cb) => {
-    const allowedMimes = [
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'application/vnd.ms-excel'
-    ];
-    if (allowedMimes.includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only Excel files (.xlsx, .xls) are allowed'), false);
-    }
-  }
-});
-
 // Validation rules for customer creation
+// Security S4 (30 Nov 2026): reads that covered every company are limited to the caller's (the Super Admin: all).
+const PLATFORM_ROLES = ['Super Admin', 'Superadmin'];
+const scopeOf = (req) => (PLATFORM_ROLES.includes(req.user?.role) || !req.user?.companyId ? {} : { companyId: new mongoose.Types.ObjectId(String(req.user.companyId)) });
+
 export const validateCustomer = [
   body('name')
     .trim()
@@ -175,6 +161,8 @@ export const getCustomers = [
           });
         }
         filter.companyId = new mongoose.Types.ObjectId(req.user.companyId);
+        // Security S9 (30 Nov 2026): a Sales Employee lists only the customers they are the sales contact of (as My Customers).
+        if (['Sales', 'Sales Employee'].includes(req.user.role)) filter.salesContact = new mongoose.Types.ObjectId(req.user._id);
         console.log('✅ Company filtering applied for role', req.user.role, ':', req.user.companyId);
       }
 
@@ -321,7 +309,9 @@ export const createCustomer = [
         // Auto-assign company from logged-in user
         companyId: req.user.companyId,
         // Auto-assign sales contact for Sales users
-        salesContact: req.user.role === 'Sales' ? req.user._id || req.user.id : req.body.salesContact || null
+        // S9 (30 Nov 2026): a Sales Employee's new customer is theirs (it was only for the old 'Sales' role, so their own
+        // new customers had no owner and never showed in My Customers).
+        salesContact: ['Sales', 'Sales Employee'].includes(req.user.role) ? req.user._id || req.user.id : req.body.salesContact || null
       };
 
       const customer = new Customer(customerData);
@@ -527,12 +517,13 @@ export const getCustomerStats = async (req, res) => {
       wholesalerCustomers,
       endUserCustomers
     ] = await Promise.all([
-      Customer.countDocuments(),
-      Customer.countDocuments({ active: 'Yes' }),
-      Customer.countDocuments({ category: 'Distributor' }),
-      Customer.countDocuments({ category: 'Retailer' }),
-      Customer.countDocuments({ category: 'Wholesaler' }),
-      Customer.countDocuments({ category: 'End User' })
+      // Security S4 (30 Nov 2026): this company's customers only (it counted every company's).
+      Customer.countDocuments({ ...scopeOf(req) }),
+      Customer.countDocuments({ ...scopeOf(req), active: 'Yes' }),
+      Customer.countDocuments({ ...scopeOf(req), category: 'Distributor' }),
+      Customer.countDocuments({ ...scopeOf(req), category: 'Retailer' }),
+      Customer.countDocuments({ ...scopeOf(req), category: 'Wholesaler' }),
+      Customer.countDocuments({ ...scopeOf(req), category: 'End User' })
     ]);
 
     res.json({
@@ -562,7 +553,7 @@ export const getCustomerStats = async (req, res) => {
 // Export customers to Excel
 export const exportCustomersToExcel = async (req, res) => {
   try {
-    const customers = await Customer.find({}).sort({ createdAt: -1 });
+    const customers = await Customer.find({ ...scopeOf(req) }).sort({ createdAt: -1 }); // S4: this company's (it exported every company's)
 
     const excelData = customers.map(customer => ({
       'Customer Code': customer.customerCode || '',
@@ -629,147 +620,16 @@ export const exportCustomersToExcel = async (req, res) => {
   }
 };
 
-// Import customers from Excel
-export const importCustomersFromExcel = [upload.single('file'), async (req, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({
-        success: false,
-        message: 'No file uploaded'
-      });
-    }
+// The customer Excel import was removed 30 Nov 2026 (security): no screen used it, and it matched customers by
+// mobile across every company and overwrote them. docs/security-checks/2026-11-30-sales.md
 
-    const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
-    const sheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[sheetName];
-    const jsonData = XLSX.utils.sheet_to_json(worksheet);
-
-    if (jsonData.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Excel file is empty or has no valid data'
-      });
-    }
-
-    const results = {
-      total: jsonData.length,
-      successful: 0,
-      failed: 0,
-      errors: [],
-      warnings: []
-    };
-
-    for (let i = 0; i < jsonData.length; i++) {
-      const row = jsonData[i];
-      const rowNumber = i + 2;
-
-      try {
-        // Map Excel columns to database fields with multiple possible column names
-        const customerData = {
-          customerName: row['Customer Name'] || row['Name'] || '',
-          customerType: row['Customer Type'] || row['Type'] || 'Retail',
-          status: row['Status'] || 'Active',
-          gstin: row['GSTIN'] || row['GST'] || '',
-          contactName: row['Contact Name'] || row['Contact'] || '',
-          mobile: row['Mobile'] || row['Phone'] || '',
-          email: row['Email'] || '',
-          addressLine1: row['Address Line 1'] || row['Address'] || '',
-          city: row['City'] || '',
-          state: row['State'] || '',
-          country: row['Country'] || 'India',
-          pin: row['PIN'] || row['Pincode'] || '',
-          notes: row['Notes'] || '',
-          creditLimit: parseFloat(row['Credit Limit']) || 0,
-          outstandingAmount: parseFloat(row['Outstanding Amount']) || 0
-        };
-
-        // Validate required fields
-        if (!customerData.customerName) {
-          results.errors.push(`Row ${rowNumber}: Customer name is required`);
-          results.failed++;
-          continue;
-        }
-
-        if (!customerData.contactName) {
-          results.errors.push(`Row ${rowNumber}: Contact name is required`);
-          results.failed++;
-          continue;
-        }
-
-        if (!customerData.mobile) {
-          results.errors.push(`Row ${rowNumber}: Mobile number is required`);
-          results.failed++;
-          continue;
-        }
-
-        // Validate mobile number format
-        if (!/^[6-9]\d{9}$/.test(customerData.mobile)) {
-          results.errors.push(`Row ${rowNumber}: Mobile number must be 10 digits starting with 6, 7, 8, or 9`);
-          results.failed++;
-          continue;
-        }
-
-        // Validate customer type
-        if (!['Retail', 'Wholesale', 'Export', 'Distributor', 'Manufacturer'].includes(customerData.customerType)) {
-          results.warnings.push(`Row ${rowNumber}: Invalid customer type "${customerData.customerType}", using "Retail"`);
-          customerData.customerType = 'Retail';
-        }
-
-        // Validate status
-        if (!['Active', 'Inactive'].includes(customerData.status)) {
-          results.warnings.push(`Row ${rowNumber}: Invalid status "${customerData.status}", using "Active"`);
-          customerData.status = 'Active';
-        }
-
-        // Check for duplicate mobile number
-        const existingCustomer = await Customer.findOne({ mobile: customerData.mobile });
-        if (existingCustomer) {
-          // Update existing customer
-          await Customer.findByIdAndUpdate(existingCustomer._id, customerData, { runValidators: true });
-          results.warnings.push(`Row ${rowNumber}: Customer with mobile ${customerData.mobile} updated`);
-        } else {
-          // Create new customer
-          await Customer.create(customerData);
-        }
-
-        results.successful++;
-      } catch (rowError) {
-        console.error(`Error processing row ${rowNumber}:`, rowError);
-        let errorMessage = rowError.message;
-
-        if (rowError.name === 'ValidationError') {
-          const validationErrors = Object.values(rowError.errors).map(err => err.message);
-          errorMessage = validationErrors.join(', ');
-        }
-
-        results.errors.push(`Row ${rowNumber}: ${errorMessage}`);
-        results.failed++;
-      }
-    }
-
-    res.json({
-      success: results.failed === 0,
-      message: `Import completed: ${results.successful} successful, ${results.failed} failed`,
-      results
-    });
-
-  } catch (error) {
-    console.error('Error importing Excel file:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error importing Excel file',
-      error: error.message
-    });
-  }
-}];
-
-// Get all salespeople for dropdown
 export const getSalespeople = async (req, res) => {
   try {
     console.log('👥 Getting salespeople list for dropdown');
 
     const salespeople = await User.find({
-      role: { $in: ['Sales', 'Sales Person', 'Salesman', 'Agent'] }
+      role: { $in: ['Sales', 'Sales Person', 'Salesman', 'Agent'] },
+      ...(PLATFORM_ROLES.includes(req.user?.role) ? {} : { companyId: req.user?.companyId }) // S4: this company's people only
     }).select('_id fullName username email').sort({ fullName: 1 });
 
     console.log(`📋 Found ${salespeople.length} salespeople`);
@@ -848,7 +708,7 @@ export const getCustomersBySalesperson = async (req, res) => {
       });
     }
 
-    const customers = await Customer.find({
+    const customers = await Customer.find({ ...scopeOf(req), // S4: within the company
       salesContact: salespersonId,
       active: 'Yes'
     }).select('_id name customerCode category').sort({ name: 1 });

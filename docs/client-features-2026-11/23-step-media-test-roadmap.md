@@ -40,4 +40,9 @@
 ## Log
 | Step | Result | Notes |
 |---|---|---|
-| | | |
+| Setup | ORD-2026-019 (3 in 1 cleaning machine × 1, steps assemble → pre painting → post painting QC), later ORD-2026-020 the same | Test shortcut: the orders' BOM marked verified (PRO-0014's BOM isn't locked); made-time 09:00 |
+| 1 | **Passed 28 Nov:** assemble finished with 2 photos + 1 video; card "2 photos · 1 video"; Add photos / video gone once the next step started | Limits, viewer, History line and add/remove reported done by the user |
+| 2 | **Partly passed:** QC Review showed Production's files and "From earlier steps of this unit: assemble (2 photos · 1 video) · pre painting (1 photo)". The reject → redo → new photo cycle was passed by accident on both orders | **The user accepted:** the redo attempts are covered by suite `stepmedia` (attempt 1 / 2 each with its own files). QC's redo screen was not seen |
+| 3 | **Passed (data):** on ORD-2026-020 the upload was cut off, and pre painting was still Completed with no file saved | The message itself is only on screen |
+| 4 | **Passed:** "Can be deleted now 6.0 MB · 3 files" after backdating assemble's files; row deleted; card "Photos removed"; newer files kept | **Fixed:** "Can be deleted now" said 1 KB for 0 files (now 0 KB, `uploadStepMedia.js` fmtSize) |
+| **Result** | **Feature 23 browser test COMPLETE, 28 Nov** | Clean-up: both orders and their records deleted (41), 5 files removed from disk, PRO-0014 stock 2 → 0 (each passed last step had credited 1), today's test punches deleted. Backup `D:\cs\db-backups\f23-browser-test-2026-11-28\deleted-at-cleanup.ejson` |

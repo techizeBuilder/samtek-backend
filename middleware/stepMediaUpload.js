@@ -7,6 +7,7 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 export const STEP_MEDIA = { maxPhotos: 5, maxVideos: 1, photoMB: 10, videoMB: 100 };
 const PHOTO_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
@@ -21,7 +22,7 @@ const upload = multer({
       cb(null, DIR);
     },
     filename(req, file, cb) {
-      cb(null, `step-${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(file.originalname || '').toLowerCase()}`);
+      cb(null, `step-${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt(file)}`);
     },
   }),
   limits: { fileSize: STEP_MEDIA.videoMB * 1024 * 1024, files: STEP_MEDIA.maxPhotos + STEP_MEDIA.maxVideos },

@@ -198,10 +198,12 @@ Also: **Blocked** (the person says why) and **Cancelled** (with a reason).
 - **K. Several people on one task:**
   - (a) **one task per person,** created together (recommended: each has their own KRA, progress and score)
   - (b) a shared task
+  - **Changed 30 Nov 2026 (feature 36):** both. The giver picks *one task each* or *one shared task* (each member still under their own KRA item, with their own share of the hours). [36-shared-tasks-logic.md](36-shared-tasks-logic.md)
 - **L. Surprise work no KRA fits:**
   - (a) **HR adds a temporary KRA to the person first** (recommended: the rule is never broken)
   - (b) allowed with HR's approval, without a KRA
 - **M. The 21 test tasks on test-1:** shown as "before KRA", read-only and not scored. The client's live site has no tasks.
+  - **Removed 30 Nov 2026 (the user):** the old tasks were dev test data only (test-1 21, Nexora 8, plus 3 attached files). They are deleted (backup `D:csdb-backupsold-tasks-2026-11-30`), and the Before KRA tab and `/api/kra-tasks/legacy` are gone.
 - **N. Build in four slices,** each tested before the next:
   1. KRAs: HR's page, per-role sets, personal changes, versions, My KRA
   2. tasks on KRAs: the new form and the KRA check, types and sizes, steps, the lifecycle and review, due-date changes
@@ -247,6 +249,7 @@ Also: **Blocked** (the person says why) and **Cancelled** (with a reason).
 - **The part** = the KRA weights × those results, over the items that have a result. An item with nothing that period is left out, not zero.
 - **Which weights:** the KRA in force on the period's last day. An item that has since dropped out keeps the weight from the version its tasks were given under.
 - **If Step work isn't in someone's KRA,** their steps don't count (the rule: nothing outside the KRA). HR → KRA warns when a role's people did steps but the role has no Step work.
+- **Changed 28 Nov 2026 (the user, browser test):** Step work can be in **Production roles' KRAs only, not the Production Head's**. Only those people can be put on a step, so for anyone else it could never be measured. The KRA page offers it only there, and the server refuses it elsewhere. The "no Step work" warning shows only for those roles. (The worked example below still lists Step work in a sales KRA; read it as any item with no work that month: left out.)
 
 **Which tasks count in a period:**
 - **Finished:**

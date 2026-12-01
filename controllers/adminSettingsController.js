@@ -224,7 +224,9 @@ async function companySettingsOf(req) {
   if (!companyId) throw new SettingsError(400, 'These settings belong to a company.');
   return getOrCreateSettings(companyId);
 }
-const fail = (res, err) => res.status(err.status || 500).json({ success: false, message: err.message });
+// Security E5 (30 Nov 2026): a form the database refuses (missing / wrong field) is 400 with the reason, not 500.
+const badInput = (err) => err?.name === 'ValidationError' || err?.name === 'CastError';
+const fail = (res, err) => res.status(err.status || (badInput(err) ? 400 : 500)).json({ success: false, message: err.message });
 /** The roles a company may pick from: the platform's built-in roles + its own custom roles. */
 // Feature 32 (25 Nov 2026): the company's own custom role names (HR's bulk import offers them).
 export async function companyCustomRoleNames(companyId) {

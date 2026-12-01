@@ -1,6 +1,7 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 // Configure multer for item file uploads (images and brochures)
 const storage = multer.diskStorage({
@@ -21,7 +22,7 @@ const storage = multer.diskStorage({
   filename: function (req, file, cb) {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
     const prefix = file.fieldname === 'brochure' ? 'brochure-' : 'product-';
-    cb(null, prefix + uniqueSuffix + path.extname(file.originalname));
+    cb(null, prefix + uniqueSuffix + safeExt(file));
   }
 });
 

@@ -4,6 +4,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { getUserModules } from '../middleware/permissions.js';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 // Configure multer for file uploads
 const storage = multer.diskStorage({
@@ -16,7 +17,7 @@ const storage = multer.diskStorage({
   },
   filename: function (req, file, cb) {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, 'profile-' + uniqueSuffix + path.extname(file.originalname));
+    cb(null, 'profile-' + uniqueSuffix + safeExt(file));
   }
 });
 

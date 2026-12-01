@@ -53,3 +53,6 @@ At 9:30 and 17:30 on a working day, the bells come by themselves. To see them so
 
 ## 7. Clean up
 I remove the test's tasks, routine items, run records and KRA changes.
+
+## Log
+- **30 Nov 2026: COMPLETE.** Part 1: the real 00:10 run made the items (2 duties × 3 people); no hand run needed. Weekly duty left to the suite. Parts 2–5 passed on screen. Part 6: the live 9:30 bells (3 people, "Today: 2 routine items") and 17:30 bells (an update reminder, and 2 routine items not done) came by themselves. The head's "Tasks you gave — Blocked: 1" was shown by a no-send preview for 1 Dec. Test data change: A's *Follow up the 12 open leads pune* `givenDay` 2026-11-30 → 2026-11-29 (removed with the clean-up after slice 4).

@@ -21,6 +21,7 @@
 6. A gets a bell.
 
 ## 3. Give a long task with steps
+*Feature 36 (30 Nov): with A and B picked, keep **One task each** here. The shared option is tested in [36-shared-tasks-test-roadmap.md](36-shared-tasks-test-roadmap.md), right after this part.*
 1. **+ New task** for **A and B** together; pick each one's KRA.
 2. **Surprise work** with no reason: refused. Give the reason *"Customer visit moved up"*.
 3. **60 h** with no steps: the size reads **Long**, the steps box turns amber, and saving is refused.
@@ -50,8 +51,11 @@
 1. **Sales Employee B** opens My Task: only their own tasks. A's tasks aren't there.
 2. **HR → Task Management:**
    - **Everyone** lists all the tasks above
-   - **Before KRA** lists the old module's tasks, read-only
+   - ~~**Before KRA** lists the old module's tasks, read-only~~ (removed 30 Nov: the old tasks were dev-only test data)
 3. **The Store person** has no way to reach the Sales tasks.
 
 ## 8. Clean up
 I remove the tasks, uploaded files and KRAs the test made, and put the task sizes back if they were changed.
+
+## Log
+- **30 Nov 2026: COMPLETE** (parts 1–8 except 8's clean-up, which is done after slice 4, together with the KRAs). Built and fixed during it: feature 36 (shared tasks), the people dropdown, task bells opening My Task / Task Management with the task, the Department filter on Everyone, and Before KRA removed (old dev tasks deleted).

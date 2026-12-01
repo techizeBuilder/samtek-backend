@@ -29,6 +29,12 @@
 - **The check's table** marks a made code *made*.
 - **After the import,** a **Codes** box lists every code (row, name, code, made or typed) with **Copy**. Copy writes a table that pastes into Excel (where copying isn't allowed, the table is selected for Ctrl+C). Use it for the Plant Master import's "Machines & Motors" sheet.
 
+## 1 December (from the browser test)
+- **The Codes box:** a fabrication item's code says **from master** (the Inventory import returns `fromMaster: true` on those rows).
+- **All import windows:**
+  - "N problems (M rows checked)" replaces "N problems in M rows"
+  - the Fabrication sizes show their fields in words ("leg length 50", "OD", "thickness T")
+
 ## Not changed
 - The Inventory, Product Master and Motor Master **add forms**: Inventory's still needs a typed code (the client's Point 8 rule); Product Master keeps its Generate button.
 - The Plant import.

@@ -104,11 +104,15 @@ async function resolveMachineItem(machineId, companyId) {
 // Resolves {item, bom}, 404ing "no BOM yet" — used by every line-CRUD/
 // production-cost/lock/download endpoint, which all require a BOM to
 // already exist (mirrors the OLD RDBOM's own createBOM-gated pattern).
-async function resolveMachineBOMDoc(machineId, companyId) {
+// forEdit (27 Nov 2026, the user): a locked BOM refuses every change on the server too. Before,
+// only the screen hid the buttons, so anyone with BOM edit could change a locked BOM through the API.
+export const LOCKED_MESSAGE = 'This BOM is locked. The R&D Head can unlock it (or approve a change request), then change it and lock it again.';
+async function resolveMachineBOMDoc(machineId, companyId, { forEdit = false } = {}) {
   const resolved = await resolveMachineItem(machineId, companyId);
   if (resolved.error) return resolved;
   const bom = await MachineBOM.findOne({ machine: resolved.item._id, company: companyId });
   if (!bom) return { error: { code: 404, message: 'No Machine BOM yet — create one first.' } };
+  if (forEdit && bom.isLocked) return { error: { code: 423, message: LOCKED_MESSAGE } };
   return { item: resolved.item, bom };
 }
 
@@ -233,7 +237,7 @@ export const addMachineBOMChildPart = async (req, res) => {
     if (!childPartId) return res.status(400).json({ success: false, message: 'childPartId is required.' });
     if (!(Number(quantity) > 0)) return res.status(400).json({ success: false, message: 'quantity must be a positive number.' });
 
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
 
@@ -265,7 +269,7 @@ export const updateMachineBOMChildPart = async (req, res) => {
     const { quantity } = req.body;
     if (!(Number(quantity) > 0)) return res.status(400).json({ success: false, message: 'quantity must be a positive number.' });
 
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
     const line = bom.childParts.id(req.params.lineId);
@@ -291,7 +295,7 @@ export const updateMachineBOMChildPart = async (req, res) => {
 // DELETE /api/rd/machine-bom/:machineId/child-parts/:lineId
 export const deleteMachineBOMChildPart = async (req, res) => {
   try {
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
     const line = bom.childParts.id(req.params.lineId);
@@ -309,7 +313,7 @@ export const deleteMachineBOMChildPart = async (req, res) => {
 // PUT /api/rd/machine-bom/:machineId/child-parts/:lineId/discontinue
 export const discontinueMachineBOMChildPart = async (req, res) => {
   try {
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
     const line = bom.childParts.id(req.params.lineId);
@@ -327,7 +331,7 @@ export const discontinueMachineBOMChildPart = async (req, res) => {
 // PUT /api/rd/machine-bom/:machineId/child-parts/:lineId/reactivate
 export const reactivateMachineBOMChildPart = async (req, res) => {
   try {
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
     const line = bom.childParts.id(req.params.lineId);
@@ -357,7 +361,7 @@ export const addMachineBOMMaterial = async (req, res) => {
       return res.status(400).json({ success: false, message: 'code, item, quantity, and unit are required' });
     }
 
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
 
@@ -437,7 +441,7 @@ export const addMachineBOMMaterial = async (req, res) => {
 export const updateMachineBOMMaterial = async (req, res) => {
   try {
     const body = req.body || {};
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
     const mat = bom.materials.id(req.params.lineId);
@@ -522,7 +526,7 @@ export const updateMachineBOMMaterial = async (req, res) => {
 // DELETE /api/rd/machine-bom/:machineId/materials/:lineId
 export const deleteMachineBOMMaterial = async (req, res) => {
   try {
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
     const mat = bom.materials.id(req.params.lineId);
@@ -540,7 +544,7 @@ export const deleteMachineBOMMaterial = async (req, res) => {
 // PUT /api/rd/machine-bom/:machineId/materials/:lineId/discontinue
 export const discontinueMachineBOMMaterial = async (req, res) => {
   try {
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
     const mat = bom.materials.id(req.params.lineId);
@@ -558,7 +562,7 @@ export const discontinueMachineBOMMaterial = async (req, res) => {
 // PUT /api/rd/machine-bom/:machineId/materials/:lineId/reactivate
 export const reactivateMachineBOMMaterial = async (req, res) => {
   try {
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
     const mat = bom.materials.id(req.params.lineId);
@@ -580,7 +584,7 @@ export const updateMachineBOMProductionCost = async (req, res) => {
     if (!(Number(productionCost) >= 0) || !(Number(productionExpense) >= 0)) {
       return res.status(400).json({ success: false, message: 'productionCost and productionExpense must be non-negative numbers.' });
     }
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { item, bom } = resolved;
     bom.productionCost = Number(productionCost);
@@ -598,13 +602,12 @@ export const updateMachineBOMProductionCost = async (req, res) => {
 // PUT /api/rd/machine-bom/:machineId/process-definition — Category ->
 // Internal Process pipeline for this Machine (see
 // ProcessDefinitionSchema.js). materialRefs on an OutSource internal
-// process must point at this same BOM's own materials[] line ids. No
-// server-side isLocked check — matches every sibling edit endpoint on this
-// controller (production-cost, materials, child-parts), which enforce the
-// lock entirely client-side (MachineBOMTab.jsx's own isLocked gating).
+// process must point at this same BOM's own materials[] line ids. A locked
+// BOM is refused here and on every sibling edit endpoint (resolveMachineBOMDoc
+// forEdit, 27 Nov 2026); before that the lock was only the screen's.
 export const updateMachineBOMProcessDefinition = async (req, res) => {
   try {
-    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId, { forEdit: true });
     if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
     const { bom } = resolved;
 
@@ -722,6 +725,33 @@ export const downloadMachineBOMPdf = async (req, res) => {
     doc.pipe(res);
     writeMachineBOMPdf(doc, bom, item);
     doc.end();
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// PUT /api/rd/machine-bom/:machineId/unlock — Unlock BOM (27 Nov 2026, the user): only the
+// R&D Head, with a reason; kept in unlockHistory. An approved Change Request still unlocks it
+// too (rdController.resolveChangeRequest). R&D locks it again with Lock BOM.
+export const RD_HEAD_ROLE = 'Research & Development Head';
+export const unlockMachineBOM = async (req, res) => {
+  try {
+    if (req.user.role !== RD_HEAD_ROLE) {
+      return res.status(403).json({ success: false, message: 'Only the R&D Head can unlock a BOM.' });
+    }
+    const reason = String(req.body?.reason || '').trim();
+    if (reason.length < 3) return res.status(400).json({ success: false, message: 'Say why the BOM is being unlocked.' });
+    if (reason.length > 300) return res.status(400).json({ success: false, message: 'Keep the reason under 300 characters.' });
+    const resolved = await resolveMachineBOMDoc(req.params.machineId, req.user.companyId);
+    if (resolved.error) return res.status(resolved.error.code).json({ success: false, message: resolved.error.message });
+    const { bom } = resolved;
+    if (!bom.isLocked) return res.status(400).json({ success: false, message: 'This BOM is not locked.' });
+
+    bom.isLocked = false;
+    bom.lockedAt = null;
+    bom.unlockHistory.push({ at: new Date(), by: req.user._id, byName: req.user.fullName || req.user.username || '', reason });
+    await bom.save();
+    res.json({ success: true, data: { bom }, message: 'Machine BOM unlocked.' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

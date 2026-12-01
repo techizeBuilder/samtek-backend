@@ -25,7 +25,7 @@ const errorOf = (review) => (!review ? 0 : review.decision === 'Accepted' ? 0 : 
  */
 export function taskFacts(task, { from, until, settings = {} }) {
   const F = t(from), U = t(until);
-  const hours = Number(task.effortHours) || 0;
+  const hours = Number(task.share?.hours ?? task.effortHours) || 0; // feature 36: a shared task counts by the member's share
   const reviews = task.reviews || [];
   if (task.type === 'routine') {
     // The caller passes routine items whose day is in the period.

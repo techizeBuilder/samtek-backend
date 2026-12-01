@@ -12,6 +12,7 @@ import ProductionOrder from '../models/ProductionOrder.js';
 import PurchaseRequest from '../models/PurchaseRequest.js';
 import { computeOrderFinancials } from '../utils/orderFinancials.js';
 import { findUnsellableItems } from '../services/sellableItemsService.js';
+import { userHasPermission } from '../middleware/permissions.js';
 import {
   ensureSaleForOrder,
   applyStoreDecisionToItem,
@@ -435,6 +436,14 @@ const updateOrder = async (req, res) => {
 
     console.log('Update order request:', { id, body: req.body });
 
+    // Security S6 (30 Nov 2026): Sales change an order's details (customer, date, notes, products); its status,
+    // checklist and priority are set only by the Service team (Deal Verifications), who move it through approval.
+    // Before, any Sales Employee could set their own order to approved or completed.
+    const serviceTeam = userHasPermission(req.user, 'complaints', 'dealVerifications', 'edit');
+    if (!serviceTeam && (status !== undefined || req.body.salesChecklist !== undefined || req.body.priority !== undefined)) {
+      return res.status(403).json({ success: false, message: "An order's status, checklist and priority are set by the Service team (Deal Verifications)." });
+    }
+
     const order = await Order.findById(id);
     if (!order) {
       return res.status(404).json({
@@ -636,24 +645,23 @@ const updateOrderStatus = async (req, res) => {
     // Role-based permissions for status updates
     const userRole = req.user.role;
 
-    // Unit Manager and Superadmin can update any status
-    if (userRole === 'Unit Manager' || userRole === 'Superadmin' || userRole === 'Super Admin' || userRole === 'Sale Head' || userRole === 'Sales Employee') {
-      // Allow all status updates
+    // Security S6 (30 Nov 2026): this let a Sales Employee set any status (approved, completed …) on any order.
+    // Now only the Unit Manager and the Super Admin set any status; the Sales roles only cancel an order that is
+    // still pending (a Sales Employee their own). Approval goes through the Service team and Accounts.
+    if (userRole === 'Unit Manager' || userRole === 'Superadmin' || userRole === 'Super Admin') {
+      // any status
     }
-    // Sales can only update to Cancelled if pending
-    // Sales can approve their own orders or cancel them if pending
-    else if (userRole === 'Sales' || userRole === 'sales') {
-      if (order.salesPerson?.toString() !== req.user._id.toString()) {
+    else if (['Sales', 'sales', 'Sales Employee', 'Sales Head'].includes(userRole)) {
+      if (userRole !== 'Sales Head' && order.salesPerson?.toString() !== req.user._id.toString()) {
         return res.status(403).json({
           success: false,
           message: 'You can only update your own orders'
         });
       }
-      const allowedSalesStatuses = ['cancelled', 'approved'];
-      if (!allowedSalesStatuses.includes(status)) {
+      if (status !== 'cancelled') {
         return res.status(403).json({
           success: false,
-          message: 'Sales can only approve or cancel orders'
+          message: 'Sales can only cancel an order; it is approved by the Service team and Accounts.'
         });
       }
 
@@ -2261,94 +2269,8 @@ const getDealVerifications = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// POST /api/orders/repair-store-status
-// One-time repair: fixes Sale records whose storeQCStatus is stuck at
-// 'Goes to Purchase' because QC was approved before the purchaseRequestId fix.
-// Safe to call multiple times — only touches Sales with the stuck status.
-// ─────────────────────────────────────────────────────────────────────────────
-const repairStoreQCStatus = async (req, res) => {
-  try {
-    const companyId = req.user.companyId;
-
-    // Find all Sales stuck at 'Goes to Purchase' for this company
-    const stuckSales = await Sale.find({
-      companyId,
-      storeQCStatus: 'Goes to Purchase'
-    }).lean();
-
-    if (stuckSales.length === 0) {
-      return res.json({ success: true, message: 'No stuck records found.', repaired: 0 });
-    }
-
-    const PurchaseRequest = (await import('../models/PurchaseRequest.js')).default;
-    const QCJob = (await import('../models/QCJob.js')).default;
-
-    let repaired = 0;
-    const details = [];
-
-    for (const sale of stuckSales) {
-      const saleRef = sale.invoiceNumber || sale._id.toString();
-
-      // Find the PurchaseRequest linked to this Sale
-      const pr = await PurchaseRequest.findOne({
-        $or: [
-          { storeOrderId: sale.order || sale._id },
-          { itemId: saleRef }
-        ],
-        companyId
-      });
-
-      if (!pr) {
-        details.push({ saleId: sale._id, invoiceNumber: sale.invoiceNumber, result: 'No PR found — skipped' });
-        continue;
-      }
-
-      // Check if there's a QC job for this PR that was approved
-      const approvedQCJob = await QCJob.findOne({
-        $or: [
-          { purchaseRequestId: pr._id },
-          { sourceRefId: pr.purchaseOrder?.toString() || pr.requestId },
-          { itemCode: pr.itemId || pr.requestId }
-        ],
-        source: 'Purchase',
-        status: 'Approved',
-        company: companyId
-      });
-
-      if (approvedQCJob) {
-        // QC was approved — update Sale to Purchase Completed
-        await Sale.findByIdAndUpdate(sale._id, { storeQCStatus: 'Purchase Completed' });
-        repaired++;
-        details.push({ saleId: sale._id, invoiceNumber: sale.invoiceNumber, result: 'Repaired → Purchase Completed' });
-
-        // Also patch the QC job with purchaseRequestId and saleId for future reliability
-        await QCJob.findByIdAndUpdate(approvedQCJob._id, {
-          purchaseRequestId: pr._id,
-          saleId: sale._id
-        });
-      } else {
-        // PR exists but QC not yet approved — check PR status
-        if (pr.status === 'Received') {
-          details.push({ saleId: sale._id, invoiceNumber: sale.invoiceNumber, result: `PR Received but QC not found (PR: ${pr.requestId})` });
-        } else {
-          details.push({ saleId: sale._id, invoiceNumber: sale.invoiceNumber, result: `PR status: ${pr.status} — still in progress` });
-        }
-      }
-    }
-
-    return res.json({
-      success: true,
-      message: `Repair complete. ${repaired} record(s) updated.`,
-      repaired,
-      total: stuckSales.length,
-      details
-    });
-  } catch (error) {
-    console.error('repairStoreQCStatus error:', error);
-    return res.status(500).json({ success: false, message: error.message });
-  }
-};
+// POST /api/orders/repair-store-status (a one-time repair) was removed 30 Nov 2026: no screen used it, and any
+// Sales Employee with orders edit could run it. Run such repairs as one-off scripts.
 
 export {
   createOrder,
@@ -2372,5 +2294,4 @@ export {
   getNOCDetails,
   checkInventoryForItem,
   getDealVerifications,
-  repairStoreQCStatus,
 };

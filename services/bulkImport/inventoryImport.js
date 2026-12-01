@@ -450,7 +450,7 @@ export async function check(companyId, buffer) {
     doc.awaitingFirstCount = purchase && !!materialFlow && !isDiscontinued;
     doc.awaitingFirstCountSince = doc.awaitingFirstCount ? new Date() : null;
     docs.push(doc);
-    codes.push({ row, name, code, made }); // feature 35: the list shown after the import
+    codes.push({ row, name, code, made, ...(isFab ? { fromMaster: true } : {}) }); // feature 35: the list shown after the import (1 Dec: a fabrication row's code comes from its master)
     if (isFab) fabricationCount++;
     if (doc.awaitingFirstCount) held++;
     if (preview.length < 50) {

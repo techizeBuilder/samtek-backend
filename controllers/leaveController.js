@@ -556,6 +556,12 @@ export const getAllEmployeesLeaveRequests = async (
       const userIds = usersInCompany.map(u => u._id);
       filter.employee = { $in: userIds };
     }
+    // Security row 4 (28 Nov 2026): a Manager holds "leaveRequests" under HR's name, so this company-wide
+    // list was open to them. Anyone but HR / the Company Admin / a platform admin sees their own team only.
+    if (!isPlatformAdmin(req.user) && !LEAVE_HR_ROLES.includes(req.user.role)) {
+      const team = await User.find({ reportingManager: req.user._id, companyId: req.user.companyId }, "_id");
+      filter.employee = { $in: team.map((u) => u._id) };
+    }
     if (status && status !== 'all') filter.status = status;
 
     const fetchedLeaves = await Leave.find(filter)

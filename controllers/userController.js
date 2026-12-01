@@ -798,6 +798,28 @@ export const updateUser = async (req, res) => {
       return res.status(404).json({ message: 'User not found', success: false });
     }
 
+    // Security E2 (28 Nov 2026, row 5): on your own record you keep your personal details; job details are set
+    // by HR / the Company Admin (or your Manager). Before this, anyone could set their own reporting manager
+    // (= their approver, canApprove), department, unit, employee ID, joining date or employment type.
+    // Compared with what's stored, so a form that re-sends the current values still saves.
+    if (isSelfUpdate && !actorIsSA && !adminTier(req.user)) {
+      const idOf = (v) => String((v && typeof v === 'object' ? v._id || v.id : v) || '');
+      const dayOf = (v) => { if (!v) return ''; const d = new Date(v); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString().slice(0, 10); };
+      const changedJob = [
+        (has(reportingManager) || has(managerId)) && idOf(reportingManager ?? managerId) !== idOf(user.reportingManager) && 'reporting manager',
+        has(departmentId) && idOf(departmentId) !== idOf(user.departmentId) && 'department',
+        has(designationId) && idOf(designationId) !== idOf(user.designationId) && 'designation',
+        has(branchId) && idOf(branchId) !== idOf(user.branchId) && 'branch',
+        has(employeeId) && String(employeeId || '') !== String(user.employeeId || '') && 'employee ID',
+        has(unit) && String(unit || '') !== String(user.unit || '') && 'unit',
+        has(joiningDate) && dayOf(joiningDate) !== dayOf(user.joiningDate) && 'joining date',
+        (has(employeeType) || has(employmentType)) && String(employeeType ?? employmentType ?? '') !== String(user.employeeType || '') && 'employment type',
+      ].filter(Boolean);
+      if (changedJob.length) {
+        return res.status(403).json({ message: `Your ${changedJob.join(', ')} ${changedJob.length === 1 ? 'is' : 'are'} set by HR. You can change your personal details.`, success: false });
+      }
+    }
+
     // Feature 34 (26 Nov 2026): custom roles. `customRoleId` (or a custom role's name sent as the role)
     // means a custom role, saved as its base role. No customRoleId and the same role = the person keeps
     // the custom role they're on; customRoleId null / '' = off it. Their permissions are trimmed to the

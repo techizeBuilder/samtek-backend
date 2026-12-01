@@ -19,6 +19,7 @@ function log(message, type = "log") {
 // Import ES modules
 import connectDB from "./config/database.js";
 import ProfileUpdateRouter from "./routes/profileUpdate.routes.js";
+import { dropUploadsOnRefusal } from "./utils/safeUpload.js";
 const app = express();
 // Basic middleware - JSON parsing will be handled by API router
 app.use((req, res, next) => {
@@ -47,6 +48,8 @@ app.use((req, res, next) => {
 });
 // Add body parsing and static file serving
 app.use(express.json({ limit: '50mb' }));
+// Security E7 (28 Nov 2026): a refused request (4xx) leaves no uploaded file on disk.
+app.use(dropUploadsOnRefusal);
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Aadhaar, PAN and the like aren't public: they open through GET /api/documents/file/:docId.
 app.use('/uploads/documents', (req, res) => res.status(403).json({ message: 'Open this document from inside the app.' }));
@@ -55,6 +58,9 @@ app.use('/uploads/conduct-notes', (req, res) => res.status(403).json({ message: 
 // Serve static files from uploads directory (for company logos and other uploads) with CORS enabled
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
     setHeaders: (res) => {
+        // Security row 4 (28 Nov 2026): browsers must not guess a file's type, so a mislabelled upload is
+        // never run as a page.
+        res.set('X-Content-Type-Options', 'nosniff');
         res.set('Access-Control-Allow-Origin', '*');
         res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
         res.set('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
@@ -166,105 +172,11 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             origin: config.CORS_ORIGINS,
             credentials: true
         }));
-        // Serve test file for debugging
-        app.get('/test-profile', (req, res) => {
-            res.sendFile(path.join(process.cwd(), 'test-profile.html'));
-        });
-        // Fix Sales permissions endpoint (development only - no auth required)
-        app.get('/api/fix-sales-permissions', async (req, res) => {
-            try {
-                const User = (await import('./models/User.js')).default;
-                const result = await User.updateMany({ role: 'Sales' }, {
-                    $set: {
-                        'permissions.modules': [
-                            {
-                                name: 'sales',
-                                dashboard: true,
-                                features: [
-                                    { key: 'salesDashboard', view: true, add: true, edit: true, delete: true, alter: true },
-                                    { key: 'orders', view: true, add: true, edit: true, delete: true, alter: true },
-                                    { key: 'myCustomers', view: true, add: true, edit: true, delete: true, alter: true },
-                                    { key: 'myDeliveries', view: true, add: false, edit: false, delete: false, alter: false },
-                                    { key: 'myInvoices', view: true, add: false, edit: false, delete: false, alter: false },
-                                    { key: 'refundReturn', view: true, add: true, edit: true, delete: true, alter: true }
-                                ]
-                            },
-                            {
-                                name: 'inventory',
-                                dashboard: false,
-                                features: [
-                                    { key: 'items', view: true, add: false, edit: false, delete: false, alter: false }
-                                ]
-                            }
-                        ]
-                    }
-                });
-                res.json({
-                    success: true,
-                    message: 'Sales permissions updated successfully',
-                    result
-                });
-            }
-            catch (error) {
-                console.error('Error fixing sales permissions:', error);
-                res.status(500).json({
-                    success: false,
-                    message: 'Error fixing sales permissions',
-                    error: error.message
-                });
-            }
-        });
-        // Fix Production permissions endpoint (development only - no auth required)
-        app.get('/api/fix-production-permissions', async (req, res) => {
-            try {
-                const { updateUsersWithProductionPermissions, migrateOldProductionPermissions } = await import('./utils/updateProductionPermissions.js');
-                // First migrate old permissions
-                const migrationResult = await migrateOldProductionPermissions();
-                // Then add production permissions to users who don't have them
-                const updateResult = await updateUsersWithProductionPermissions();
-                res.json({
-                    success: true,
-                    message: 'Production permissions updated successfully',
-                    migration: migrationResult,
-                    update: updateResult
-                });
-            }
-            catch (error) {
-                console.error('Error fixing production permissions:', error);
-                res.status(500).json({
-                    success: false,
-                    message: 'Error fixing production permissions',
-                    error: error.message
-                });
-            }
-        });
+        // Security F4 (27 Nov 2026): GET /test-profile removed (a leftover test page served with no login).
+        // Security (27 Nov 2026): the no-login fix-sales-permissions / fix-production-permissions routes are removed (they overwrote users' permissions).
         // STEP 2: Register API routes DIRECTLY
         try {
-        // SMTP Test route (development only)
-            app.get('/api/test-smtp', async (req, res) => {
-                try {
-                    if (!req.query.email || !req.query.companyId) {
-                        return res.status(400).json({ success: false, message: 'Pass ?email=...&companyId=... to test' });
-                    }
-                    const { sendSupportEmail } = await import('./utils/serviceEmail.js');
-                    const testEmail = req.query.email;
-                    await sendSupportEmail({
-                        companyId: req.query.companyId,
-                        type: 'INSTALLATION_COMPLETE',
-                        to: testEmail,
-                        name: 'Test Customer',
-                        data: {
-                            machineName: 'Test Machine',
-                            technicianName: 'Test Technician',
-                            link: 'http://localhost:5173/feedback/test-token-123'
-                        }
-                    });
-                    res.json({ success: true, message: `Test email sent to ${testEmail}` });
-                } catch (error) {
-                    console.error('SMTP Test Error:', error);
-                    res.status(500).json({ success: false, error: error.message, stack: error.stack });
-                }
-            });
+            // Security F1 (27 Nov 2026): GET /api/test-smtp removed (no login; sent mail to any address through the company SMTP).
 
             // Complaint and Service routes
             const complaintRoutes = (await import('./routes/complaintServiceRoutes.js')).default;
@@ -280,38 +192,7 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             const authRoutes = (await import('./auth-routes.js')).default;
             app.use('/api', authRoutes);
             // Seed routes MUST be registered before profileRoutes (which has global auth middleware)
-            app.post('/api/seed-rd-production', async (req, res) => {
-                try {
-                    const { seedRDProduction } = await import('./seed/seedRDProduction.js');
-                    const result = await seedRDProduction();
-                    res.json(result);
-                }
-                catch (error) {
-                    console.error('Error seeding RD/Production data:', error);
-                    res.status(500).json({ success: false, message: 'Error seeding data', error: error.message });
-                }
-            });
-            app.post('/api/seed-qc-user', async (req, res) => {
-                try {
-                    const { seedQCUser } = await import('./seed/seedQCUser.js');
-                    const result = await seedQCUser();
-                    res.json(result);
-                }
-                catch (error) {
-                    res.status(500).json({ success: false, message: error.message });
-                }
-            });
-            app.post('/api/seed-packaging-dispatch', async (req, res) => {
-                try {
-                    const { seedPackagingDispatch } = await import('./seed/seedPackagingDispatch.js');
-                    const result = await seedPackagingDispatch();
-                    res.json(result);
-                }
-                catch (error) {
-                    console.error('Error seeding Packaging/Dispatch data:', error);
-                    res.status(500).json({ success: false, message: 'Error seeding data', error: error.message });
-                }
-            });
+            // Security (27 Nov 2026): the no-login seed routes seed-rd-production, seed-qc-user (made a known-password login) and seed-packaging-dispatch are removed.
             const profileRoutes = (await import('./routes/profileRoutes.js')).default;
             app.use('/api', profileRoutes);
             const inventoryRoutes = (await import('./routes/inventoryRoutes.js')).default;
@@ -609,187 +490,10 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             // /api/kra-tasks/legacy), no screen called it, and its Head-only guards let department employees in.
             // routes/hrmsTaskManagementRoutes.js is kept for reference only.
             // Add direct routes for specific endpoints
-            const { authenticateToken } = await import('./middleware/auth.js');
-            const { getAllOrders } = await import('./controllers/unitManagerController.js');
-            const { getUnitHeadOrders } = await import('./controllers/unitHeadController.js');
-            // Direct route for sales-order-list (bypasses /api/unit-manager prefix)
-            app.get('/sales-order-list', authenticateToken, getAllOrders);
-            console.log('Direct sales-order-list route registered');
-            // Direct route for unit-head/orders (bypasses /api/unit-head prefix)
-            app.get('/unit-head/orders', authenticateToken, getUnitHeadOrders);
-            console.log('Direct unit-head/orders route registered');
-            // Customer seeding available via endpoint only
-            // Seed routes without authentication (development only)
-            app.get('/api/seed-customers-now', async (req, res) => {
-                try {
-                    const { seedCustomersDirectly } = await import('./utils/seedCustomersDirect.js');
-                    const result = await seedCustomersDirectly();
-                    res.json(result);
-                }
-                catch (error) {
-                    console.error('Error seeding customers:', error);
-                    res.status(500).json({
-                        success: false,
-                        message: 'Error seeding customers',
-                        error: error.message
-                    });
-                }
-            });
-            app.post('/api/seed/seed-customers', async (req, res) => {
-                try {
-                    const { seedCustomersDirectly } = await import('./utils/seedCustomersDirect.js');
-                    const result = await seedCustomersDirectly();
-                    res.json(result);
-                }
-                catch (error) {
-                    console.error('Error seeding customers:', error);
-                    res.status(500).json({
-                        success: false,
-                        message: 'Error seeding customers',
-                        error: error.message
-                    });
-                }
-            });
-            // Seed bank accounts endpoint (development only)
-            app.post('/api/seed-bank-accounts', async (req, res) => {
-                try {
-                    const BankAccount = (await import('./models/BankAccount.js')).default;
-                    const User = (await import('./models/User.js')).default;
-                    // Get first admin user for createdBy field
-                    const adminUser = await User.findOne({ role: { $in: ['Super Admin', 'Accounts', 'Manager'] } });
-                    if (!adminUser) {
-                        return res.status(400).json({ success: false, message: 'No admin user found' });
-                    }
-                    // Clear existing bank accounts
-                    await BankAccount.deleteMany({});
-                    console.log('Cleared existing bank accounts');
-                    // Sample bank accounts
-                    const sampleBankAccounts = [
-                        {
-                            accountName: 'Samtek Business Current Account',
-                            accountNumber: '1234567890123456',
-                            bankName: 'State Bank of India',
-                            branchName: 'Commercial Street Branch',
-                            ifscCode: 'SBIN0001234',
-                            accountType: 'Current',
-                            openingBalance: 500000,
-                            currentBalance: 750000,
-                            companyId: adminUser.companyId,
-                            createdBy: adminUser._id
-                        },
-                        {
-                            accountName: 'Samtek Savings Account',
-                            accountNumber: '9876543210987654',
-                            bankName: 'HDFC Bank',
-                            branchName: 'Business Park Branch',
-                            ifscCode: 'HDFC0001234',
-                            accountType: 'Savings',
-                            openingBalance: 200000,
-                            currentBalance: 350000,
-                            companyId: adminUser.companyId,
-                            createdBy: adminUser._id
-                        },
-                        {
-                            accountName: 'Cash in Hand',
-                            accountNumber: 'CASH001',
-                            bankName: 'Cash Account',
-                            branchName: 'Office',
-                            ifscCode: 'CASH001',
-                            accountType: 'Cash',
-                            openingBalance: 50000,
-                            currentBalance: 75000,
-                            companyId: adminUser.companyId,
-                            createdBy: adminUser._id
-                        },
-                        {
-                            accountName: 'ICICI Business Account',
-                            accountNumber: '5555666677778888',
-                            bankName: 'ICICI Bank',
-                            branchName: 'Industrial Area Branch',
-                            ifscCode: 'ICIC0001234',
-                            accountType: 'Current',
-                            openingBalance: 300000,
-                            currentBalance: 450000,
-                            companyId: adminUser.companyId,
-                            createdBy: adminUser._id
-                        }
-                    ];
-                    const insertedAccounts = await BankAccount.insertMany(sampleBankAccounts);
-                    console.log(`Successfully seeded ${insertedAccounts.length} bank accounts`);
-                    res.json({
-                        success: true,
-                        message: `Successfully seeded ${insertedAccounts.length} bank accounts`,
-                        accounts: insertedAccounts
-                    });
-                }
-                catch (error) {
-                    console.error('Error seeding bank accounts:', error);
-                    res.status(500).json({
-                        success: false,
-                        message: 'Error seeding bank accounts',
-                        error: error.message
-                    });
-                }
-            });
-            // Seed orders route (no auth required for development)
-            app.post('/api/seed-orders', async (req, res) => {
-                try {
-                    const { seedOrdersData } = await import('./seed/seedOrders.js');
-                    const result = await seedOrdersData();
-                    res.json(result);
-                }
-                catch (error) {
-                    console.error('Error seeding orders:', error);
-                    res.status(500).json({
-                        success: false,
-                        message: 'Error seeding orders',
-                        error: error.message
-                    });
-                }
-            });
-            // Alternative direct seeding route
-            app.post('/api/direct-seed-customers', async (req, res) => {
-                try {
-                    const Customer = (await import('./models/Customer.js')).default;
-                    // Clear existing customers
-                    await Customer.deleteMany({});
-                    console.log('Cleared existing customers');
-                    // Complete 15 dummy customers
-                    const sampleCustomers = [
-                        { name: 'Kolkata Retail Ltd', contactPerson: 'Subrata Chatterjee', designation: 'Purchase Manager', category: 'Distributor', categoryNote: 'Main distributor for eastern region', active: 'Yes', mobile: '9876789012', email: 'subrata@kolkataretail.com', gstin: '19ABCDE1234F1Z5', address1: '123 Park Street, Central Kolkata', googlePin: 'https://goo.gl/maps/abc123', city: 'Kolkata', state: 'West Bengal', country: 'India', pin: '700001', salesContact: 'sales1' },
-                        { name: 'Chennai Manufacturing Co', contactPerson: 'Ravi Kumar', designation: 'Operations Head', category: 'Retailer', categoryNote: 'Large scale retailer in Tamil Nadu', active: 'Yes', mobile: '9876512345', email: 'ravi@chennaimanuf.com', gstin: '33FGHIJ5678G2A6', address1: '456 Anna Salai, T Nagar', googlePin: 'https://goo.gl/maps/def456', city: 'Chennai', state: 'Tamil Nadu', country: 'India', pin: '600017', salesContact: 'sales2' },
-                        { name: 'Technovision Systems', contactPerson: 'Amit Sharma', designation: 'Technical Director', category: 'End User', categoryNote: 'Technology solutions provider', active: 'Yes', mobile: '9988776655', email: 'amit@technovision.in', gstin: '06KLMNO9012H3B7', address1: '789 Cyber City, Sector 21', googlePin: 'https://goo.gl/maps/ghi789', city: 'Gurgaon', state: 'Haryana', country: 'India', pin: '122001', salesContact: 'sales3' },
-                        { name: 'Global Export House', contactPerson: 'Sunita Patel', designation: 'Export Manager', category: 'Wholesaler', categoryNote: 'International export specialist', active: 'Yes', mobile: '9445566778', email: 'sunita@globalexport.com', gstin: '36PQRST3456I4C8', address1: '321 Export Plaza, HITEC City', googlePin: 'https://goo.gl/maps/jkl012', city: 'Hyderabad', state: 'Telangana', country: 'India', pin: '500081', salesContact: 'sales1' },
-                        { name: 'Mumbai Traders Corp', contactPerson: 'Priya Mehta', designation: 'Business Head', category: 'Distributor', categoryNote: 'Leading trader in Maharashtra', active: 'Yes', mobile: '9123456789', email: 'priya@mumbaitraders.com', gstin: '27UVWXY7890J5D9', address1: '654 Commercial Street, Andheri', googlePin: 'https://goo.gl/maps/mno345', city: 'Mumbai', state: 'Maharashtra', country: 'India', pin: '400053', salesContact: 'sales2' },
-                        { name: 'Delhi Electronics Hub', contactPerson: 'Rajesh Gupta', designation: 'Store Manager', category: 'Retailer', categoryNote: 'Electronics retail chain', active: 'Yes', mobile: '9876543210', email: 'rajesh@delhielectronics.com', gstin: '07ABCDE2345K6E0', address1: '987 Nehru Place, Central Delhi', googlePin: 'https://goo.gl/maps/pqr678', city: 'New Delhi', state: 'Delhi', country: 'India', pin: '110019', salesContact: 'sales3' },
-                        { name: 'Bangalore Software Solutions', contactPerson: 'Meera Iyer', designation: 'Project Manager', category: 'End User', categoryNote: 'Software development company', active: 'Yes', mobile: '9988554433', email: 'meera@bangaloresoftware.com', gstin: '29FGHIJ6789L7F1', address1: '147 Brigade Road, Commercial Street', googlePin: 'https://goo.gl/maps/stu901', city: 'Bangalore', state: 'Karnataka', country: 'India', pin: '560025', salesContact: 'sales1' },
-                        { name: 'Pune Auto Parts', contactPerson: 'Vikram Singh', designation: 'Purchase Officer', category: 'Wholesaler', categoryNote: 'Automotive parts wholesaler', active: 'Yes', mobile: '9876123456', email: 'vikram@puneautoparts.com', gstin: '27KLMNO4567M8G2', address1: '258 Shivaji Road, Pimpri', googlePin: 'https://goo.gl/maps/vwx234', city: 'Pune', state: 'Maharashtra', country: 'India', pin: '411018', salesContact: 'sales2' },
-                        { name: 'Ahmedabad Textiles', contactPerson: 'Kiran Shah', designation: 'Production Head', category: 'Distributor', categoryNote: 'Textile manufacturing and distribution', active: 'Yes', mobile: '9445123789', email: 'kiran@ahmedabadtextiles.com', gstin: '24PQRST8901N9H3', address1: '369 Textile Market, Ashram Road', googlePin: 'https://goo.gl/maps/yzx567', city: 'Ahmedabad', state: 'Gujarat', country: 'India', pin: '380009', salesContact: 'sales3' },
-                        { name: 'Jaipur Handicrafts', contactPerson: 'Pooja Agarwal', designation: 'Creative Director', category: 'Retailer', categoryNote: 'Traditional handicrafts retailer', active: 'Yes', mobile: '9887654321', email: 'pooja@jaipurhandicrafts.com', gstin: '08UVWXY5432O0I4', address1: '741 Johari Bazaar, Pink City', googlePin: 'https://goo.gl/maps/abc890', city: 'Jaipur', state: 'Rajasthan', country: 'India', pin: '302003', salesContact: 'sales1' },
-                        { name: 'Cochin Spices Export', contactPerson: 'Suresh Nair', designation: 'Quality Manager', category: 'End User', categoryNote: 'Spices export business', active: 'Yes', mobile: '9876789123', email: 'suresh@cochinspices.com', gstin: '32ABCDE7890P1J5', address1: '852 Spice Market, Mattancherry', googlePin: 'https://goo.gl/maps/def123', city: 'Kochi', state: 'Kerala', country: 'India', pin: '682002', salesContact: 'sales2' },
-                        { name: 'Lucknow Food Products', contactPerson: 'Anita Verma', designation: 'Operations Manager', category: 'Wholesaler', categoryNote: 'Food products wholesaler', active: 'Yes', mobile: '9123789456', email: 'anita@lucknowfood.com', gstin: '09FGHIJ3456Q2K6', address1: '963 Chowk Area, Aminabad', googlePin: 'https://goo.gl/maps/ghi456', city: 'Lucknow', state: 'Uttar Pradesh', country: 'India', pin: '226018', salesContact: 'sales3' },
-                        { name: 'Chandigarh Electronics', contactPerson: 'Manpreet Kaur', designation: 'Store Owner', category: 'Distributor', categoryNote: 'Electronics distribution chain', active: 'Yes', mobile: '9988112233', email: 'manpreet@chandigarhelectronics.com', gstin: '04KLMNO6789R3L7', address1: '174 Sector 22, Industrial Area', googlePin: 'https://goo.gl/maps/jkl789', city: 'Chandigarh', state: 'Chandigarh', country: 'India', pin: '160022', salesContact: 'sales1' },
-                        { name: 'Bhopal Chemical Works', contactPerson: 'Rahul Tiwari', designation: 'Plant Manager', category: 'Retailer', categoryNote: 'Chemical manufacturing unit', active: 'No', mobile: '9876543987', email: 'rahul@bhopalchemical.com', gstin: '23PQRST2345S4M8', address1: '285 Industrial Estate, Mandideep', googlePin: 'https://goo.gl/maps/mno012', city: 'Bhopal', state: 'Madhya Pradesh', country: 'India', pin: '462046', salesContact: 'sales2' },
-                        { name: 'Indore Pharma Ltd', contactPerson: 'Dr. Kavita Jain', designation: 'Research Head', category: 'End User', categoryNote: 'Pharmaceutical research company', active: 'Yes', mobile: '9445667788', email: 'kavita@indorepharma.com', gstin: '23UVWXY9012T5N9', address1: '396 Pharma Park, Pithampur', googlePin: 'https://goo.gl/maps/pqr345', city: 'Indore', state: 'Madhya Pradesh', country: 'India', pin: '453661', salesContact: 'sales3' }
-                    ];
-                    // Insert new sample customers
-                    const insertedCustomers = await Customer.insertMany(sampleCustomers);
-                    console.log(`Successfully seeded ${insertedCustomers.length} customers`);
-                    res.json({
-                        success: true,
-                        message: `Successfully seeded ${insertedCustomers.length} customers`,
-                        customers: insertedCustomers
-                    });
-                }
-                catch (error) {
-                    console.error('Error seeding customers:', error);
-                    res.status(500).json({
-                        success: false,
-                        message: 'Error seeding customers',
-                        error: error.message
-                    });
-                }
-            });
+            // Security E4 (30 Nov 2026): the direct /unit-head/orders (login only, no permission check) and
+            // /sales-order-list routes are removed. They copied /api/unit-head/orders (unitHead → orders → view) and
+            // /api/unit-manager/sales-order-list, which the screens use.
+            // Security (27 Nov 2026): the no-login seed routes (seed-customers-now, seed/seed-customers, direct-seed-customers, seed-bank-accounts, seed-orders) are removed. They deleted every company's customers / orders / bank accounts (most likely how test-1's customers were lost).
             log("API routes registered successfully");
             // ─── Daily Cron Job — Payment Reminders & Overdue Detection ──────────────
             try {

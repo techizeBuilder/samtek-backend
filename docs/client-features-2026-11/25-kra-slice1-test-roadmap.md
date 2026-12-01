@@ -33,4 +33,10 @@ Change the role's KRA **from tomorrow**. The role shows *"changes from …"*, an
 ## Log
 | Step | Result | Notes |
 |---|---|---|
-| | | |
+| (asked) | Step work offered on a Sales role | **The user:** Production roles only (not the Head); server refuses elsewhere. See `25-kra-slice1-changes.md` |
+| 1 | **Passed 28 Nov:** Sales Employee v1 · 4 KRAs (30/40/20/10 with the duties); the wrong total refused | **Fixed (app-wide):** the refusal showed as a green "Success". `showSmartToast` treated any `new Error(…)` without an HTTP status as a success, which affected 9 places. Now it's a validation error with its message (`lib/toast-utils.js`) |
+| 2 | **Passed:** History lists v1–v3, each opening read-only | **Built (the user):** a change needs a reason; a save identical to the latest version is refused (the History showed no reasons, and v2 = v1) |
+| 3 | **Passed:** testsales employee given their own KRA ("Cover Asha's accounts" until 2 Dec); a role change asked keep / follow; kept | |
+| 4 | **Passed:** v5 from 29 Nov shown as upcoming; v4 in force today | |
+| 5 | **Passed:** testsales employee2 sees the role's v4, duty marks and "Changes from 29 Nov"; testsales employee sees their own (no upcoming); the Production Head: "HR hasn't set a KRA for you yet" | |
+| **Result** | **Slice 1 browser test COMPLETE, 28 Nov** | The KRAs are kept for slices 2–4 and removed after slice 4 |

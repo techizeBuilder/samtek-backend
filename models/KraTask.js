@@ -13,6 +13,9 @@ const StepSchema = new mongoose.Schema({
   done: { type: Boolean, default: false },
   doneAt: { type: Date, default: null },
   doneByName: { type: String, default: '' },
+  // Feature 36 (30 Nov 2026): on a shared task a step can be given to one member (only they tick it).
+  forPerson: { type: mongoose.Schema.Types.ObjectId, default: null },
+  forName: { type: String, default: '' },
 }, { _id: false });
 
 const FileSchema = new mongoose.Schema({ file: String, name: String, at: Date, byName: String }, { _id: false });
@@ -25,6 +28,19 @@ const KraTaskSchema = new mongoose.Schema({
   assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, // null = made by the system (a routine item)
   assignedByName: { type: String, default: '' },
   batchId: { type: mongoose.Schema.Types.ObjectId, default: null },
+  // Feature 36 (30 Nov 2026): a shared task = one record per member linked by share.id. The shared parts
+  // (status, steps, submissions, reviews, due date, blocker, comments, history) are written to every
+  // member's record together; each keeps its own KRA item, department, hours share and daily updates.
+  // primary = the record that stands for the task in Given by me / Everyone; deptPrimary = in My department.
+  // docs/client-features-2026-11/36-shared-tasks-logic.md
+  share: {
+    id: { type: mongoose.Schema.Types.ObjectId, default: null },
+    hours: { type: Number, default: null },
+    removed: { type: Boolean, default: false },
+    primary: { type: Boolean, default: false },
+    deptPrimary: { type: Boolean, default: false },
+    members: { type: [{ _id: false, person: mongoose.Schema.Types.ObjectId, name: String, kraName: String, hours: Number, department: String }], default: undefined },
+  },
   kra: {
     setId: { type: mongoose.Schema.Types.ObjectId, required: true },
     version: { type: Number, required: true },
@@ -63,7 +79,7 @@ const KraTaskSchema = new mongoose.Schema({
   cancelledAt: { type: Date, default: null },
   cancelReason: { type: String, default: '' },
   brief: { type: FileSchema, default: null },
-  submissions: { type: [{ _id: false, at: Date, note: String, file: FileSchema }], default: [] },
+  submissions: { type: [{ _id: false, at: Date, byName: String, note: String, file: FileSchema }], default: [] }, // byName: who submitted (a shared task: any member)
   comments: { type: [{ _id: false, at: Date, byName: String, by: mongoose.Schema.Types.ObjectId, text: String }], default: [] },
   activity: { type: [{ _id: false, at: Date, byName: String, text: String }], default: [] },
 }, { timestamps: true });
@@ -76,5 +92,6 @@ KraTaskSchema.index({ company: 1, createdAt: -1 });
 KraTaskSchema.index({ company: 1, person: 1, acceptedAt: 1 }); // slice 4: tasks accepted in a period
 KraTaskSchema.index({ company: 1, person: 1, 'routine.dutyId': 1, 'routine.day': 1 }, { unique: true, partialFilterExpression: { type: 'routine' } });
 KraTaskSchema.index({ company: 1, type: 1, 'routine.day': 1, status: 1 });
+KraTaskSchema.index({ company: 1, 'share.id': 1 }, { partialFilterExpression: { 'share.id': { $type: 'objectId' } } }); // feature 36
 
 export default mongoose.models.KraTask || mongoose.model('KraTask', KraTaskSchema);

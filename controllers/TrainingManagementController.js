@@ -698,6 +698,7 @@ export const createTrainingModule = async (req, res) => {
 
     } catch (error) {
         console.error("Error creating module:", error);
+        if (error?.name === "ValidationError" || error?.name === "CastError") return res.status(400).json({ success: false, message: error.message }); // S10
         res.status(500).json({ success: false, message: "Server error", error: error.message });
     }
 };
@@ -795,6 +796,7 @@ export const updateTrainingModule = async (req, res) => {
         res.status(200).json({ success: true, message: "Module updated successfully.", data: updatedModule });
     } catch (error) {
         console.error("Error updating module:", error);
+        if (error?.name === "ValidationError" || error?.name === "CastError") return res.status(400).json({ success: false, message: error.message }); // S10
         res.status(500).json({ success: false, message: "Server error", error: error.message });
     }
 };

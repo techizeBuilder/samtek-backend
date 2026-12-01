@@ -1,5 +1,7 @@
 import LeadPayment from '../models/LeadPayment.js';
 import Lead from '../models/Lead.js';
+import { ownRecordsOnly, isCruncher } from '../middleware/salesOwnRecords.js'; // security S11
+import { userHasPermission } from '../middleware/permissions.js';
 import { Account } from '../models/Account.js';
 import notificationService from '../services/notificationService.js';
 import { createLedgerTransaction } from '../utils/leadPaymentLedger.js';
@@ -132,6 +134,12 @@ export const getLeadPayments = async (req, res) => {
     const { leadId, leadIds, status } = req.query;
 
     const query = { companyId };
+    // S11 (30 Nov 2026): a Sales Employee (not a Cruncher, not Accounts) sees only the payments on their own leads,
+    // the leads their Payment Requests page lists.
+    if (ownRecordsOnly(req.user) && !userHasPermission(req.user, 'accounts', 'sales', 'view') && !(await isCruncher(req.user))) {
+      const mine = await Lead.distinct('_id', { companyId, $or: [{ assignedTo: req.user._id }, { observer: req.user._id }] });
+      query.$and = [{ leadId: { $in: mine } }];
+    }
     if (leadId) query.leadId = leadId;
     // `leadIds` (comma-separated) — used by Payment Verifications to scope
     // this fetch down to just the leads on the current paginated page,

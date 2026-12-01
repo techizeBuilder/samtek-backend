@@ -20,7 +20,7 @@
 3. Take that person off (×) with **Left at** 30 minutes ago.
 4. Open **History**:
    - **Step started**, with who starts working with it and "entered … by …"
-   - **"{name} working since …"**
+   - **"{name} put on by {you}, working since …"** (one line; fixed 27 Nov, it was two)
    - **"{name} taken off by {you}"**, with the span on the step and "entered …"
 
 ## 3. Finish
@@ -35,4 +35,9 @@
 ## Log
 | Step | Result | Notes |
 |---|---|---|
-| | | |
+| Setup | ORD-2026-019 (IHT × 2) raised with the sweep's function; Fan stock 0 → 2; order made-time moved to 09:00; 6 people punched in 09:00 (device rows) | Undo list `D:\cs\db-backups\f18-browser-test-2026-11-27` |
+| 1 | **Passed** (plus extra plan changes, all listed and tagged) | |
+| 3 | **Passed**: 14:20 → 16:54 (2 h 34 min); test production employee 1.9 h (40 min of the 13:00–15:00 lunch asked and taken off), Rahul Pramanik 0.5 h; Actual 2.4 = History's "Step finished" | |
+| 4 | **Passed**: unit 2's History holds only its own line (Test Worker Four planned); the Production Employee (Orders view + add, no edit) sees times and History, no Add / × / hours / Start | Add people etc. follow the **Production → Orders → Edit** switch (screen and server), not the role. One switch for the whole page |
+| **Result** | **Feature 18 browser test COMPLETE, 27 Nov** | ORD-2026-019 kept for feature 19's test; clean-up after it |
+| 2 | Passed after fixes | **Fixed:** (a) with a back-dated Start, people planned before Start was pressed lost "planned" and weren't named on "Step started": now compared with when Start was pressed; (b) a late joiner had two lines ("put on" + "working since"): now one; (c) "entered … by" showed the login name: `req.user` never had the full name (59 places read it), now it does. Check `stepevents` 7/7; `steptimes` 28 (its 2 checks expected the login name), `stephistory` 18, `companyaccess` 42 |

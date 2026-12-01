@@ -26,7 +26,7 @@ export async function kraTasksFor(companyId, personIds, { from, to, fromDate, to
         { $or: [{ status: { $in: ['Assigned', 'InProgress', 'Rework', 'Submitted'] } }, { updatedAt: { $gte: from } }] },
       ] },
     ],
-  }).select('person kra type size effortHours dueAt status acceptedAt cancelledAt firstSubmittedAt submissions.at reviews.at reviews.decision reviews.severity reviews.rating routine.day doneAt firstDoneAt').lean();
+  }).select('person kra type size effortHours share.hours dueAt status acceptedAt cancelledAt firstSubmittedAt submissions.at reviews.at reviews.decision reviews.severity reviews.rating routine.day doneAt firstDoneAt').lean();
 }
 
 /**

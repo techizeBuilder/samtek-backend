@@ -128,7 +128,8 @@ export async function rolesOverview(companyId) {
     const next = sets.filter((s) => s.effectiveFrom > today).sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom))[0];
     return {
       current: cur ? { version: cur.version, effectiveFrom: cur.effectiveFrom, items: cur.items.length } : null,
-      stepsNoStepWork: !!cur && stepRoles.has(role) && !cur.items.some((i) => i.builtIn === 'stepWork'),
+      // Only where Step work is allowed (28 Nov 2026): elsewhere it can't be added, so the warning couldn't be acted on.
+      stepsNoStepWork: !!cur && stepRoles.has(role) && stepWorkAllowed(role) && !cur.items.some((i) => i.builtIn === 'stepWork'),
       upcoming: next ? { version: next.version, effectiveFrom: next.effectiveFrom, items: next.items.length } : null,
     };
   };
@@ -163,7 +164,7 @@ export async function roleKra(companyId, role, { page = 1, search = '', limit = 
   ]);
   const own = await ownNow(companyId, allInRole.map((u) => u._id), today);
   return {
-    role, today, current, upcoming,
+    role, today, current, upcoming, stepWorkAllowed: stepWorkAllowed(role),
     history: history.map((h) => ({ _id: h._id, version: h.version, effectiveFrom: h.effectiveFrom, note: h.note, savedByName: h.savedByName, savedAt: h.createdAt, items: h.items.length })),
     people: people.map((u) => ({ _id: u._id, name: u.fullName || u.username, employeeId: u.employeeId || '', ownKra: own.has(String(u._id)) })),
     total, page: pg, limit: lim,
@@ -261,12 +262,45 @@ async function knownRole(companyId, role) {
  * people: [{ person, action: 'keep' | 'follow' }] } — people with their own KRA in this role
  * who should follow the role's set from that date.
  */
+/**
+ * Step work only for Production's roles, not the Head (28 Nov 2026, the user): only those people can be
+ * put on a step (eligiblePeopleQuery), so for anyone else it could never be measured.
+ */
+export const stepWorkAllowed = (role) => departmentNameForRole(role) === 'Production' && role !== 'Production Head';
+
+// History stays meaningful (28 Nov 2026, the user): a change needs a reason, and a save identical to the
+// latest version is refused. Compared on what a person sees, not on internal ids.
+const shapeOf = (items = []) => JSON.stringify(items.map((i) => ({
+  builtIn: i.builtIn || null, name: i.name, weight: Number(i.weight), endsOn: i.endsOn || null,
+  description: i.description || '', kpi: i.kpi || '',
+  routine: (i.routine || []).map((d) => ({ title: d.title, frequency: d.frequency, weekday: d.weekday ?? null, monthDay: d.monthDay ?? null, dueTime: d.dueTime, track: !!d.track, needsFile: !!d.needsFile })),
+})));
+async function refuseNoChange(query, items, effectiveFrom) {
+  const latest = await KraSet.findOne(query).sort({ version: -1 }).select('version items effectiveFrom followsRole').lean();
+  if (latest && !latest.followsRole && latest.effectiveFrom === effectiveFrom && shapeOf(latest.items) === shapeOf(items)) {
+    throw new KraError(400, `Nothing changed: this is the same as version ${latest.version}.`);
+  }
+  return latest;
+}
+const needReason = (note) => {
+  if (!String(note || '').trim()) throw new KraError(400, 'Say why it changed (it is kept in the history).');
+};
+function refuseStepWork(role, items) {
+  if (items.some((i) => i.builtIn === 'stepWork') && !stepWorkAllowed(role)) {
+    throw new KraError(400, `Step work is measured from Process Execution, where only Production's people (not the Head) work, so it can't be in the ${role || 'this'} KRA.`);
+  }
+}
+
 export async function saveRoleKra(user, role, body = {}) {
   const r = await knownRole(user.companyId, role);
   const effectiveFrom = checkDate(body.effectiveFrom);
   const items = cleanItems(body.items, effectiveFrom, await knownIdsFor(user.companyId, { role: r }));
-  const by = await whoIs(user);
+  refuseStepWork(r, items);
   const C = oid(user.companyId);
+  // The first version needs no reason; every change after it does, and must change something.
+  const latest = await refuseNoChange({ company: C, scope: 'role', role: r }, items, effectiveFrom);
+  if (latest) needReason(body.note);
+  const by = await whoIs(user);
   const doc = await KraSet.create({
     company: C, scope: 'role', role: r, version: await nextVersion({ company: C, scope: 'role', role: r }),
     effectiveFrom, items, note: String(body.note || '').trim().slice(0, 300), savedBy: user._id, savedByName: by,
@@ -304,6 +338,7 @@ export async function personKra(user, personId) {
     ownHistory: own.map(summary),
     roleHistory: roleHistory.map((h) => ({ _id: h._id, version: h.version, effectiveFrom: h.effectiveFrom, note: h.note, savedByName: h.savedByName, savedAt: h.createdAt, items: h.items.length })),
     canEdit: canEditKra(user),
+    stepWorkAllowed: stepWorkAllowed(p.role),
   };
 }
 
@@ -321,6 +356,10 @@ export async function savePersonKra(user, personId, body = {}) {
   }
   // Their own copy keeps the role's item ids, so tasks stay linked whichever set they're on.
   const items = cleanItems(body.items, effectiveFrom, await knownIdsFor(user.companyId, { role: p.role, person: p._id }));
+  refuseStepWork(p.role, items);
+  // A person's own KRA is always a change from what they had: it needs a reason and a difference.
+  needReason(body.note);
+  await refuseNoChange({ company: C, scope: 'person', person: p._id }, items, effectiveFrom);
   return KraSet.create({ ...base, items });
 }
 

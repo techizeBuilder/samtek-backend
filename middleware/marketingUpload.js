@@ -1,6 +1,7 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 const ALLOWED_MIMES = {
   'application/pdf': 'PDF',
@@ -21,7 +22,7 @@ const storage = multer.diskStorage({
   },
   filename(req, file, cb) {
     const unique = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    cb(null, 'mkt-' + unique + path.extname(file.originalname));
+    cb(null, 'mkt-' + unique + safeExt(file));
   },
 });
 

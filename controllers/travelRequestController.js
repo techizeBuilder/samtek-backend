@@ -3,6 +3,10 @@
 import TravelRequest from "../models/TravelRequest.js";
 import User from "../models/User.js";
 import { canApprove } from "../utils/companyScope.js";
+import fs from "fs";
+
+// A refused upload removes the file multer already stored (E3, 28 Nov 2026): refusals mustn't leave files on disk.
+const dropFile = (req) => { if (req?.file?.path) fs.unlink(req.file.path, () => {}); };
 
 /* ================= CREATE ================= */
 export const createTravelRequest = async (req, res) => {
@@ -32,6 +36,7 @@ export const createTravelRequest = async (req, res) => {
     res.status(201).json(request);
   } catch (error) {
     console.error(error);
+    if (error?.name === "ValidationError" || error?.name === "CastError") return res.status(400).json({ message: error.message }); // security row 4 (28 Nov): bad input is 400, not 500
     res.status(500).json({
       message: "Failed to create travel request",
     });
@@ -86,21 +91,35 @@ export const getAllTravelRequests = async (req, res) => {
 };
 
 /* ================= UPDATE (VIEW / EDIT) ================= */
+// Security E1 (28 Nov 2026): this found the request by id alone and wrote the whole body onto it, so anyone
+// could change any travel request in any company, including setting their own to APPROVED / PAID. Now the
+// employee edits only their own request, only while it waits (PENDING), and only the form's fields. The
+// status changes only through the manager's / HR's decision routes (canApprove).
+const EDITABLE = ['purpose', 'destination', 'fromDate', 'toDate', 'budget', 'remarks'];
 export const updateTravelRequest = async (req, res) => {
   try {
-    const request = await TravelRequest.findOneAndUpdate(
-      {
-        _id: req.params.id,
-      },
-      req.body,
-      { new: true },
-    );
+    const request = await TravelRequest.findOne({ _id: req.params.id, employee: req.user._id });
     if (!request) {
+      dropFile(req);
       return res.status(404).json({ message: "Request not found" });
     }
-
+    if (request.status !== "PENDING") {
+      dropFile(req);
+      return res.status(400).json({ message: "Only a request still waiting for a decision can be changed." });
+    }
+    const b = req.body || {};
+    if (b.budget !== undefined && !(Number(b.budget) >= 0)) {
+      return res.status(400).json({ message: "The budget must be a number, 0 or more." });
+    }
+    for (const k of EDITABLE) if (b[k] !== undefined) request[k] = k === 'budget' ? Number(b[k]) : b[k];
+    if (req.file) request.receiptUrl = `/uploads/travel/${req.file.filename}`;
+    if (request.fromDate && request.toDate && new Date(request.toDate) < new Date(request.fromDate)) {
+      return res.status(400).json({ message: "The return date can't be before the start date." });
+    }
+    await request.save();
     res.json(request);
   } catch (error) {
+    if (error?.name === "ValidationError" || error?.name === "CastError") return res.status(400).json({ message: error.message });
     res.status(500).json({ message: "Failed to update request" });
   }
 };
@@ -230,14 +249,17 @@ export const updateManagerTravelStatus = async (
 export const uploadTravelReceipt = async (req, res) => {
   try {
 
-    const travel = await TravelRequest.findById(req.params.id);
+    // Security E3 (28 Nov 2026): only your own travel request (it found any request, in any company).
+    const travel = await TravelRequest.findOne({ _id: req.params.id, employee: req.user._id });
 
 
     if (!travel) {
+      dropFile(req);
       return res.status(404).json({ message: "Travel request not found" });
     }
 
     if (travel.status?.toUpperCase() !== "APPROVED") {
+      dropFile(req);
       return res
         .status(400)
         .json({ message: "Receipt allowed only for approved travel" });

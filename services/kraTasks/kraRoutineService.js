@@ -151,7 +151,7 @@ export async function runReminders(kind, day = todayIndia(), { companyId = null,
           } },
         ]),
         KraTask.aggregate([
-          { $match: { company: C, assignedBy: { $ne: null }, type: { $ne: 'routine' }, status: { $in: [...OPEN, 'Submitted'] } } },
+          { $match: { company: C, assignedBy: { $ne: null }, type: { $ne: 'routine' }, status: { $in: [...OPEN, 'Submitted'] }, 'share.removed': { $ne: true }, $or: [{ 'share.id': null }, { 'share.primary': true }] } }, // feature 36: a shared task once
           { $group: {
             _id: '$assignedBy',
             review: { $sum: { $cond: [{ $eq: ['$status', 'Submitted'] }, 1, 0] } },

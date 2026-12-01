@@ -5,6 +5,7 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 const DIR = 'uploads/warranty-claims/';
 const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
@@ -16,7 +17,7 @@ const upload = multer({
       cb(null, DIR);
     },
     filename(req, file, cb) {
-      cb(null, 'claim-' + Date.now() + '-' + Math.round(Math.random() * 1e9) + path.extname(file.originalname).toLowerCase());
+      cb(null, 'claim-' + Date.now() + '-' + Math.round(Math.random() * 1e9) + safeExt(file));
     },
   }),
   limits: { fileSize: 10 * 1024 * 1024, files: 5 },

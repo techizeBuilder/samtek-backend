@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import User from '../models/User.js';
 import Customer from '../models/Customer.js';
 import Order from '../models/Order.js';
@@ -13,6 +14,16 @@ import CutoffTime from '../models/CutoffTime.js';
 import { sendPaymentReminderEmail, sendQuotationEmail } from '../services/emailService.js';
 import { getSellableItems, NOT_RELEASED_FOR_SALE, unavailableForSaleReason } from '../services/sellableItemsService.js';
 import RDPlant from '../models/RDPlant.js';
+
+// Security S7 (30 Nov 2026): returns / damages are seen and deleted within the caller's company (the Super Admin:
+// all); a Sales Employee only their own, like the update handlers.
+const returnScope = (req) => {
+  const role = req.user?.role;
+  if (role === 'Super Admin' || role === 'Superadmin') return {};
+  const scope = req.user?.companyId ? { companyId: new mongoose.Types.ObjectId(String(req.user.companyId)) } : {};
+  if (role === 'Sales' || role === 'Sales Employee') scope.salesPerson = new mongoose.Types.ObjectId(String(req.user._id));
+  return scope;
+};
 
 export const getSales = async (req, res) => {
   try {
@@ -994,8 +1005,9 @@ export const getSalespersonReturns = async (req, res) => {
 
     console.log('🔄 getSalespersonReturns called - getting all returns');
 
-    // Simple query - just get returns by type
-    let query = { type: 'refund' };
+    // Security S7 (30 Nov 2026): this listed every company's returns. Now the caller's company, and a Sales
+    // Employee's own (as the update already checks).
+    let query = { type: 'refund', ...returnScope(req) };
 
     if (status && status !== 'all') {
       query.status = status;
@@ -1050,8 +1062,8 @@ export const getSalespersonDamages = async (req, res) => {
 
     console.log('🔄 getSalespersonDamages called - getting all damages');
 
-    // Simple query - just get damages by type
-    let query = { type: 'damage' };
+    // Security S7 (30 Nov 2026): the caller's company (it listed every company's), a Sales Employee's own.
+    let query = { type: 'damage', ...returnScope(req) };
 
     if (status && status !== 'all') {
       query.status = status;
@@ -2034,6 +2046,7 @@ export const createSalespersonReturn = async (req, res) => {
     });
   } catch (error) {
     console.error('Create salesperson return error:', error);
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') return res.status(400).json({ success: false, message: error.message }); // S10
     res.status(500).json({
       success: false,
       message: 'Failed to create return',
@@ -2164,6 +2177,7 @@ export const createSalespersonDamage = async (req, res) => {
     });
   } catch (error) {
     console.error('Create salesperson damage error:', error);
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') return res.status(400).json({ success: false, message: error.message }); // S10
     res.status(500).json({
       success: false,
       message: 'Failed to create damage',
@@ -2238,8 +2252,8 @@ export const deleteSalespersonReturn = async (req, res) => {
       userId: req.user._id
     });
 
-    // Find the return first
-    const returnDoc = await Return.findById(id);
+    // Find the return first (S7: within the caller's company, a Sales Employee's own; it deleted any company's)
+    const returnDoc = await Return.findOne({ _id: id, ...returnScope(req) });
     if (!returnDoc) {
       return res.status(404).json({
         success: false,
@@ -2277,8 +2291,8 @@ export const deleteSalespersonDamage = async (req, res) => {
       userId: req.user._id
     });
 
-    // Find the damage first
-    const damageDoc = await Return.findById(id);
+    // Find the damage first (S7: within the caller's company, a Sales Employee's own)
+    const damageDoc = await Return.findOne({ _id: id, ...returnScope(req) });
     if (!damageDoc) {
       return res.status(404).json({
         success: false,

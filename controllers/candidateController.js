@@ -2,7 +2,15 @@
 
 import Candidate from "../models/Candidate.js";
 import JobOpening from "../models/JobOpenings.js";
-import { companyMatch } from "../utils/companyScope.js";
+import { companyMatch, isPlatformAdmin } from "../utils/companyScope.js";
+import { userHasPermission } from "../middleware/permissions.js";
+
+// Security row 4 (28 Nov 2026): a Manager's "interviewFeedback" switch let them change ANY candidate in the
+// company. HR (and holders of HR's own recruitment switches) keep that; a Manager changes only the
+// candidates they interview: the candidate's or the job's recruiting manager.
+const RECRUIT_HR_ROLES = ["HR-Admin", "Hr Admin", "Company Admin"];
+const isRecruitHr = (u) => isPlatformAdmin(u) || RECRUIT_HR_ROLES.includes(u?.role)
+  || ["candidates", "interviewPipeline"].some((f) => userHasPermission(u, "hrms", f, "edit"));
 
 /**
  * ➕ Add Candidate
@@ -313,6 +321,17 @@ export const updateInterviewFeedback = async (req, res) => {
       feedback,
       status 
     } = req.body;
+
+    if (!isRecruitHr(req.user)) {
+      const c = await Candidate.findOne({ _id: req.params.id, ...companyMatch(req.user) }).select("recruitingManager jobId").lean();
+      if (!c) return res.status(404).json({ message: "Candidate not found" });
+      const me = String(req.user._id);
+      const job = !c.recruitingManager || String(c.recruitingManager) !== me
+        ? await JobOpening.findById(c.jobId).select("recruitingManager").lean() : null;
+      if (String(c.recruitingManager || "") !== me && String(job?.recruitingManager || "") !== me) {
+        return res.status(403).json({ message: "You can give feedback only on candidates you interview." });
+      }
+    }
 
     const candidate = await Candidate.findOneAndUpdate({ _id: req.params.id, ...companyMatch(req.user) },
       { 

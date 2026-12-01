@@ -5,6 +5,7 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 export const QUOTE_EVIDENCE_MAX_FILES = 5;
 export const QUOTE_EVIDENCE_MAX_MB = 10;
@@ -27,7 +28,7 @@ const storage = multer.diskStorage({
   },
   filename(req, file, cb) {
     const unique = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    cb(null, 'quote-evidence-' + unique + path.extname(file.originalname).toLowerCase());
+    cb(null, 'quote-evidence-' + unique + safeExt(file));
   },
 });
 

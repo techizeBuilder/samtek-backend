@@ -9,6 +9,7 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 const DIRS = { warrantyCard: 'uploads/warranty-cards/', vendorInvoiceFile: 'uploads/vendor-invoices/' };
 const PREFIX = { warrantyCard: 'warranty-', vendorInvoiceFile: 'vendor-invoice-' };
@@ -21,7 +22,7 @@ const storage = multer.diskStorage({
     cb(null, dir);
   },
   filename(req, file, cb) {
-    cb(null, (PREFIX[file.fieldname] || 'upload-') + Date.now() + '-' + Math.round(Math.random() * 1e9) + path.extname(file.originalname).toLowerCase());
+    cb(null, (PREFIX[file.fieldname] || 'upload-') + Date.now() + '-' + Math.round(Math.random() * 1e9) + safeExt(file));
   },
 });
 

@@ -37,6 +37,12 @@ const MachineBOMSchema = new mongoose.Schema({
   version: { type: String, default: 'v1.0' },
   isLocked: { type: Boolean, default: false },
   lockedAt: { type: String, default: null },
+  // Unlock BOM (27 Nov 2026, the user): the R&D Head can unlock a locked BOM directly, with a reason.
+  // (An approved Change Request still unlocks it too.) R&D locks it again with Lock BOM.
+  unlockHistory: {
+    type: [{ at: Date, by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, byName: String, reason: String }],
+    default: [],
+  },
   childParts: { type: [ChildPartLineSchema], default: [] },
   // Machine's own extra Materials/Tools — same MaterialLineSchema
   // ChildPartBOM's own materials[] uses (imported, not re-copied a third

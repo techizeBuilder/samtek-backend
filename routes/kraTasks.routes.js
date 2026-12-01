@@ -4,10 +4,11 @@ import { Router } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 import { authenticateToken } from '../middleware/auth.js';
 import {
   TaskError, givablePeople, getSettings, saveSettings, createTasks, listTasks, getTask, startTask, toggleStep,
-  submitTask, reviewTask, changeDue, editTask, cancelTask, commentTask, legacyTasks,
+  submitTask, reviewTask, changeDue, editTask, cancelTask, commentTask, addMember, removeMember, setShares,
   writeUpdate, raiseBlocker, clearBlocker, tickRoutine, sendBackRoutine, todayFor,
 } from '../services/kraTasks/kraTaskService.js';
 import { taskReport, personReport } from '../services/kraTasks/kraReportService.js';
@@ -23,7 +24,7 @@ const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf',
 const upload = multer({
   storage: multer.diskStorage({
     destination(req, file, cb) { if (!fs.existsSync(DIR)) fs.mkdirSync(DIR, { recursive: true }); cb(null, DIR); },
-    filename(req, file, cb) { cb(null, `task-${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(file.originalname || '').toLowerCase()}`); },
+    filename(req, file, cb) { cb(null, `task-${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt(file)}`); },
   }),
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
   fileFilter(req, file, cb) { if (ALLOWED.includes(file.mimetype)) return cb(null, true); cb(new Error('Attach a photo, PDF, Word or Excel file.')); },
@@ -57,7 +58,6 @@ router.get('/today', handle((req) => todayFor(req.user))); // slice 3: My tasks 
 // Slice 4: reports (heads: their department; HR and the top admins: everyone).
 router.get('/report', requireTaskAccess('view'), handle((req) => taskReport(req.user, req.query)));
 router.get('/report/person/:id', requireTaskAccess('view'), handle((req) => personReport(req.user, req.params.id, req.query)));
-router.get('/legacy', requireTaskAccess('view'), handle((req) => legacyTasks(req.user, req.query)));
 router.get('/', requireTaskAccess('view', notMine), handle((req) => listTasks(req.user, req.query)));
 router.post('/', requireTaskAccess('add'), withFile, handle((req) => createTasks(req.user, req.body || {}, req.taskFile)));
 router.get('/:id', handle((req) => getTask(req.user, req.params.id)));
@@ -68,6 +68,10 @@ router.post('/:id/submit', withFile, handle((req) => submitTask(req.user, req.pa
 router.post('/:id/review', requireTaskAccess('edit'), handle((req) => reviewTask(req.user, req.params.id, req.body || {})));
 router.post('/:id/due', requireTaskAccess('edit'), handle((req) => changeDue(req.user, req.params.id, req.body || {})));
 router.post('/:id/cancel', requireTaskAccess('delete'), handle((req) => cancelTask(req.user, req.params.id, req.body || {})));
+// Feature 36: a shared task's members (the giver, until it's submitted).
+router.post('/:id/members', requireTaskAccess('edit'), handle((req) => addMember(req.user, req.params.id, req.body || {})));
+router.delete('/:id/members/:personId', requireTaskAccess('edit'), handle((req) => removeMember(req.user, req.params.id, req.params.personId, req.body || {})));
+router.put('/:id/shares', requireTaskAccess('edit'), handle((req) => setShares(req.user, req.params.id, req.body || {})));
 router.post('/:id/comment', handle((req) => commentTask(req.user, req.params.id, req.body || {})));
 // Slice 3: daily updates, blockers, routine items.
 router.post('/:id/update', handle((req) => writeUpdate(req.user, req.params.id, req.body || {})));

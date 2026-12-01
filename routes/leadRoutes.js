@@ -1,5 +1,6 @@
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
+import { ownLeadParam } from '../middleware/salesOwnRecords.js'; // security S9
 import {
   createLead,
   getLeads,
@@ -48,6 +49,8 @@ router.post('/facebook-webhook',   receiveFacebookWebhook);
 
 // ─── Authenticated Routes ─────────────────────────────────────────────────────
 router.use(authenticateToken);
+// Security S9 (30 Nov 2026): a Sales Employee reaches only their own records by id (middleware/salesOwnRecords.js).
+router.param('id', ownLeadParam);
 
 const leadsView = checkPermission('sales', 'leads', 'view');
 const leadsAdd = checkPermission('sales', 'leads', 'add');

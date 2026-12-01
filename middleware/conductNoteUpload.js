@@ -5,6 +5,7 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 export const CONDUCT_FILE_MAX_MB = 10;
 export const CONDUCT_DIR = 'uploads/conduct-notes/';
@@ -17,7 +18,7 @@ const upload = multer({
       cb(null, CONDUCT_DIR);
     },
     filename(req, file, cb) {
-      cb(null, `conduct-${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(file.originalname).toLowerCase()}`);
+      cb(null, `conduct-${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt(file)}`);
     },
   }),
   limits: { fileSize: CONDUCT_FILE_MAX_MB * 1024 * 1024, files: 1 },

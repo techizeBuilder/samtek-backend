@@ -21,9 +21,9 @@
 | 1 | Super Admin | **Checked 25 Nov:** guards hold; 5 findings, **all fixed** the same day |
 | 2 | Company Admin | **Checked 26 Nov, re-checked the full way (all 289 CA + HR routes) and M1–M6 fixed 27 Nov:** 11 pages read (9 already covered by suites); 1 finding (Operating Units had no company check, **fixed**), 1 low note left
 | 3 | HR Admin | **Checked 26 Nov (re-checked with row 2):** 6 findings (leave types and HR policy documents high, HR expenses medium, holidays, documents, dashboard low), **all fixed** the same day at the user's call
-| 4 | Manager | |
-| 5 | Employee (self-service) | |
-| 6 | Sales | |
+| 4 | Manager | **Checked 27–28 Nov (full way: 129 routes × 7 callers + team scope 48/48):** 7 findings (N1 high: any Manager could override anyone's leave balance; N2 /leaves/all company-wide; N4 interview feedback on any candidate; N5 public résumé upload served as a page; N3, N6, N7 low), **all fixed** 28 Nov at the user's call |
+| 5 | Employee (self-service) | **Checked 28 Nov (full way: 150 routes × 6 callers + own-records 63 checks):** 7 findings: **E1, E2, E3, E7 fixed 28 Nov** (high: any travel request editable incl. its status; an employee setting their own reporting manager / department / unit; a travel receipt onto anyone's request + unsafe file types + the Upload receipt button never worked); E4 (direct route removed), E5 (400 not 500), E6 (Leave Balance fixed; the rest are pages nothing opens) done 30 Nov. **Closed.** E7 = uploads saved under the uploader's extension + refused uploads left on disk, one shared rule now) |
+| 6 | Sales | **Checked 30 Nov (full way: 145 routes × 7 callers + records across 2 companies + own-order approvals):** 11 findings, **all fixed 30 Nov**: S1 webhook key text-only; S2 debug routes removed; S3–S5 by id own company; S4 customer switches; S6 order steps per department; S7 returns; S8 lead payments; S9 Sales Employees own records; S10 400s; S11 Payment Requests page works. Probe re-run: 80/80, no no-login routes, no 500s. **Closed.** Six are high: the website webhook key skipped (no login), debug routes leaking customers (no login), leads / customers / orders by id across companies (read, change, delete), and a Sales Employee approving their own order (shared switch names). |
 | 7 | Accounts (and Purchase) | |
 | 8 | Production | |
 | 9 | Packing | |
@@ -44,6 +44,10 @@
 - [2026-11-26: Company Admin](2026-11-26-company-admin.md)
 - [2026-11-26: HR Admin](2026-11-26-hr-admin.md)
 - [2026-11-26: re-check of Company Admin and HR the full way](2026-11-26-recheck-company-admin-hr.md) (M1–M6 fixed 27 Nov)
+- [2026-11-27: seed routes and the lost customers](2026-11-27-seed-routes-and-lost-customers.md)
+- [2026-11-28: Manager](2026-11-28-manager.md)
+- [2026-11-28: Employee](2026-11-28-employee.md) (all fixed)
+- [2026-11-30: Sales](2026-11-30-sales.md) (all fixed)
 
 ## Notes
 - **The probes live in the scratchpad test kit,** e.g. `sec-superadmin-probe.mjs`. They clean up after themselves.

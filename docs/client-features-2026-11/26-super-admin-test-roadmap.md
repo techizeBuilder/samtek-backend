@@ -9,8 +9,8 @@
    - The tiles show the totals.
    - The company table has a row per company and a Total row.
 2. **Check two rows against what you know:**
-   - **test-1 company:** 29 orders, order value ₹12,39,689, 0 open, 84 customers, 83 leads (80 won), 35 users
-   - **Nexora:** 41 orders, ₹1,49,34,656, 29 open, 43 leads (27 won)
+   - **test-1 company:** 29 orders, order value ₹12,39,689, 0 open, 92 customers (rebuilt 27 Nov), 84 leads (80 won), 37 users
+   - **Nexora:** 41 orders, ₹1,49,34,656, 29 open, 33 customers, 43 leads (27 won)
 3. **Full report** on test-1 opens the Company Report, whose leads part now shows 80 won (it showed 0 before).
 
 ## 2. One company
@@ -35,7 +35,7 @@
 3. **Open a person:** their numbers and orders.
 
 ## 5. Customers
-1. **test-1:** 84 customers with their company, orders, order value and last order.
+1. **test-1:** 92 customers with their company, orders, order value and last order.
 2. **Inactive:** only inactive ones.
 3. **Open a customer:** their orders.
 

@@ -1,5 +1,6 @@
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
+import { ownLeadParam } from '../middleware/salesOwnRecords.js'; // security S9
 import { checkPermission, checkAnyPermission } from '../middleware/permissions.js';
 import {
   getLeadsForPayment,
@@ -13,6 +14,8 @@ import {
 const router = express.Router();
 
 router.use(authenticateToken);
+// Security S9 (30 Nov 2026): a Sales Employee reaches only their own records by id (middleware/salesOwnRecords.js).
+router.param('leadId', ownLeadParam);
 
 // Lead payments live under Accounts' "Sales" area (same feature key as
 // NOC Requests, Packed Orders, Order Forms, etc. in roleModulesConfig.js).
@@ -32,7 +35,9 @@ router.get('/bank-accounts', checkAnyPermission([['sales', 'leads'], ['accounts'
 router.post('/', salesAdd, addLeadPayment);
 
 // Get all lead payments
-router.get('/', salesView, getLeadPayments);
+// Security S11 (30 Nov 2026): the Sales Payment Requests page reads this list (it needed Accounts' switch, so Sales
+// got 403). Sales' Payment Requests switch may read it; a Sales Employee sees only their own leads' payments.
+router.get('/', checkAnyPermission([['accounts', 'sales'], ['sales', 'paymentRequests']], 'view'), getLeadPayments);
 
 // Get payment summary for a specific lead — also readable by Sales (Accounts'
 // own accounts.sales.view stays valid too) since the Sales Order Form auto-

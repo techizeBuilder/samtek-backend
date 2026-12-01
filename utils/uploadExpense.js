@@ -2,6 +2,7 @@
 import multer from "multer";
 import path from "path";
 import fs from "fs";
+import { safeExt } from "./safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 // Configure storage for Expense Receipts
 const storage = multer.diskStorage({
@@ -14,7 +15,7 @@ const storage = multer.diskStorage({
   },
   filename: function (req, file, cb) {
     const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    cb(null, "expense-" + uniqueSuffix + path.extname(file.originalname));
+    cb(null, "expense-" + uniqueSuffix + safeExt(file));
   },
 });
 

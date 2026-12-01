@@ -88,6 +88,7 @@ import {
   updateMachineBOMProcessDefinition,
   downloadMachineBOMPdf,
   lockMachineBOM,
+  unlockMachineBOM,
 } from '../controllers/machineBOMController.js';
 import {
   getProcessCategoryOptions,
@@ -443,6 +444,7 @@ router.put('/machine-bom/:machineId/materials/:lineId/reactivate', bomManagement
 router.put('/machine-bom/:machineId/production-cost', bomManagementEdit, updateMachineBOMProductionCost);
 router.put('/machine-bom/:machineId/process-definition', bomManagementEdit, updateMachineBOMProcessDefinition);
 router.put('/machine-bom/:machineId/lock', bomManagementEdit, lockMachineBOM);
+router.put('/machine-bom/:machineId/unlock', bomManagementEdit, unlockMachineBOM); // R&D Head only (checked inside)
 // Same dual-permission gate as the old RDBOM download route (bomByCodeView)
 // — Production's own Process Execution page now calls this route directly
 // (2026-09-16 cutover) to view/download a Machine's BOM, so a Production

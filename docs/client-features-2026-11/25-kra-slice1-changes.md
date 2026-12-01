@@ -87,3 +87,19 @@ HR (and the Company Admin) set each **role's KRA**: items with a target in words
 **Regression:** `hrperms` 33 (after refreshing its copies of the client's menu and permission files), `scorecard` 113.
 
 **Checks:** the server files pass the strict ES-module syntax check and the routes load; the screens bundle with every import found.
+
+
+## Changed 28 Nov 2026 (browser test, the user): Step work for Production roles only
+- **Why:** only Production's people (not the Head) can be put on a step (`eligiblePeopleQuery`), so Step work could never be measured for any other role.
+- **The KRA page** offers **Add Step work** only on Production department roles, not the Production Head. The server tells it which (`stepWorkAllowed` on the role's and the person's KRA).
+- **The server refuses** a Step work item on any other role's or person's KRA: "Step work is measured from Process Execution, where only Production's people (not the Head) work…".
+- **The "steps but no Step work" warning** shows only for those roles.
+- **Files:** `services/kra/kraService.js` (`stepWorkAllowed`, `refuseStepWork`), `components/kra/KraItemsEditor.jsx` (`allowStepWork`), `pages/hrms/Kra/KraPage.jsx`.
+- **Tests:** `kra` 33. `kratasks` 43, `kradaily` 62 and `krascore` 28 had Step work in a Sales KRA and were moved to the rule; krascore now checks the warning and the allowed / refused flag. kradaily also got a date-drift fix (its 1 Dec reminder check).
+
+## Changed 28 Nov 2026 (browser test, the user): history stays meaningful
+- **A reason is required** for every change after a role's first version, and for every person's own KRA: "Say why it changed (it is kept in the history)." The page checks before sending and labels the field "required".
+- **A save identical to the latest version is refused:** "Nothing changed: this is the same as version N." Compared on names, weights, targets, descriptions, end dates, duties and the date; internal ids are ignored.
+- **Found because** the test's History showed v1, v2 and v3 with no reasons, and v2 was identical to v1.
+- **Files:** `services/kra/kraService.js` (`refuseNoChange`, `needReason`), `pages/hrms/Kra/KraPage.jsx`.
+- **Tests:** `kra` 36 (3 new: same again refused, no reason refused for a role and for a person; v3 now changes one target), `krascore` 28, `kratasks` 43, `kradaily` 62.

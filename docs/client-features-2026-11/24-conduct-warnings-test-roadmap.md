@@ -37,4 +37,9 @@
 ## Log
 | Step | Result | Notes |
 |---|---|---|
-| | | |
+| 1 | **Passed 28 Nov** (Teamwork 2 · At once; the first save kept "After HR approves" because only the number was changed) | |
+| 2 | **Passed** on Test Worker Five with **Behaviour** (not Discipline): warning first, Concern blocked, "Warning 1 of 1", verified, "warnings used" bell | |
+| 3 | **Passed:** Teamwork warnings Counted at once, no verify bell; after 2, "has to be a concern" | |
+| 4 | **Passed:** Safety warning needs a photo (Save disabled without one) | The note wasn't saved; written as HR ("Save note": HR's own note waits for someone else) |
+| 5 | **Passed:** HR's immediate action (Ownership, Serious) went to the Company Admin and was verified; Ownership 0 / 5 (−5); Behaviour / Discipline / Teamwork untouched by the warnings | **Fixed:** the score's note list read "verified by Counted at once"; now "counted at once (warning rule)" (`PersonScoreDialog.jsx`) |
+| **Result** | **Feature 24 browser test COMPLETE, 28 Nov** | Clean-up: the 5 test notes, the saved rules (test-1 back on the defaults) and 10 bells deleted; backup `db-backups/f24-browser-test-2026-11-28` |

@@ -12,7 +12,7 @@ import {
   deleteTravelRequest,
   uploadTravelReceipt,
 } from "../controllers/travelRequestController.js";
-import { travelUpload } from "../utils/travelUpload.js";
+import { travelUpload, travelReceiptUpload } from "../utils/travelUpload.js";
 import { authorizeRoles } from "../middleware/auth.js";
 import { checkPermission, checkAnyPermission } from "../middleware/permissions.js";
 // Approving and listing other people's requests needs a permission (2026-11-11).
@@ -28,7 +28,9 @@ TravelRequestRouter.post("/", travelUpload.single("receipt"), createTravelReques
 TravelRequestRouter.get("/me", getMyTravelRequests);
 TravelRequestRouter.put("/:id", travelUpload.single("receipt"), updateTravelRequest);
 TravelRequestRouter.delete("/:id", deleteTravelRequest);
-TravelRequestRouter.post("/:id/receipt", travelUpload.single("receipt"), uploadTravelReceipt);
+// E3 (28 Nov 2026): the screen uses PUT (it was always 404); both work, and only the owner's request takes it.
+TravelRequestRouter.post("/:id/receipt", travelReceiptUpload, uploadTravelReceipt);
+TravelRequestRouter.put("/:id/receipt", travelReceiptUpload, uploadTravelReceipt);
 
 // Manager
 TravelRequestRouter.get("/manager", can("travelRequests", "view"), getManagerTravelRequests);

@@ -47,6 +47,7 @@ export const createAttendanceRequest = async (req, res) => {
     });
   } catch (error) {
     console.error(error);
+    if (error?.name === "ValidationError" || error?.name === "CastError") return res.status(400).json({ message: error.message }); // security row 4 (28 Nov): bad input is 400, not 500
     res.status(500).json({ message: "Failed to submit attendance request" });
   }
 };

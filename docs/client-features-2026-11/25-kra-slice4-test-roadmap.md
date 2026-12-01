@@ -46,3 +46,7 @@
 
 ## 6. Clean up
 I remove the test's data and put the grace times back.
+
+## Log
+- **30 Nov 2026: COMPLETE.** Part 1: A's four KRA work parts and the total (66.5, C) checked against hand-worked numbers. The shared task counted by A's 15 h share. Part 2: the grace card saves, and is back at 30 min. Part 3: reports, the person view = HR's scorecard, last month. **Parts 4–5 accepted as covered by `krascore` (the user):** test-1 has no step work in the last 30 days (the earlier test clean-ups) and no Production KRA.
+- **Clean-up done (feature 25 slices 1–4 + feature 36):** test-1 back to the 28 Nov snapshot. Removed: 6 KRA sets, 18 tasks, 2 run records, the task-size settings (defaults again), 41 task bells, 2 files. Backup `D:csdb-backups25-browser-test-2026-11-28deleted-at-cleanup-2026-11-30`.

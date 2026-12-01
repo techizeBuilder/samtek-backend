@@ -174,3 +174,21 @@ Production no longer types the hours it's scored against. **R&D** sets each in-h
   - stephistory 18, ba 23, makebuy-gate 18, hrperms 33 (menu bundle rebuilt)
   - mpages 21, ordertrack 70, purchdays 36
 - **The screens compile** (esbuild).
+
+
+## Added 28 Nov 2026: unusual jobs stay out of history (the user, during the browser test)
+- **A flag is a one-job exception.** It protects that job's score and never changes the standard.
+- **History (the last 10 jobs that propose a new standard)** now leaves out a job whose latest flag is **approved** (the Company Admin agreed it was unusual) or **still waiting**. A **rejected** flag means a normal job, so it counts.
+- **Not changed:** the step's "Usually x h" averages and the delivery estimate's fallback (only the standard proposals were asked about).
+- **How:** `unusualRunsFilter` in `services/standards/standardService.js`, used by `recentRuns`, so both the waiting list and approving a history proposal follow it. The flags for those parts are read once (few), then left out before the last 10 are taken.
+- **Tested:** suite `stdflaghist` 7/7 (waiting / approved / rejected / a later flag wins / two unusual jobs leave too few runs); `stdapprove` 33, `stdprod` 52.
+
+## Added 28 Nov 2026: flags in their own tab (the user)
+- **Standard Hours (Company Admin) has two tabs.** **Standards** holds R&D's figures, history proposals and the approved table. **Flagged jobs** holds the one-job exceptions, each tab with its own waiting count.
+- **The Flagged jobs tab says** what a flag does: that job's score only, never the standard, and an approved job stays out of history.
+- **The flag bell** opens `?tab=flags` (`standardService.raiseFlag`). Today's one existing bell was pointed there too.
+- **Files:** `pages/hrms/CompanyAdmin/StandardHours.jsx`, `services/standards/standardService.js`.
+
+## Fixed 28 Nov 2026 (browser test, part 4)
+- **The flag decision bell opens the order** (`?order=<id>&unit=<n>`). Process Execution re-reads the address when it changes, so it works when you are already on the page. Today's two decision bells were pointed there too. `standardService.decide`, `ProcessExecution.jsx` (`useSearch`).
+- **While a flag waits,** a finished step's "took … under/over plan" compares with the earned standard, not the planned hours from the start. It showed 1.7 h under instead of 1.3 h. `StepCrew.jsx`.

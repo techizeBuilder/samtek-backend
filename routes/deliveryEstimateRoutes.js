@@ -4,11 +4,14 @@
 // (by role — their permissions start empty), like Performance Settings.
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
+import { ownLeadParam } from '../middleware/salesOwnRecords.js'; // security S9
 import { checkPermission } from '../middleware/permissions.js';
 import { listEstimableItems, postEstimate, putLeadEstimate, getSettings, putSettings } from '../controllers/deliveryEstimateController.js';
 
 const router = express.Router();
 router.use(authenticateToken);
+// Security S9 (30 Nov 2026): a Sales Employee reaches only their own records by id (middleware/salesOwnRecords.js). (/leads/:id is a lead)
+router.param('id', ownLeadParam);
 
 const COMPANY_ADMIN_ROLES = ['Company Admin', 'Super Admin'];
 const ordersView = checkPermission('sales', 'orders', 'view');

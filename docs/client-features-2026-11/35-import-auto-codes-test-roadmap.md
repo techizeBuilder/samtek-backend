@@ -34,3 +34,25 @@
 
 ## 6. Clean up
 I delete the test items, products, motors, Fabrication Master entries and plant (backup first).
+
+## Result (1 December 2026): PASSED
+*On test-1, as R&D, with the files in `Downloads\bulk-import-test\feature-35\` (built from the live templates by the kit's `f35-build.mjs`).*
+
+| Step | What the screen showed |
+|---|---|
+| **1. Inventory** | Zz Bearing 6205 / 6206 → **ZZB-001 / ZZB-002** (*made*); ZZ35-INV1 typed; the fabrication row took **ROU-001** from its master. Codes box Copy pasted into Excel as Row, Name, Code, Made. |
+| **2. Product Master** | Mistakes file: both problems (a Ref that's a code; "R9 … needs a Product Ref"). Good file: **ZIPMS612**, **ZIPMS612-2** (same initials → `-2`), ZZ35-PM3 typed; specs 2 / 0 / 1, and on Product Master. |
+| **3. Motor Master** | **MTR-003 / MTR-004** (*made*, after MTR-001/002); ZZ35-MTR3 typed; KWH from HP. |
+| **4. Plant Master** | The made codes worked: 2 plants, 1 + 2 machines, 2 + 1 motors. |
+| **5. Fabrication Master** | **ZZA-001** (*made*); ZZ35-FAB2 typed; weights worked out. |
+
+**Fixed during the test (wording only):**
+- **The Codes box:** a fabrication item's code now says **from master**, not "typed". The server marks the row `fromMaster`.
+- **The problem count:** "2 problems in 3 rows" now reads **"2 problems (3 rows checked)"**. The number is the file's rows.
+- **Fabrication sizes:** the field names are now in words: "legLength 50" reads **"leg length 50"**, and the same for OD, wall thickness, side A and thickness T.
+- **Checks:** `bulkinv` 61/61, and the client file compiles.
+
+**Clean-up:** done after a dry run.
+- **Deleted:** 10 items, 2 Fabrication Master entries, 2 plants, 15 tree / list values, 2 Store bells.
+- **Unchanged:** ROU-001's master entry; nothing else in test-1 changed.
+- **Backup:** `D:\cs\db-backups\f35-browser-test-2026-12-01\` (manifest + `deleted-at-cleanup.json`).

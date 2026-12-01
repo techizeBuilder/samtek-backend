@@ -3,6 +3,7 @@ import { USER_ROLES } from '../shared/schema.js';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 // Configure multer for logo uploads
 const storage = multer.diskStorage({
@@ -16,7 +17,7 @@ const storage = multer.diskStorage({
   },
   filename: function (req, file, cb) {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, 'company-logo-' + uniqueSuffix + path.extname(file.originalname));
+    cb(null, 'company-logo-' + uniqueSuffix + safeExt(file));
   }
 });
 

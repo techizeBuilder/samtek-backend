@@ -4,6 +4,11 @@ import mongoose from "mongoose";
 import LeaveType from "../models/LeaveType.js";
 import { companyMatch } from "../utils/companyScope.js";
 
+// Security E5 (30 Nov 2026): a form the database refuses (missing / wrong field) is 400 with the reason, not 500.
+const serverError = (res, error) => (error?.name === 'ValidationError' || error?.name === 'CastError')
+  ? res.status(400).json({ message: error.message })
+  : res.status(500).json({ message: "Server Error", error: error.message });
+
 // Security check day 3 (26 Nov 2026, finding 1): open / edit / delete by id were not limited to the
 // caller's company, so HR in one company could change or delete another company's leave types.
 // Now always within the company (the Super Admin: any). docs/security-checks/2026-11-26-hr-admin.md
@@ -37,7 +42,7 @@ export const addLeaveType = async (req, res) => {
     res.status(201).json({ message: "Leave type created successfully", leaveType });
   } catch (error) {
     console.error("Error creating leave type:", error);
-    res.status(500).json({ message: "Server Error", error: error.message });
+    return serverError(res, error);
   }
 };
 
@@ -62,7 +67,7 @@ export const getAllLeaveTypes = async (req, res) => {
     res.status(200).json(leaveTypes);
   } catch (error) {
     console.error("Error fetching leave types:", error);
-    res.status(500).json({ message: "Server Error", error: error.message });
+    return serverError(res, error);
   }
 };
 
@@ -78,7 +83,7 @@ export const getLeaveTypeById = async (req, res) => {
     res.status(200).json(leaveType);
   } catch (error) {
     console.error("Error fetching leave type by ID:", error);
-    res.status(500).json({ message: "Server Error", error: error.message });
+    return serverError(res, error);
   }
 };
 
@@ -114,7 +119,7 @@ export const updateLeaveType = async (req, res) => {
     res.status(200).json({ message: "Leave type updated successfully", leaveType: updatedLeaveType });
   } catch (error) {
     console.error("Error updating leave type:", error);
-    res.status(500).json({ message: "Server Error", error: error.message });
+    return serverError(res, error);
   }
 };
 
@@ -131,6 +136,6 @@ export const deleteLeaveTypeById = async (req, res) => {
     res.status(200).json({ message: "Leave type deleted successfully" });
   } catch (error) {
     console.error("Error deleting leave type:", error);
-    res.status(500).json({ message: "Server Error", error: error.message });
+    return serverError(res, error);
   }
 };

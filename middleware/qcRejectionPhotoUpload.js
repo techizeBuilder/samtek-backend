@@ -6,6 +6,7 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { safeExt } from "../utils/safeUpload.js"; // security E7: the saved extension is never a web-page type
 
 // Per decision: up to 5 on each reject line, 15 in all (2026-10-30).
 export const QC_PHOTO_MAX_FILES = 15;
@@ -21,7 +22,7 @@ const storage = multer.diskStorage({
   },
   filename(req, file, cb) {
     const unique = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    cb(null, 'qc-reject-' + unique + path.extname(file.originalname).toLowerCase());
+    cb(null, 'qc-reject-' + unique + safeExt(file));
   },
 });
 

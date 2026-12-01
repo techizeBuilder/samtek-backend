@@ -128,11 +128,26 @@ function rdWaiting(step, dec) {
   return !!step.editedAt && new Date(step.editedAt).getTime() > last;
 }
 
-/** The last 10 non-rework runs per part-step: Map `${partCode}|${stepKey}` → runs (newest first). */
+/**
+ * Runs history must not learn from (28 Nov 2026, the user): a step whose latest flag the Company Admin
+ * APPROVED (an unusual job) or hasn't decided yet. A rejected flag means a normal job, so it counts.
+ * Flags are few, so this is one small read; the result is a $nor list for the runs' $match.
+ */
+async function unusualRunsFilter(companyId, partCodes) {
+  const flags = await StepFlag.find({ company: oid(companyId), partCode: { $in: partCodes } })
+    .select('order unitIndex stepIndex status createdAt').sort({ createdAt: 1 }).lean();
+  const latest = new Map();
+  for (const f of flags) latest.set(`${f.order}|${f.unitIndex}|${f.stepIndex}`, f);
+  return [...latest.values()].filter((f) => f.status === 'Approved' || f.status === 'Pending')
+    .map((f) => ({ order: f.order, unitIndex: f.unitIndex, stepIndex: f.stepIndex }));
+}
+
+/** The last 10 non-rework runs per part-step, leaving out unusual (flagged) jobs: Map `${partCode}|${stepKey}` → runs (newest first). */
 async function recentRuns(companyId, partCodes) {
   if (!partCodes.length) return new Map();
+  const unusual = await unusualRunsFilter(companyId, partCodes);
   const rows = await StepRun.aggregate([
-    { $match: { company: oid(companyId), partCode: { $in: partCodes }, rework: { $ne: true } } },
+    { $match: { company: oid(companyId), partCode: { $in: partCodes }, rework: { $ne: true }, ...(unusual.length ? { $nor: unusual } : {}) } },
     { $group: {
       _id: { p: '$partCode', k: { $toLower: { $trim: { input: '$stepName' } } } },
       runs: { $topN: { n: 10, sortBy: { completedAt: -1 }, output: { pieces: '$pieces', crewSize: '$crewSize', workingHours: '$workingHours', completedAt: '$completedAt', rework: '$rework' } } },
@@ -217,7 +232,9 @@ export async function decide(companyId, user, { action, kind, partCode, stepName
         message: approve
           ? `${f.orderNo} ${f.stepName}: ${f.requestedHours} h counts for the score.`
           : `${f.orderNo} ${f.stepName}: the standard counts (${f.standardHours ?? '–'} h).${by.note ? ` ${by.note}` : ''}`,
-        type: 'production', icon: 'clock', priority: 'medium', targetUserId: f.flaggedBy, targetCompanyId: f.company, data: { link: '/production/process-execution' },
+        type: 'production', icon: 'clock', priority: 'medium', targetUserId: f.flaggedBy, targetCompanyId: f.company,
+        // Opens that order and unit (28 Nov 2026, the user: the bell landed on the page with nothing picked).
+        data: { link: `/production/process-execution?order=${f.order}&unit=${(f.unitIndex || 0) + 1}` },
       }));
     }
     return { kind, status: f.status };
@@ -228,6 +245,11 @@ export async function decide(companyId, user, { action, kind, partCode, stepName
   if (kind === 'rd') {
     const step = (await bomSteps(companyId, { partCode })).find((s) => s.stepKey === key);
     if (!step) throw new StandardError(404, 'That step has no hours from R&D any more.');
+    // 1 Dec 2026 (deep test): a second click on the same row saved the same decision twice.
+    // Only a figure that is still waiting can be decided.
+    if (!rdWaiting(step, (await decisionsFor(companyId, [partCode])).get(`${partCode}|${key}`))) {
+      throw new StandardError(409, `${step.partName} · ${step.stepName} is already decided.`);
+    }
     const std = standardFrom({ hoursPerPiece: step.hoursPerPiece, crew: step.crew, setupHours: step.setupHours, splitAnswer: step.splitAnswer });
     const doc = await StepStandard.create({
       company: companyId, partCode, partName: step.partName, partKind: step.partKind, stepName: step.stepName, stepKey: key,
@@ -389,7 +411,8 @@ export async function raiseFlag(companyId, user, order, unitIndex, stepIndex, { 
   tell(() => notificationService.notifyRoles(['Company Admin'], {
     title: `Step flagged: ${f.orderNo} · ${f.stepName}`,
     message: `${f.flaggedByName} says it needs ${f.requestedHours} h (standard ${f.standardHours ?? '–'} h): ${f.reason}`,
-    type: 'production', icon: 'clock', priority: 'medium', targetCompanyId: companyId, data: { link: '/hrms/CompanyAdmin/standard-hours' },
+    // Opens the "Flagged jobs" tab (28 Nov 2026): flags are kept apart from R&D's figures.
+    type: 'production', icon: 'clock', priority: 'medium', targetCompanyId: companyId, data: { link: '/hrms/CompanyAdmin/standard-hours?tab=flags' },
   }));
   return flagView(f.toObject());
 }

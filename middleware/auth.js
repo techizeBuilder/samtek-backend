@@ -33,6 +33,9 @@ const authenticateToken = async (req, res, next) => {
         _id: user._id,
         userId: user._id,
         username: user.username,
+        // Feature 18 browser test (27 Nov 2026): 59 places read req.user.fullName (e.g. "entered … by …")
+        // and always fell back to the login name, because it was never set here.
+        fullName: user.fullName || '',
         role: user.role,
         unit: user.unit || user.companyId?.unitName || 'Main Unit', // Use company unit name as fallback
         companyId: user.companyId?._id || user.companyId, // Handle both populated and non-populated cases

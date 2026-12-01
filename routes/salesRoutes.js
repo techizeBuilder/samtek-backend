@@ -35,71 +35,11 @@ import {
   updateSalesSummary as updateProductSalesSummaryHandler 
 } from '../controllers/salesSummaryController.js';
 
+import { companySaleParam } from '../middleware/salesOwnRecords.js'; // security S5
 const salesRouter = express.Router();
 
-// Debug endpoint without auth to test route registration - MUST be before middleware
-salesRouter.get('/debug', (req, res) => {
-  res.json({
-    success: true,
-    message: 'Sales routes are working!',
-    timestamp: new Date().toISOString(),
-    serverTime: new Date().toLocaleString(),
-    availableRoutes: [
-      'GET /api/sales/debug (no auth)',
-      'GET /api/sales/debug-customers (no auth)',
-      'GET /api/sales/test-summary (needs auth)',  
-      'GET /api/sales/product-summary (needs auth)',
-      'POST /api/sales/update-product-summary (needs auth)'
-    ]
-  });
-});
-
-// Debug customers endpoint - NO AUTH REQUIRED
-salesRouter.get('/debug-customers', async (req, res) => {
-  try {
-    const { default: Customer } = await import('../models/Customer.js');
-    
-    // Get sample customers
-    const sampleCustomers = await Customer.find({}).select('name category active').limit(5);
-    
-    // Get distinct categories
-    const categories = await Customer.distinct('category');
-    
-    // Get distinct active values
-    const activeValues = await Customer.distinct('active');
-    
-    // Count by category
-    const categoryCounts = {};
-    for (const cat of categories) {
-      categoryCounts[cat] = await Customer.countDocuments({ category: cat });
-    }
-    
-    // Count by active status
-    const activeCounts = {};
-    for (const active of activeValues) {
-      activeCounts[active] = await Customer.countDocuments({ active });
-    }
-    
-    res.json({
-      success: true,
-      message: 'Customer data debug info',
-      data: {
-        totalCustomers: await Customer.countDocuments(),
-        categories,
-        activeValues,
-        categoryCounts,
-        activeCounts,
-        sampleCustomers
-      }
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Error fetching debug info',
-      error: error.message
-    });
-  }
-});
+// Security S2 (30 Nov 2026): the no-login /debug and /debug-customers routes are removed: debug-customers listed
+// every company's customer count and the names and ids of sample customers to anyone.
 
 // Apply authentication to all other sales routes
 salesRouter.use(authenticateToken);
@@ -227,7 +167,8 @@ salesRouter.delete('/delete-damage/:id', salesDamagesDelete, deleteSalespersonDa
 salesRouter.get('/items', salesOrdersView, getSalespersonItems);
 salesRouter.get('/plants', salesOrdersView, getSalesPlants);
 salesRouter.post('/create-item', salesOrdersAdd, itemUpload.fields([{ name: 'image', maxCount: 1 }, { name: 'brochure', maxCount: 1 }]), createSalespersonItem);
-salesRouter.get('/invoice/:id/pdf', salesOrdersView, downloadInvoicePDF);
+// Security S5 (30 Nov 2026): a sale's invoice only within the caller's company.
+salesRouter.get('/invoice/:id/pdf', salesOrdersView, (req, res, next) => companySaleParam(req, res, next, req.params.id), downloadInvoicePDF);
 salesRouter.post('/send-quotation-email', salesOrdersEdit, sendQuotationEmailHandler);
 
 export default salesRouter;

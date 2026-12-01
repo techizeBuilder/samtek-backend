@@ -1507,9 +1507,13 @@ export const syncIvrLeads = async (req, res) => {
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // IVR CALL LOG WEBHOOK (No Auth â€” called by Acefone)
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// Security S1 (30 Nov 2026): a webhook key must be text. A JSON body could send {"$ne": "x"}, which the database
+// reads as "not equal to x" and which matched every company's settings (the website form let anyone create leads).
+const textKey = (v) => (typeof v === 'string' ? v.trim() : '');
+
 export const receiveIvrCallLog = async (req, res) => {
   try {
-    const q = req.query.q || '';
+    const q = textKey(req.query.q);
     if (!q) return res.status(400).json({ success: false, message: 'Missing API token' });
 
     // Find the (global) IVR settings by API key
@@ -1589,7 +1593,7 @@ export const receiveIvrCallLog = async (req, res) => {
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 export const receiveWebsiteWebhook = async (req, res) => {
   try {
-    const apiKey = req.query.q || req.query.api_key || req.body?.api_key || '';
+    const apiKey = textKey(req.query.q) || textKey(req.query.api_key) || textKey(req.body?.api_key);
     if (!apiKey) return res.status(400).json({ success: false, message: 'API Key Missing' });
 
     const settings = await ApiSettings.findOne({ 'website.apiKey': apiKey })
@@ -1665,7 +1669,7 @@ export const receiveWebsiteWebhook = async (req, res) => {
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 export const receiveIndiamartWebhook = async (req, res) => {
   try {
-    const authKey = req.query.q || req.query.key || '';
+    const authKey = textKey(req.query.q) || textKey(req.query.key);
     if (!authKey) return res.status(400).json({ success: false, message: 'Missing API key (?q=...)' });
 
     // Match either the legacy single-account fields or one of the
@@ -1778,7 +1782,7 @@ export const receiveIndiamartWebhook = async (req, res) => {
 export const receiveGoogleAdsWebhook = async (req, res) => {
   try {
     const payload = req.body || {};
-    const googleKey = req.query.q || payload.google_key || '';
+    const googleKey = textKey(req.query.q) || textKey(payload.google_key);
 
     if (!googleKey) {
       return res.status(400).json({ success: false, message: 'Missing key' });
@@ -1888,7 +1892,7 @@ export const receiveGoogleAdsWebhook = async (req, res) => {
 export const verifyFacebookWebhook = async (req, res) => {
   try {
     const mode = req.query['hub.mode'];
-    const token = req.query['hub.verify_token'];
+    const token = textKey(req.query['hub.verify_token']);
     const challenge = req.query['hub.challenge'];
 
     if (mode !== 'subscribe' || !token) {
