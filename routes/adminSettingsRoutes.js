@@ -2,7 +2,8 @@ import express from 'express';
 import { authenticateToken, authorizeRoles } from '../middleware/auth.js';
 import {
   getAdminSettings,
-  getGlobalSmtp, addGlobalSmtp, updateGlobalSmtp, deleteGlobalSmtp,
+  getCompanySmtp, addCompanySmtp, updateCompanySmtp, deleteCompanySmtp,
+  getCompanyIntegrations, saveCompanyIntegration, revealIntegrationKey,
   leadStagesCrud,
   leadSourcesCrud,
   businessTypesCrud,
@@ -27,11 +28,17 @@ const superAdminOnly = authorizeRoles('Super Admin');
 // ─── Full settings (read all) ─────────────────────────────────────────────────
 router.get('/', getAdminSettings);
 
-// ─── SMTP (platform-wide, Super Admin only) ───────────────────────────────────
-router.get('/global-smtp', superAdminOnly, getGlobalSmtp);
-router.post('/global-smtp', superAdminOnly, addGlobalSmtp);
-router.put('/global-smtp/:id', superAdminOnly, updateGlobalSmtp);
-router.delete('/global-smtp/:id', superAdminOnly, deleteGlobalSmtp);
+// ─── SMTP: the company's own mailboxes (feature 37, 1 Dec 2026) ──────────────────
+// Company Admin only, own company; passwords never sent back (see adminSettingsController).
+const companyAdminOwn = authorizeRoles('Company Admin');
+router.get('/smtp', companyAdminOwn, getCompanySmtp);
+router.post('/smtp', companyAdminOwn, addCompanySmtp);
+router.put('/smtp/:id', companyAdminOwn, updateCompanySmtp);
+router.delete('/smtp/:id', companyAdminOwn, deleteCompanySmtp);
+// ─── Integrations: the company's own lead sources + WhatsApp (feature 37) ─────
+router.get('/integrations', companyAdminOwn, getCompanyIntegrations);
+router.get('/integrations/reveal', companyAdminOwn, revealIntegrationKey);
+router.put('/integrations/:channel', companyAdminOwn, saveCompanyIntegration);
 
 // ─── Lead Stages ──────────────────────────────────────────────────────────────
 router.get('/lead-stages', leadStagesCrud.list);

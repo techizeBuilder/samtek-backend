@@ -3572,6 +3572,11 @@ export const addInventoryDropdownOption = async (req, res) => {
     if (!value || !value.trim()) {
       return res.status(400).json({ success: false, message: 'Option value cannot be empty.' });
     }
+    // 3 Dec 2026: "Fabrication Process" (shown) / "Fabrication Item" (saved) is the fixed Item Process
+    // Type that links Fabrication Master; a plain option of the same name would look the same but not link.
+    if (field === 'ItemProcessType' && ['fabrication item', 'fabrication process'].includes(value.trim().toLowerCase())) {
+      return res.status(400).json({ success: false, message: '"Fabrication Process" is already in the list (it links Fabrication Master).' });
+    }
     const option = await InventoryMasterOption.create({ field, value: value.trim(), companyId: req.user.companyId });
     res.status(201).json({ success: true, data: option });
   } catch (err) {
@@ -3596,6 +3601,9 @@ export const updateInventoryDropdownOption = async (req, res) => {
 
     const oldValue = option.value;
     if (oldValue === newValue) return res.json({ success: true, data: option });
+    if (option.field === 'ItemProcessType' && ['fabrication item', 'fabrication process'].includes(newValue.toLowerCase())) {
+      return res.status(400).json({ success: false, message: '"Fabrication Process" is already in the list (it links Fabrication Master).' });
+    }
 
     const duplicate = await InventoryMasterOption.findOne({ _id: { $ne: option._id }, companyId, field: option.field, value: newValue });
     if (duplicate) return res.status(400).json({ success: false, message: 'This option already exists.' });

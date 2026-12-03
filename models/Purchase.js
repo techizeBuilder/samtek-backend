@@ -487,4 +487,8 @@ purchaseSchema.pre('validate', function () {
   }
 });
 
+// Feature 42 (2 Dec 2026): the Company Admin's "waiting for you" counts (POs to approve, cancellation requests).
+purchaseSchema.index({ companyId: 1, status: 1 });
+purchaseSchema.index({ companyId: 1, 'cancellations.status': 1 });
+
 export default mongoose.model('Purchase', purchaseSchema);

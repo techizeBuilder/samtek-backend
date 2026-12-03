@@ -25,8 +25,8 @@ function fabricationBreakdownHtml(lines) {
  * NOTE: unlike the other senders below, this THROWS on failure — the caller
  * must know the OTP never reached the admin (no silent {success:false}).
  */
-export const sendOtpEmail = async ({ to, otp, requestedByName, customerName }) => {
-  const mailer = await getDeptMailer(DEPARTMENTS.CASH_ACCESS);
+export const sendOtpEmail = async ({ companyId, to, otp, requestedByName, customerName }) => {
+  const mailer = await getDeptMailer(DEPARTMENTS.CASH_ACCESS, companyId);
   if (!mailer) {
     throw new Error(mailboxMissingMessage(DEPARTMENTS.CASH_ACCESS));
   }
@@ -73,8 +73,8 @@ export const sendOtpEmail = async ({ to, otp, requestedByName, customerName }) =
 /**
  * Send Payment Reminder Email to Customer
  */
-export const sendPaymentReminderEmail = async ({ to, customerName, invoiceNo, totalAmount, paidAmount, balanceAmount, dueDate, companyName, daysOverdue }) => {
-  const mailer = await getDeptMailer(DEPARTMENTS.ACCOUNTS);
+export const sendPaymentReminderEmail = async ({ companyId, to, customerName, invoiceNo, totalAmount, paidAmount, balanceAmount, dueDate, companyName, daysOverdue }) => {
+  const mailer = await getDeptMailer(DEPARTMENTS.ACCOUNTS, companyId);
   if (!mailer) {
     console.log(`[EMAIL SKIPPED] Accounts SMTP not configured. Would send reminder to: ${to}`);
     return { success: false, skipped: true, error: mailboxMissingMessage(DEPARTMENTS.ACCOUNTS) };
@@ -159,8 +159,8 @@ export const sendPaymentReminderEmail = async ({ to, customerName, invoiceNo, to
 /**
  * Send Quotation Email to Customer with PDF Attachment
  */
-export const sendQuotationEmail = async ({ to, customerName, leadCode, companyName, attachmentBase64 }) => {
-  const mailer = await getDeptMailer(DEPARTMENTS.SALES);
+export const sendQuotationEmail = async ({ companyId, to, customerName, leadCode, companyName, attachmentBase64 }) => {
+  const mailer = await getDeptMailer(DEPARTMENTS.SALES, companyId);
   if (!mailer) {
     console.log(`[EMAIL SKIPPED] Sales SMTP not configured. Would send quotation to: ${to}`);
     return { success: false, skipped: true, error: mailboxMissingMessage(DEPARTMENTS.SALES) };
@@ -248,9 +248,9 @@ const td = 'padding: 8px; border: 1px solid #e5e7eb;';
  * set up nothing is sent and success is FALSE (it used to report a mock
  * success, which wrongly marked the PO as "Sent").
  */
-export const sendPurchaseOrderEmail = async ({ mailer: givenMailer, to, vendorName, companyName, purchase, pdf }) => {
+export const sendPurchaseOrderEmail = async ({ companyId, mailer: givenMailer, to, vendorName, companyName, purchase, pdf }) => {
   const poNumber = purchase.purchaseOrderNumber;
-  const mailer = givenMailer || await getDeptMailer(DEPARTMENTS.PURCHASE);
+  const mailer = givenMailer || await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
   if (!mailer) {
     console.log(`[EMAIL SKIPPED] Purchase SMTP not configured. Would send PO ${poNumber} to: ${to}`);
     return { success: false, notConfigured: true, error: mailboxMissingMessage(DEPARTMENTS.PURCHASE) };
@@ -296,8 +296,8 @@ export const sendPurchaseOrderEmail = async ({ mailer: givenMailer, to, vendorNa
  * pending: [{ itemName, standing: 'to come' | 'with QC' }]
  * allPassed: null | { balance, dueDate, creditDays }
  */
-export const sendQcResultEmail = async ({ mailer: givenMailer, to, vendorName, companyName, poNumber, accepted = [], notAccepted = [], pending = [], allPassed = null, attachments = [], morePhotos = 0 }) => {
-  const mailer = givenMailer || await getDeptMailer(DEPARTMENTS.PURCHASE);
+export const sendQcResultEmail = async ({ companyId, mailer: givenMailer, to, vendorName, companyName, poNumber, accepted = [], notAccepted = [], pending = [], allPassed = null, attachments = [], morePhotos = 0 }) => {
+  const mailer = givenMailer || await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
   if (!mailer) return { success: false, notConfigured: true, error: mailboxMissingMessage(DEPARTMENTS.PURCHASE) };
   const { transporter, fromAddress } = mailer;
   const subject = allPassed
@@ -359,8 +359,8 @@ export const sendQcResultEmail = async ({ mailer: givenMailer, to, vendorName, c
  * (short close) only the items still to be delivered. `lines` = the
  * cancelled lines { itemName, quantity, purchaseUnit }.
  */
-export const sendPurchaseOrderCancellationEmail = async ({ to, vendorName, companyName, poNumber, full, lines = [], reason = '' }) => {
-  const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE);
+export const sendPurchaseOrderCancellationEmail = async ({ companyId, to, vendorName, companyName, poNumber, full, lines = [], reason = '' }) => {
+  const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
   if (!mailer) {
     console.log(`[EMAIL SKIPPED] Purchase SMTP not configured. Would send the cancellation of PO ${poNumber} to: ${to}`);
     return { success: false, notConfigured: true, error: mailboxMissingMessage(DEPARTMENTS.PURCHASE) };
@@ -404,8 +404,8 @@ export const sendPurchaseOrderCancellationEmail = async ({ to, vendorName, compa
  */
 // reminder = true (point 16, 2026-10-10): the same request and link sent
 // again, marked as a reminder — Purchase's "Send reminder" button.
-export const sendQuotationRequestEmail = async ({ mailer, to, vendorName, requestNo, items, link, expiresAt, companyName, validityDays = null, reminder = false }) => {
-  const resolvedMailer = mailer || await getDeptMailer(DEPARTMENTS.PURCHASE);
+export const sendQuotationRequestEmail = async ({ companyId, mailer, to, vendorName, requestNo, items, link, expiresAt, companyName, validityDays = null, reminder = false }) => {
+  const resolvedMailer = mailer || await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
   if (!resolvedMailer) {
     console.log(`[EMAIL SKIPPED] Purchase SMTP not configured. Would send quotation request ${requestNo} to: ${to}`);
     return { success: false, error: mailboxMissingMessage(DEPARTMENTS.PURCHASE) };
@@ -481,13 +481,13 @@ export const sendQuotationRequestEmail = async ({ mailer, to, vendorName, reques
 /**
  * Send RFQ (Request for Quotation) Email to Vendor
  */
-export const sendRFQEmail = async ({ mailer, to, vendorName, rfqNo, productName, quantity, quantityUnit, fabricationDimensionLines, requiredByDate, bidLink, companyName, notes }) => {
+export const sendRFQEmail = async ({ companyId, mailer, to, vendorName, rfqNo, productName, quantity, quantityUnit, fabricationDimensionLines, requiredByDate, bidLink, companyName, notes }) => {
   // A caller sending to several vendors at once (createRFQ) looks up the
   // Purchase mailbox once and passes it in here for every vendor, instead of
   // this function re-querying GlobalSmtpSettings + rebuilding a transporter
   // per vendor. Callers that only ever send one RFQ email (resend) can omit
   // it and let this function resolve it itself.
-  const resolvedMailer = mailer || await getDeptMailer(DEPARTMENTS.PURCHASE);
+  const resolvedMailer = mailer || await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
   if (!resolvedMailer) {
     console.log(`[EMAIL SKIPPED] Purchase SMTP not configured. Would send RFQ ${rfqNo} to: ${to}`);
     return { success: false, error: mailboxMissingMessage(DEPARTMENTS.PURCHASE) };
@@ -596,8 +596,8 @@ export const sendRFQEmail = async ({ mailer, to, vendorName, rfqNo, productName,
  * Send Purchase Exchange request email — QC rejected some qty of a
  * Purchase-sourced item and we're asking the vendor to replace it.
  */
-export const sendPurchaseExchangeEmail = async ({ to, vendorName, itemName, exchangeQty, purchaseUnit, reason, poNumber, acceptLink, companyName }) => {
-  const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE);
+export const sendPurchaseExchangeEmail = async ({ companyId, to, vendorName, itemName, exchangeQty, purchaseUnit, reason, poNumber, acceptLink, companyName }) => {
+  const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
   if (!mailer) {
     console.log(`[EMAIL SKIPPED] Purchase SMTP not configured. Would send Purchase Exchange request to: ${to}`);
     return { success: true, mocked: true, message: 'No SMTP config, mock success' };
@@ -687,8 +687,8 @@ export const sendPurchaseExchangeEmail = async ({ to, vendorName, itemName, exch
 /**
  * Send Vendor Bid Confirmation Email (when vendor is selected as winner)
  */
-export const sendVendorBidConfirmationEmail = async ({ to, vendorName, rfqNo, poNumber, productName, quantity, fabricationDimensionLines, unitPrice, deliveryDays, warrantyMonths, companyName }) => {
-  const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE);
+export const sendVendorBidConfirmationEmail = async ({ companyId, to, vendorName, rfqNo, poNumber, productName, quantity, fabricationDimensionLines, unitPrice, deliveryDays, warrantyMonths, companyName }) => {
+  const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
   if (!mailer) {
     console.log(`[EMAIL SKIPPED] Purchase SMTP not configured. Would send confirmation to: ${to}`);
     return { success: true, mocked: true };

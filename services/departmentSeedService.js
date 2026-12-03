@@ -6,6 +6,7 @@
 // at the next server start if it already existed. A company that already has
 // departments is left alone, because "Quality Control" beside a typed "Quality"
 // would be a duplicate; it picks what it wants from a checklist instead.
+import mongoose from 'mongoose';
 import { Company } from '../models/Company.js';
 import Department from '../models/Department.js';
 
@@ -77,6 +78,18 @@ const ROLE_ALIASES = {
 export function departmentNameForRole(role) {
   if (!role) return null;
   return ROLE_ALIASES[role] || ROLE_DEPARTMENTS.find((d) => d.roles.includes(role))?.name || null;
+}
+
+/**
+ * The people of one department, as a query (feature 39, 1 Dec 2026): the department set on them, or
+ * (none set) a role of that department, the same rule as departmentOf. `roles` = the roles to test
+ * (e.g. User.distinct('role', scope)); only those of this department are kept. Shared by Roles &
+ * Permissions' Department filter and Task Management's people list.
+ */
+export function departmentPeopleQuery(dept, roles = []) {
+  const mine = [...new Set(roles)].filter((r) => nameKey(departmentNameForRole(r)) === nameKey(dept.name));
+  const id = new mongoose.Types.ObjectId(String(dept._id));
+  return { $or: [{ departmentId: id }, { departmentId: { $in: [null] }, role: { $in: mine } }, { departmentId: { $exists: false }, role: { $in: mine } }] };
 }
 
 /** A company's departments, for departmentOf. Small, so loaded whole. */

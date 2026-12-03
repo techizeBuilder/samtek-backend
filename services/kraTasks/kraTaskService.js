@@ -9,7 +9,7 @@ import KraTaskSettings from '../../models/KraTaskSettings.js';
 import User from '../../models/User.js';
 import notificationService from '../notificationService.js';
 import { kraOf, canEditKra } from '../kra/kraService.js';
-import { companyDepartments, departmentOf, departmentNameForRole } from '../departmentSeedService.js';
+import { companyDepartments, departmentOf, departmentNameForRole, departmentPeopleQuery } from '../departmentSeedService.js';
 import Leave from '../../models/Leave.js';
 import { calendarFor, todayIndia, addDays, dayStart, dayEnd } from './kraCalendar.js';
 
@@ -85,8 +85,8 @@ export async function givablePeople(user, { search = '', page = 1, limit = 20 } 
   // A head: their department's people (worked out per person: a set department, else the role's).
   const dept = await headDepartment(user, depts);
   if (!dept) return { people: [], total: 0, page: pg, limit: lim };
-  const roles = new Set((await User.distinct('role', q)).filter((r) => departmentNameForRole(r)?.toLowerCase() === dept.name.toLowerCase()));
-  const dq = { ...q, $or: [{ departmentId: oid(dept._id) }, { departmentId: { $in: [null] }, role: { $in: [...roles] } }, { departmentId: { $exists: false }, role: { $in: [...roles] } }] };
+  // Feature 39 (1 Dec 2026): the shared query (Roles & Permissions' Department filter uses it too).
+  const dq = { ...q, ...departmentPeopleQuery(dept, await User.distinct('role', q)) };
   const [rows, total] = await Promise.all([
     User.find(dq).select('fullName username role departmentId').sort({ fullName: 1 }).skip((pg - 1) * lim).limit(lim).lean(),
     User.countDocuments(dq),

@@ -46,6 +46,9 @@ export const getCustomerHistory = async (req, res) => {
         // vendor serial traced into it — for a vendor warranty claim.
         const vendorParts = [];
         const { unitsFittedOnVisits, orderDeliveredOn } = await import('../services/serialTrailService.js');
+        // Feature 43 (2 Dec 2026): each machine's cover, and per order for the vendor-parts list (decision J).
+        const { coverOf, coverOfOrder, TYPE_LABEL } = await import('../services/warranty/productWarranty.js');
+        const coversByOrder = new Map();
         const serviceParts = await unitsFittedOnVisits(req.user.companyId, mobileNumber);
 
         // 4. If Customer exists, pull their actual machines from DispatchOrder
@@ -107,7 +110,18 @@ export const getCustomerHistory = async (req, res) => {
                     // throughout dispatch) takes priority over the Item-master
                     // category, which depends on machineCode matching an Item
                     // that may not exist under that exact code.
+                    const cover = coverOf(d);
+                    if (!coversByOrder.has(d.orderId)) coversByOrder.set(d.orderId, []);
+                    coversByOrder.get(d.orderId).push(cover);
+                    if (cover.cover === 'none') wStatus = 'No warranty';
+
                     pastPurchases.push({
+                        // feature 43: what the warranty is, and today's cover
+                        warrantyMonths: d.warrantyMonths ?? null,
+                        warrantyType: d.warrantyType ? (TYPE_LABEL[d.warrantyType] || d.warrantyType) : null,
+                        warrantyTerms: d.warrantyTerms || '',
+                        cover: cover.cover,
+                        coverUntil: cover.until || null,
                         orderCode: d.orderId,
                         machineType: d.machineName || item?.category || 'Unknown',
                         model: item?.name || d.machineName || '',
@@ -125,6 +139,9 @@ export const getCustomerHistory = async (req, res) => {
                     const parts = await unitsInCustomerOrder(req.user.companyId, code);
                     if (parts.length) vendorParts.push({
                         orderCode: code,
+                        // feature 43 (J): the customer's cover for this order's machines, so a part still under
+                        // its vendor's warranty inside an uncovered machine reads "chargeable, claim from the vendor".
+                        customerCover: coverOfOrder(coversByOrder.get(code) || []),
                         deliveredAt: await orderDeliveredOn(req.user.companyId, code),
                         parts: parts.map(p => ({
                             _id: p._id, serialNumber: p.serialNumber, itemName: p.itemName, vendorName: p.vendorName,
@@ -336,7 +353,7 @@ export const createSupportTicket = async (req, res) => {
 
         res.status(201).json({
             success: true,
-            emailWarning: await mailboxWarning(DEPARTMENTS.INFO),
+            emailWarning: await mailboxWarning(DEPARTMENTS.INFO, req.user.companyId),
             message: 'Ticket created successfully',
             data: newTicket
         });
@@ -615,7 +632,7 @@ export const assignTicket = async (req, res) => {
 
         res.status(200).json({
             success: true,
-            emailWarning: await mailboxWarning(DEPARTMENTS.INFO),
+            emailWarning: await mailboxWarning(DEPARTMENTS.INFO, req.user.companyId),
             message: actionText,
             data: responseData
         });
@@ -775,7 +792,7 @@ export const cancelTicket = async (req, res) => {
 
         res.status(200).json({
             success: true,
-            emailWarning: await mailboxWarning(DEPARTMENTS.INFO),
+            emailWarning: await mailboxWarning(DEPARTMENTS.INFO, req.user.companyId),
             message: 'Ticket successfully cancelled.',
             data: responseData
         });
@@ -843,7 +860,7 @@ export const sendVerificationEmail = async (req, res) => {
 
         res.status(200).json({
             success: true,
-            emailWarning: await mailboxWarning(DEPARTMENTS.INFO),
+            emailWarning: await mailboxWarning(DEPARTMENTS.INFO, req.user.companyId),
             message: 'Verification link sent successfully to the customer.',
             data: ticket
         });

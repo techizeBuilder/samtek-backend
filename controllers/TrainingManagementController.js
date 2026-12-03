@@ -141,7 +141,7 @@ export const stageCandidate = async (req, res) => {
 
         res.status(201).json({
             success: true,
-            emailWarning: await mailboxWarning(DEPARTMENTS.HR),
+            emailWarning: await mailboxWarning(DEPARTMENTS.HR, req.user.companyId),
             message: `${traineeUser.fullName} has been successfully staged for training.`,
             data: newProfile
         });
@@ -456,7 +456,7 @@ export const finalizeTrainee = async (req, res) => {
 
             return res.status(200).json({
                 success: true,
-                emailWarning: await mailboxWarning(DEPARTMENTS.HR),
+                emailWarning: await mailboxWarning(DEPARTMENTS.HR, req.user.companyId),
                 message: `${profile.user.fullName} has successfully completed onboarding and is now active!`
             });
 
@@ -474,7 +474,7 @@ export const finalizeTrainee = async (req, res) => {
 
             return res.status(200).json({
                 success: true,
-                emailWarning: await mailboxWarning(DEPARTMENTS.HR),
+                emailWarning: await mailboxWarning(DEPARTMENTS.HR, req.user.companyId),
                 message: `${profile.user.fullName}'s training has been terminated and access revoked.`
             });
 

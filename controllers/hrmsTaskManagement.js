@@ -161,7 +161,7 @@ export const createTask = async (req, res) => {
     }
 
     // No HR mailbox → the task is saved; the reply says the emails didn't go (2026-10-29).
-    const emailWarning = populatedTask.assignedTo?.some(a => a.email) ? await mailboxWarning(DEPARTMENTS.HR) : null;
+    const emailWarning = populatedTask.assignedTo?.some(a => a.email) ? await mailboxWarning(DEPARTMENTS.HR, req.user.companyId) : null;
     return res.status(201).json({
       success: true,
       message: "Task created and locked successfully",

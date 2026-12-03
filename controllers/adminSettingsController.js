@@ -5,6 +5,8 @@ import GlobalSalesChecklist from '../models/GlobalSalesChecklist.js';
 import GlobalAdminSettings from '../models/GlobalAdminSettings.js';
 import { USER_ROLES } from '../shared/schema.js';
 import User from '../models/User.js';
+import { Company } from '../models/Company.js'; // feature 37: the one-time mailbox copy
+import { integrationsOf, integrationsView, saveChannel, revealKey, IntegrationError, CHANNELS as INTEGRATION_CHANNELS } from '../services/integrations/companyIntegrations.js'; // feature 37
 import { validateAllowed, trimEveryoneOn, peopleOnCustomRoles } from '../services/access/customRoles.js';
 
 // ─── Default data used when creating new settings ─────────────────────────────
@@ -309,73 +311,111 @@ async function getOrCreateGlobalSalesChecklist() {
   return settings;
 }
 
-// ─── Global SMTP (Super Admin only — shared by every company) ─────────────────
-async function getOrCreateGlobalSmtp() {
-  let settings = await GlobalSmtpSettings.findOne();
-  if (!settings) {
-    settings = new GlobalSmtpSettings({ smtp: [] });
-    await settings.save();
+// ─── SMTP: each company's own mailboxes (feature 37, 1 Dec 2026) ─────────────────
+// docs/client-features-2026-12/37-settings-to-company-admin-logic.md. The Company Admin sets
+// one mailbox per department for their own company (Company Settings → Email). Passwords are
+// never sent back to the page (decision E): `passwordSet` says one is saved, and an update
+// with a blank password keeps it.
+const SMTP_DEPARTMENTS = AdminSettings.schema.path('smtp').schema.path('department').enumValues;
+const smtpView = (list) => (list || []).filter((s) => s && s.department).map((s) => {
+  const o = s.toObject ? s.toObject() : { ...s };
+  const { password, ...rest } = o;
+  return { ...rest, passwordSet: !!password };
+});
+async function companySmtpDoc(companyId) {
+  await getOrCreateSettings(companyId); // makes the company's record when it has none
+  return AdminSettings.findOne({ companyId }).select('+smtp companyId');
+}
+const SMTP_FIELDS = ['department', 'provider', 'mailServer', 'port', 'email', 'password', 'isActive'];
+const pickSmtp = (b) => Object.fromEntries(SMTP_FIELDS.filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
+
+/**
+ * Once, for the whole platform: the shared mailboxes (GlobalSmtpSettings) are copied into every
+ * company that exists now, so no email stops on the day this goes live. Companies made later
+ * start empty (their Company Admin sets them). The shared document is kept, unread, for rollback.
+ */
+export async function copySmtpToCompaniesOnce() {
+  const platform = await GlobalSmtpSettings.findOne();
+  if (platform?.movedToCompaniesAt) return { copied: 0 };
+  const list = (platform?.smtp || []).filter((s) => s && s.department).map((s) => {
+    const { _id, ...rest } = s.toObject ? s.toObject() : s;
+    return rest;
+  });
+  const companies = await Company.find({}).select('_id').lean();
+  let copied = 0;
+  for (const c of companies) {
+    await getOrCreateSettings(c._id);
+    // Only a company that hasn't got its own yet (never overwrite a Company Admin's mailboxes).
+    const r = await AdminSettings.updateOne({ companyId: c._id, smtpCopiedAt: null }, { $set: { smtp: list, smtpCopiedAt: new Date() } });
+    copied += r.modifiedCount || 0;
   }
-  return settings;
+  if (platform) { platform.movedToCompaniesAt = new Date(); await platform.save(); }
+  else await GlobalSmtpSettings.create({ smtp: [], movedToCompaniesAt: new Date() });
+  console.log(`[Feature 37] Copied the platform mailboxes (${list.length}) into ${copied} compan${copied === 1 ? 'y' : 'ies'}.`);
+  return { copied, mailboxes: list.length };
 }
 
-export const getGlobalSmtp = async (req, res) => {
+export const getCompanySmtp = async (req, res) => {
   try {
-    const settings = await getOrCreateGlobalSmtp();
-    // A blank entry (one was saved by an empty add before 26 Nov 2026) is never listed.
-    res.json({ success: true, smtp: (settings.smtp || []).filter((s) => s && s.department) });
+    const doc = await companySmtpDoc(req.user.companyId);
+    res.json({ success: true, smtp: smtpView(doc.smtp), departments: SMTP_DEPARTMENTS });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
 
-export const addGlobalSmtp = async (req, res) => {
+export const addCompanySmtp = async (req, res) => {
   try {
-    // 26 Nov 2026: an add without a known department is refused. An empty request used to
-    // save a blank entry and answer 200, and the blank entry crashed Settings → General.
-    const DEPARTMENTS = GlobalSmtpSettings.schema.path('smtp').schema.path('department').enumValues;
-    if (!req.body || typeof req.body !== 'object' || !DEPARTMENTS.includes(req.body.department)) {
-      return res.status(400).json({ success: false, message: `Choose a department (${DEPARTMENTS.join(', ')}).` });
+    // An add without a known department is refused (26 Nov 2026: a blank entry crashed the page).
+    if (!req.body || typeof req.body !== 'object' || !SMTP_DEPARTMENTS.includes(req.body.department)) {
+      return res.status(400).json({ success: false, message: `Choose a department (${SMTP_DEPARTMENTS.join(', ')}).` });
     }
-    const settings = await getOrCreateGlobalSmtp();
-    // One mailbox per department (2026-10-29) — a second one was never used
-    // (the first active one always wins), e.g. accounts@ saved under Sales.
-    if ((settings.smtp || []).some(s => s.department === req.body?.department)) {
+    if (typeof req.body.email !== 'string' || !req.body.email.trim() || typeof req.body.password !== 'string' || !req.body.password) {
+      return res.status(400).json({ success: false, message: 'Give the mailbox\'s email address and password.' });
+    }
+    const doc = await companySmtpDoc(req.user.companyId);
+    // One mailbox per department (2026-10-29): a second one was never used.
+    if ((doc.smtp || []).some((s) => s.department === req.body.department)) {
       return res.status(409).json({ success: false, message: `${req.body.department} already has a mailbox — delete it first to replace it.` });
     }
-    settings.smtp.push(req.body);
-    await settings.save();
-    res.json({ success: true, smtp: settings.smtp });
+    doc.smtp.push(pickSmtp(req.body));
+    await doc.save();
+    res.json({ success: true, smtp: smtpView(doc.smtp) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.name === 'ValidationError' ? 400 : 500).json({ success: false, message: err.message });
   }
 };
 
-export const updateGlobalSmtp = async (req, res) => {
+export const updateCompanySmtp = async (req, res) => {
   try {
-    const { id } = req.params;
-    const settings = await getOrCreateGlobalSmtp();
-    const item = settings.smtp.id(id);
+    const doc = await companySmtpDoc(req.user.companyId);
+    const item = mongoose.isValidObjectId(req.params.id) ? doc.smtp.id(req.params.id) : null;
     if (!item) return res.status(404).json({ success: false, message: 'SMTP config not found' });
-    if (req.body?.department && req.body.department !== item.department
-      && (settings.smtp || []).some(s => s.department === req.body.department && String(s._id) !== String(id))) {
-      return res.status(409).json({ success: false, message: `${req.body.department} already has a mailbox — delete it first to replace it.` });
+    const body = pickSmtp(req.body && typeof req.body === 'object' ? req.body : {});
+    if (body.department && !SMTP_DEPARTMENTS.includes(body.department)) {
+      return res.status(400).json({ success: false, message: `Choose a department (${SMTP_DEPARTMENTS.join(', ')}).` });
     }
-    Object.assign(item, req.body);
-    await settings.save();
-    res.json({ success: true, smtp: settings.smtp });
+    if (body.department && body.department !== item.department
+      && (doc.smtp || []).some((s) => s.department === body.department && String(s._id) !== String(item._id))) {
+      return res.status(409).json({ success: false, message: `${body.department} already has a mailbox — delete it first to replace it.` });
+    }
+    if (typeof body.password !== 'string' || !body.password) delete body.password; // blank keeps the saved one
+    Object.assign(item, body);
+    await doc.save();
+    res.json({ success: true, smtp: smtpView(doc.smtp) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.name === 'ValidationError' ? 400 : 500).json({ success: false, message: err.message });
   }
 };
 
-export const deleteGlobalSmtp = async (req, res) => {
+export const deleteCompanySmtp = async (req, res) => {
   try {
-    const { id } = req.params;
-    const settings = await getOrCreateGlobalSmtp();
-    settings.smtp.pull({ _id: id });
-    await settings.save();
-    res.json({ success: true, smtp: settings.smtp });
+    const doc = await companySmtpDoc(req.user.companyId);
+    const item = mongoose.isValidObjectId(req.params.id) ? doc.smtp.id(req.params.id) : null;
+    if (!item) return res.status(404).json({ success: false, message: 'SMTP config not found' });
+    doc.smtp.pull({ _id: item._id });
+    await doc.save();
+    res.json({ success: true, smtp: smtpView(doc.smtp) });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -642,4 +682,29 @@ export const rolesCrud = {
       res.json({ success: true, data: await rolesFor(settings) });
     } catch (err) { fail(res, err); }
   },
+};
+
+// ─── Integrations: each company's own lead sources + WhatsApp (feature 37, 1 Dec 2026) ─────
+// Company Admin only, own company (routes/adminSettingsRoutes.js). Secrets are masked; the three
+// keys we generate (website, Google Ads, Facebook verify token) can be shown in full on request.
+const intFail = (res, err) => res.status(err instanceof IntegrationError ? err.status : 500).json({ success: false, message: err.message });
+
+export const getCompanyIntegrations = async (req, res) => {
+  try {
+    const doc = await integrationsOf(req.user.companyId, { populate: INTEGRATION_CHANNELS.filter((c) => c !== 'whatsapp').map((c) => `${c}.assignedUserIds`) });
+    res.json({ success: true, integrations: integrationsView(doc) });
+  } catch (err) { intFail(res, err); }
+};
+
+export const saveCompanyIntegration = async (req, res) => {
+  try {
+    const integrations = await saveChannel(req.user.companyId, String(req.params.channel || ''), req.body);
+    res.json({ success: true, message: 'Saved', integrations });
+  } catch (err) { intFail(res, err); }
+};
+
+export const revealIntegrationKey = async (req, res) => {
+  try {
+    res.json({ success: true, value: await revealKey(req.user.companyId, String(req.query.key || ''), req.query.account ? String(req.query.account) : null) });
+  } catch (err) { intFail(res, err); }
 };

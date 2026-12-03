@@ -119,7 +119,7 @@ export const createQuotationRequest = async (req, res) => {
     const link = `${frontendUrl}/vendor-quotation/${token}`;
     let warning = null;
     try {
-      const result = await sendQuotationRequestEmail({
+      const result = await sendQuotationRequestEmail({ companyId,
         to: vendor.email,
         vendorName: vendor.supplierName,
         requestNo: request.number,

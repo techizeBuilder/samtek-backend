@@ -82,6 +82,12 @@ const DispatchOrderSchema = new mongoose.Schema({
   // live warranty/AMC status — DispatchOrder is the single per-machine
   // record for that, not a separate copy on the sales Order.
   warrantyExpiryDate: { type: Date, default: null },
+  // Feature 43 (2 Dec 2026): what that end date was worked out from, stamped with it. source: promise (a verified
+  // Sales promise) / order (the deal's warranty) / product (the machine's own product warranty).
+  warrantyMonths: { type: Number, default: null },
+  warrantyType: { type: String, default: null },
+  warrantyTerms: { type: String, default: '' },
+  warrantySource: { type: String, default: null },
   // AMC tracks the paid contract period after warranty expires — only set
   // when the order's submitted OrderForm actually includes an AMC charge.
   amcExpiryDate: { type: Date, default: null },

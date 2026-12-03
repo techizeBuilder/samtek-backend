@@ -7,7 +7,7 @@ import { DEPARTMENTS, getDeptMailer, mailboxWarning } from '../config/mailAccoun
  * Send Meeting Schedule Email
  */
 const sendMeetingInviteEmail = async ({ companyId, to, contactPerson, meetingDate, startTime, endTime, meetingType, venue, onlineMeetingUrl, purpose, remarks, assigneeName, companyName }) => {
-  const mailer = await getDeptMailer(DEPARTMENTS.SALES);
+  const mailer = await getDeptMailer(DEPARTMENTS.SALES, companyId);
   if (!mailer) {
     console.log(`[EMAIL SKIPPED] Sales SMTP not configured. Would send meeting invite to: ${to}`);
     return { skipped: true };
@@ -152,7 +152,7 @@ export const scheduleMeeting = async (req, res) => {
 
     // Send email if requested. No Sales mailbox → the meeting is saved and
     // the reply says the invite didn't go (2026-10-29).
-    const emailWarning = sendInviteEmail && lead.email ? await mailboxWarning(DEPARTMENTS.SALES) : null;
+    const emailWarning = sendInviteEmail && lead.email ? await mailboxWarning(DEPARTMENTS.SALES, req.user.companyId) : null;
     if (sendInviteEmail && lead.email && !emailWarning) {
       try {
         // Get company name

@@ -71,5 +71,7 @@ const leadPaymentSchema = new mongoose.Schema({
 leadPaymentSchema.index({ companyId: 1 });
 leadPaymentSchema.index({ leadId: 1 });
 leadPaymentSchema.index({ status: 1 });
+// Feature 42 (2 Dec 2026): payments verified in a day / period (the Company Admin's dashboard).
+leadPaymentSchema.index({ companyId: 1, status: 1, verifiedDate: -1 });
 
 export default mongoose.model('LeadPayment', leadPaymentSchema);

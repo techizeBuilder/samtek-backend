@@ -188,8 +188,8 @@ export const createQuote = async (req, res) => {
     const bidLink = `${frontendUrl}/vendor-bid/${token}`;
 
     try {
-      const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE);
-      const emailResult = await sendRFQEmail({
+      const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
+      const emailResult = await sendRFQEmail({ companyId,
         mailer,
         to: vendor.email,
         vendorName: vendor.supplierName,

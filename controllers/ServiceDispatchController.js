@@ -3,6 +3,7 @@ import Order from '../models/Order.js';
 import Customer from '../models/Customer.js';
 import crypto from 'crypto';
 import { sendSupportEmail } from '../utils/serviceEmail.js';
+import { agreedFor } from '../services/warranty/productWarranty.js';
 
 const addMonths = (date, months) => {
   const d = new Date(date);
@@ -10,15 +11,23 @@ const addMonths = (date, months) => {
   return d;
 };
 
-// Per-product warranty length, months (Item.warranty.period) — defaults to
-// 12 if the product master has no warranty configured.
-async function resolveWarrantyMonths(machineCode, machineName, companyId) {
+// The machine's own product (its warranty; 12 months when the Company Admin hasn't set one).
+async function resolveMachineItem(machineCode, machineName, companyId) {
   const { Item } = await import('../models/Inventory.js');
-  const item = await Item.findOne({
+  return Item.findOne({
     companyId,
     $or: [{ code: machineCode }, { name: machineName }]
-  }).select('warranty.period').lean();
-  return item?.warranty?.period ?? 12;
+  }).select('code name warranty').lean();
+}
+
+// Feature 43 (2 Dec 2026): the deal's agreed warranty (Order.warranty + whether the service team verified Sales'
+// promise), read once per order for a batch.
+async function resolveOrderWarranty(orderCode, companyId, cache) {
+  const key = `w:${orderCode}`;
+  if (cache.has(key)) return cache.get(key);
+  const order = await Order.findOne({ orderCode, companyId }).select('warranty salesChecklist.warranty').lean();
+  cache.set(key, order || null);
+  return order || null;
 }
 
 // AMC is one flat charge on the whole order (not per machine) — it only
@@ -41,7 +50,13 @@ async function resolveOrderHasAMC(orderCode, companyId) {
 // period after warranty expires"), so it naturally varies per machine too
 // even though "did the customer buy AMC" is a single yes/no per order.
 async function computeWarrantyAndAmc(dispatchOrder, companyId, amcCache) {
-  const months = await resolveWarrantyMonths(dispatchOrder.machineCode, dispatchOrder.machineName, companyId);
+  // Feature 43: months from the deal (a verified promise / the deal's warranty), else the machine's own product.
+  const [item, order] = await Promise.all([
+    resolveMachineItem(dispatchOrder.machineCode, dispatchOrder.machineName, companyId),
+    resolveOrderWarranty(dispatchOrder.orderId, companyId, amcCache),
+  ]);
+  const agreed = agreedFor(order, item, dispatchOrder.machineCode, dispatchOrder.machineName);
+  const months = agreed.months;
   const baseDate = dispatchOrder.actualDeliveryDate ? new Date(dispatchOrder.actualDeliveryDate) : new Date();
   const warrantyExpiryDate = addMonths(baseDate, months);
 
@@ -54,7 +69,11 @@ async function computeWarrantyAndAmc(dispatchOrder, companyId, amcCache) {
   // anywhere yet (Admin Settings only stores name/price/GST for the charge).
   const amcExpiryDate = hasAmc ? addMonths(warrantyExpiryDate, 12) : null;
 
-  return { warrantyExpiryDate, amcExpiryDate };
+  return {
+    warrantyExpiryDate, amcExpiryDate,
+    // feature 43: stamped with the end date
+    warrantyFields: { warrantyMonths: months, warrantyType: agreed.type, warrantyTerms: agreed.terms || '', warrantySource: agreed.source },
+  };
 }
 
 export const getDispatchedOrders = async (req, res) => {
@@ -162,8 +181,9 @@ export const updateCustomerConfirmation = async (req, res) => {
         // Stamp warranty/AMC expiry the FIRST time this machine is confirmed
         // as safely reached — never recomputed on a later remarks-only edit.
         if (status === 'Reached Safely' && existing.customerConfirmation?.status !== 'Reached Safely') {
-            const { warrantyExpiryDate, amcExpiryDate } = await computeWarrantyAndAmc(existing, req.user.companyId, new Map());
+            const { warrantyExpiryDate, amcExpiryDate, warrantyFields } = await computeWarrantyAndAmc(existing, req.user.companyId, new Map());
             updateFields.warrantyExpiryDate = warrantyExpiryDate;
+            Object.assign(updateFields, warrantyFields);
             if (amcExpiryDate) updateFields.amcExpiryDate = amcExpiryDate;
         }
 
@@ -212,8 +232,8 @@ export const bulkUpdateCustomerConfirmation = async (req, res) => {
                 // across every machine in this batch.
                 const amcCache = new Map();
                 const ops = await Promise.all(newlyConfirmed.map(async (d) => {
-                    const { warrantyExpiryDate, amcExpiryDate } = await computeWarrantyAndAmc(d, req.user.companyId, amcCache);
-                    const fields = { ...baseFields, warrantyExpiryDate };
+                    const { warrantyExpiryDate, amcExpiryDate, warrantyFields } = await computeWarrantyAndAmc(d, req.user.companyId, amcCache);
+                    const fields = { ...baseFields, warrantyExpiryDate, ...warrantyFields };
                     if (amcExpiryDate) fields.amcExpiryDate = amcExpiryDate;
                     return { updateOne: { filter: { _id: d._id, company: req.user.companyId }, update: { $set: fields } } };
                 }));

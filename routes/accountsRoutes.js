@@ -164,8 +164,8 @@ accountsRouter.get(
     'Accounts', 'Accounts Head', 'Accounts Employee', 'Account Employee',
     'Superadmin', 'Super Admin',
     'Unit Head', 'Unit Manager', 'Admin',
-    'Manager', 'Director', 'CFO', 'Finance', 'Finance Head',
-    'Sales', 'Sales Person', 'Salesman'
+    'Manager', 'Director', 'CFO', 'Finance', 'Finance Head'
+    // Feature 42 (2 Dec 2026): the old Sales roles removed; the dashboard shows the company's money.
   ),
   dashboardView,
   getAccountsDashboardData

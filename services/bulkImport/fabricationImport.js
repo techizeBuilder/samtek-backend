@@ -32,7 +32,7 @@ export const COLUMNS = [
   { key: 'material', title: 'Material', help: 'From the list (sets the density). Material or Density is required.' },
   { key: 'density', title: 'Density', help: 'Optional: overrides the material\'s density, as the page allows.' },
   { key: 'densityUnit', title: 'Density unit', help: 'kg/m3 (default) or g/cm3.' },
-  { key: 'isSheetMetal', title: 'Sheet Metal', help: 'Yes or No (default No).' },
+  { key: 'isSheetMetal', title: 'Sheet Metal', help: 'Yes or No. Blank: Yes for the Sheet category (sheet_plate), No for the others, as on the page. A typed Yes / No always wins.' },
   { key: 'purchaseUnitType', title: 'Purchase Unit Type *', help: 'Required, with its unit.' },
   { key: 'purchaseUnit', title: 'Purchase Unit *', help: 'A unit of the Purchase Unit Type.' },
   { key: 'usedUnitType', title: 'Used Unit Type *', help: 'Required, with its unit.' },
@@ -238,7 +238,7 @@ export async function check(companyId, buffer) {
     if (!code) code = nextCode(text(v.itemName));
     const doc = {
       itemName: text(v.itemName), itemCode: code, category: category.key,
-      density: density || { value: DEFAULT_DENSITY_KG_M3, unit: 'kg/m3' }, material, isSheetMetal: yn === 'yes' || yn === 'y',
+      density: density || { value: DEFAULT_DENSITY_KG_M3, unit: 'kg/m3' }, material, isSheetMetal: yn ? (yn === 'yes' || yn === 'y') : category.key === 'sheet_plate', // 3 Dec: blank on Sheet = Yes, like the page's auto-tick
       dimensions: dims.map(({ row: _r, ...d }) => d),
       purchaseUnitType: units.purchaseUnitType, purchaseUnit: units.purchaseUnit, usedUnitType: units.usedUnitType, usedUnit: units.usedUnit,
       receiveUnitType: units.receiveUnitType, receiveUnit: units.receiveUnit,

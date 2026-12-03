@@ -51,7 +51,7 @@ export const sendGenericEmail = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid department' });
     }
 
-    const mailer = await getDeptMailer(department);
+    const mailer = await getDeptMailer(department, req.user.companyId);
     if (!mailer) {
       cleanupFiles(files);
       return res.status(400).json({

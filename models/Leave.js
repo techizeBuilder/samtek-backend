@@ -55,4 +55,7 @@ const LeaveSchema = new Schema(
   { timestamps: true }
 );
 
+// Feature 42 (2 Dec 2026): who's on approved leave today (the Company Admin's dashboard), by the company's people.
+LeaveSchema.index({ employee: 1, status: 1, fromDate: 1 });
+
 export default mongoose.model("Leave", LeaveSchema);

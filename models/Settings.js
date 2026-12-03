@@ -10,6 +10,9 @@ const settingsSchema = new mongoose.Schema({
     logo: {
       type: String
     },
+    // Feature 38 (1 Dec 2026): how the login screen shows the Platform Branding logo, chosen by the
+    // Super Admin. null = not chosen yet (the login decides from the picture's proportions).
+    logoShape: { type: String, enum: ['rectangle', 'circle', null], default: null },
     address: {
       street: String,
       city: String,
@@ -135,6 +138,12 @@ const settingsSchema = new mongoose.Schema({
     time: {
       type: String,
       default: '02:00'
+    },
+    // Feature 40 (2 Dec 2026): the nightly Platform Backup was switched on once (decision G); after that the
+    // Super Admin's own choice stands.
+    setupAt: {
+      type: Date,
+      default: null
     }
   },
   theme: {

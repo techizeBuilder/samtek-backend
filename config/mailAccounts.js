@@ -1,11 +1,12 @@
 import nodemailer from 'nodemailer';
-import GlobalSmtpSettings from '../models/GlobalSmtpSettings.js';
+import mongoose from 'mongoose';
+import AdminSettings from '../models/AdminSettings.js';
 
 /**
- * Department-wise SMTP mailboxes, configured platform-wide by Super Admin in
- * Admin Settings > SMTP Settings (GlobalSmtpSettings.smtp, one entry per
- * department). Shared by every company — there is exactly one mailbox per
- * department across the whole platform.
+ * Department-wise SMTP mailboxes. Feature 37 (1 Dec 2026): each COMPANY has its own, set by its
+ * Company Admin in Company Settings → Email (AdminSettings.smtp, one entry per department). An
+ * email always goes from its own company's mailbox; a company without one for that department
+ * gets null (never another company's mailbox: docs/client-features-2026-12/37-*, decision B).
  */
 export const DEPARTMENTS = {
   SALES: 'SALES',
@@ -28,12 +29,12 @@ export const DEPARTMENT_LABELS = {
 // The one message for "this department has no mailbox" (2026-10-29) — every
 // email that can't go because of it says this, so people know whom to ask.
 export const mailboxMissingMessage = (department) =>
-  `The ${DEPARTMENT_LABELS[department] || department} email isn't set up yet. Ask your Super Admin to set it in Admin Settings → SMTP Settings.`;
+  `The ${DEPARTMENT_LABELS[department] || department} email isn't set up yet. Ask your Company Admin to set it in Company Settings → Email.`;
 
 // For an action that sends an email on the side (a meeting, a task, a ticket):
 // the action is saved either way; this is the warning for the reply when the
 // department's mailbox is missing, else null.
-export const mailboxWarning = async (department) => (await getDeptMailer(department) ? null : mailboxMissingMessage(department));
+export const mailboxWarning = async (department, companyId) => (await getDeptMailer(department, companyId) ? null : mailboxMissingMessage(department));
 
 // Who hears that an AUTOMATIC email couldn't go (no one is on screen for it).
 const DEPARTMENT_HEADS = {
@@ -74,19 +75,21 @@ export async function reportMissingMailbox(department, { companyId = null, what 
   }
 }
 
-const findDeptConfig = async (department) => {
-  const settings = await GlobalSmtpSettings.findOne({}, { smtp: 1 }).lean();
+const findDeptConfig = async (department, companyId) => {
+  const cid = companyId?._id || companyId;
+  if (!cid || !mongoose.isValidObjectId(String(cid))) return null;
+  const settings = await AdminSettings.findOne({ companyId: cid }).select('+smtp').lean();
   if (!settings) return null;
   return (settings.smtp || []).find(s => s.department === department && s.isActive) || null;
 };
 
 /**
  * Resolves a department's mailbox and returns a ready-to-use transporter +
- * its "from" address, or null if that department's SMTP hasn't been
- * configured yet in Admin Settings.
+ * its "from" address, or null if the company has no mailbox for that department
+ * (or no company was given).
  */
-export const getDeptMailer = async (department) => {
-  const config = await findDeptConfig(department);
+export const getDeptMailer = async (department, companyId) => {
+  const config = await findDeptConfig(department, companyId);
   if (!config || !config.email || !config.password) return null;
 
   const transporter = nodemailer.createTransport({

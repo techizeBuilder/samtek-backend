@@ -14,14 +14,13 @@ import {
   checkExistingLead,
   getAssignableUsers,
   markLeadAsWon,
+  getLeadProductWarranty,
   requestPaymentCheck,
   updatePaymentCheckStatus,
   sendLeadToAccount,
   uploadLeadDocuments,
   addLeadDocument,
   // ─── New API Integration Routes ───────────────────────────────
-  getApiSettings,
-  saveApiSettings,
   syncIndiamartLeads,
   syncIvrLeads,
   receiveIvrCallLog,
@@ -74,9 +73,8 @@ router.get('/dashboard-stats',            leadsView, getLeadDashboardStats);
 router.get('/check',                      leadsView, checkExistingLead);
 router.get('/users',                      leadsView, getAssignableUsers);
 
-// API Settings
-router.get('/api-settings',              leadsView, getApiSettings);
-router.post('/api-settings',             leadsEdit, saveApiSettings);
+// Feature 37 (1 Dec 2026): /api-settings removed. Any Sales user could read every integration secret
+// and overwrite them for every company. The Company Admin's own: /api/admin-settings/integrations.
 
 // Sync Routes
 router.post('/sync-indiamart',           leadsAdd, syncIndiamartLeads);
@@ -84,6 +82,7 @@ router.post('/sync-ivr',                 leadsAdd, syncIvrLeads);
 router.post('/click-to-call',            leadsEdit, clickToCall);
 
 // Lead-specific routes
+router.get('/:id/product-warranty',       leadsView, getLeadProductWarranty); // feature 43
 router.get('/:id/quotation',              leadsView, getLeadQuotation);
 router.get('/:id/quotation-history',      leadsView, getLeadQuotationHistory);
 router.get('/:id/quotation-history/:historyId', leadsView, getLeadQuotationHistoryItem);

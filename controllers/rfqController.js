@@ -383,7 +383,7 @@ export const createRFQ = async (req, res) => {
     // for N vendors that was N redundant GlobalSmtpSettings queries + N
     // freshly-built nodemailer transporters for what is always the same
     // Purchase mailbox within a single createRFQ call.
-    const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE);
+    const mailer = await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
 
     // Each promise resolves to a { vendor, success, error } result — never
     // rejects — so a broken SMTP server can't silently disappear behind
@@ -413,7 +413,7 @@ export const createRFQ = async (req, res) => {
       const bidLink = `${frontendUrl}/vendor-bid/${token}`;
 
       try {
-        const emailResult = await sendRFQEmail({
+        const emailResult = await sendRFQEmail({ companyId,
           mailer,
           to: vendor.email,
           vendorName: vendor.supplierName,
@@ -577,7 +577,7 @@ export const resendVendorBidEmail = async (req, res) => {
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
     const bidLink = `${frontendUrl}/vendor-bid/${bid.bidToken}`;
 
-    const emailResult = await sendRFQEmail({
+    const emailResult = await sendRFQEmail({ companyId,
       to: bid.vendor.email,
       vendorName: bid.vendorName,
       rfqNo: rfq.rfqNo,

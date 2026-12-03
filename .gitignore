@@ -1,6 +1,8 @@
 node_modules/
 .env
 uploads/
+# Feature 40 (2 Dec 2026): Platform Backup files hold every company's data; never in git.
+backups/
 tsc_output.txt
 tsc_output_utf8.txt
 scratch/

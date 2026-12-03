@@ -3,6 +3,9 @@ import User from '../models/User.js';
 import Customer from '../models/Customer.js';
 import mongoose from 'mongoose';
 import ApiSettings from '../models/ApiSettings.js';
+// Feature 37 (1 Dec 2026): each company's own integrations, set by its Company Admin.
+import { integrationsOf, companiesWithKey, companiesWith } from '../services/integrations/companyIntegrations.js';
+import { fetchIndiamartLeads, indiamartQueryIdOf, indiamartLeadFields } from '../services/integrations/indiamartLeads.js';
 import CallLog from '../models/CallLog.js';
 import GlobalAdminSettings from '../models/GlobalAdminSettings.js';
 import notificationService from '../services/notificationService.js';
@@ -550,6 +553,9 @@ export const getLeadDashboardStats = async (req, res) => {
 // Get single lead by ID
 export const getLeadById = async (req, res) => {
   try {
+    // 1 Dec 2026 (feature 37): a malformed id is "not found", not a 500 (GET /leads/api-settings, a
+    // removed address, now falls through to here).
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Lead not found' });
     const lead = await Lead.findById(req.params.id)
       .populate('assignedTo', 'fullName username')
       .populate('observer', 'fullName username')
@@ -736,6 +742,21 @@ export const getAssignableUsers = async (req, res) => {
   }
 };
 
+// Feature 43 (2 Dec 2026): the warranty of the product this lead names, for the Deal Won form (pre-filled there).
+// product: null when the lead names no single product (a plant / free text): each machine keeps its own warranty.
+export const getLeadProductWarranty = async (req, res) => {
+  try {
+    const lead = req.lead || await Lead.findById(req.params.id).select('productRequired companyId').lean();
+    if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
+    const companyId = String(lead.companyId?._id || lead.companyId || req.user.companyId);
+    const { resolveLeadProduct, warrantyOf } = await import('../services/warranty/productWarranty.js');
+    const item = await resolveLeadProduct(lead, companyId);
+    res.json({ success: true, product: item ? { code: item.code, name: item.name } : null, warranty: item ? warrantyOf(item) : null });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // Mark lead as won and convert to customer/order
 export const markLeadAsWon = async (req, res) => {
   try {
@@ -778,17 +799,21 @@ export const markLeadAsWon = async (req, res) => {
     console.log(`[Deal Won] Using CompanyId: ${companyId}, SalesPersonId: ${salesPersonId}, Unit: ${unit}`);
 
     const { Item } = await import('../models/Inventory.js');
-    let item = null;
-    if (lead.productRequired) {
-      const searchStr = lead.productRequired.trim();
-      const escapedProduct = searchStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      item = await Item.findOne({
-        $and: [
-          { $or: [{ companyId: companyId }, { store: companyId.toString() }] },
-          { $or: [{ name: { $regex: new RegExp(`^${escapedProduct}$`, 'i') } }, { code: searchStr }] }
-        ]
-      });
+    // Feature 43 (2 Dec 2026): the lookup moved unchanged into services/warranty/productWarranty.js, shared with
+    // GET /:id/product-warranty, so the warranty Sales sees is the one this deal keeps.
+    const { resolveLeadProduct, readPromise, snapshotFor, warrantyOf } = await import('../services/warranty/productWarranty.js');
+    const item = await resolveLeadProduct(lead, companyId);
+
+    // Feature 43: the warranty point (key 'warranty', when the company's checklist has it). A promise different from
+    // the product's warranty needs a reason; the deal keeps the agreed warranty (decisions C, D).
+    const { promise, error: warrantyError } = readPromise(salesChecklist?.warranty, item ? warrantyOf(item).months : null);
+    if (warrantyError) return res.status(400).json({ success: false, message: warrantyError });
+    if (promise && salesChecklist?.warranty) {
+      salesChecklist.warranty.months = promise.months;
+      salesChecklist.warranty.reason = promise.reason;
+      if (!salesChecklist.warranty.value) salesChecklist.warranty.value = `${promise.months} months`;
     }
+    const dealWarranty = snapshotFor(item, promise);
 
     const orderProducts = [];
     if (item) {
@@ -870,7 +895,8 @@ export const markLeadAsWon = async (req, res) => {
       serviceVerification: { status: 'pending', remarks: 'Awaiting service team verification for deal won from lead' },
       notes: `Order generated from Lead ${lead.leadCode}. Deal Value: ₹${lead.dealValue || 0}`,
       quotation: lead.quotation,
-      salesChecklist: salesChecklist || {}
+      salesChecklist: salesChecklist || {},
+      warranty: dealWarranty, // feature 43: the warranty agreed at Deal Won
     });
 
     await newOrder.save();
@@ -1209,73 +1235,17 @@ export const uploadLeadDocuments = async (req, res) => {
 };
 // GET API SETTINGS
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-export const getApiSettings = async (req, res) => {
-  try {
-    // One shared settings document for the whole software — not per company.
-    let settings = await ApiSettings.findOne()
-      .populate('indiamart.assignedUserIds', 'fullName username')
-      .populate('indiamart.assignedCompanyIds', 'name unitName city state')
-      .populate('ivr.assignedUserIds', 'fullName username')
-      .populate('ivr.assignedCompanyIds', 'name unitName city state')
-      .populate('website.assignedUserIds', 'fullName username')
-      .populate('website.assignedCompanyIds', 'name unitName city state')
-      .populate('googleAds.assignedUserIds', 'fullName username')
-      .populate('googleAds.assignedCompanyIds', 'name unitName city state')
-      .populate('facebook.assignedUserIds', 'fullName username')
-      .populate('facebook.assignedCompanyIds', 'name unitName city state');
-    // whatsapp has no assignedUserIds/assignedCompanyIds — it's a messaging
-    // channel, not a lead source, so there's nothing to route per company.
+// Feature 37 (1 Dec 2026): the old shared getApiSettings / saveApiSettings were removed. They were
+// reachable by any Sales user (GET showed every integration secret, POST overwrote them for every
+// company). The Company Admin's own: GET/PUT /api/admin-settings/integrations (adminSettingsController).
 
-    if (!settings) {
-      settings = await ApiSettings.create({});
-    }
-    res.json({ success: true, settings });
-  } catch (error) {
-    console.error('Error fetching API settings:', error);
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
-  }
-};
-
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// SAVE API SETTINGS
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-export const saveApiSettings = async (req, res) => {
-  try {
-    const { indiamart, ivr, website, googleAds, facebook, whatsapp } = req.body;
-
-    // Singleton document — there is only ever one. find-then-save (instead of
-    // the old findOneAndUpdate) so Mongoose validators run on every save; the
-    // old upsert silently skipped validation and could insert a document
-    // missing required fields (found live: 2026-11-11).
-    let settings = await ApiSettings.findOne();
-    if (!settings) settings = new ApiSettings({});
-
-    if (indiamart !== undefined) settings.indiamart = indiamart;
-    if (ivr !== undefined) settings.ivr = ivr;
-    if (website !== undefined) settings.website = website;
-    if (googleAds !== undefined) settings.googleAds = googleAds;
-    if (facebook !== undefined) settings.facebook = facebook;
-    if (whatsapp !== undefined) settings.whatsapp = whatsapp;
-
-    await settings.save();
-    res.json({ success: true, message: 'API settings saved', settings });
-  } catch (error) {
-    console.error('Error saving API settings:', error);
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
-  }
-};
-
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════════
 // SYNC INDIAMART LEADS
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════════
 export const syncIndiamartLeads = async (req, res) => {
   try {
-    // Settings are global, but this manual "Sync" button is a deliberate,
-    // logged-in, one-company action — it always imports into req.user.companyId
-    // only, regardless of how many companies indiamart.assignedCompanyIds lists
-    // (that list only drives the webhook/CRON fan-out, not this button).
-    const settings = await ApiSettings.findOne()
-      .populate('indiamart.assignedUserIds', 'fullName username _id');
+    // Feature 37: the caller's company's own IndiaMART accounts; leads go into that company only.
+    const settings = await integrationsOf(req.user.companyId, { populate: ['indiamart.assignedUserIds'] });
 
     if (!settings?.indiamart?.enabled) {
       return res.status(400).json({ success: false, message: 'IndiaMART API integration is disabled. Please enable it in API Settings.' });
@@ -1297,10 +1267,6 @@ export const syncIndiamartLeads = async (req, res) => {
       return res.status(400).json({ success: false, message: 'No active IndiaMART accounts (Seller Mobile & Auth Key) configured. Please configure in API Settings.' });
     }
 
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - 3);
-    const fmt = (d) => d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-');
-
     let imported = 0;
     let skipped = 0;
     let errors = [];
@@ -1308,24 +1274,16 @@ export const syncIndiamartLeads = async (req, res) => {
     for (const account of activeAccounts) {
       try {
         const { sellerMobile, authKey, apiName } = account;
-        // Correct IndiaMART query URL incorporating GLUSR_MOBILE_KEY
-        const url = `https://mapi.indiamart.com/wservce/enquiry/listing/v2/?GLUSR_MOBILE=${sellerMobile}&GLUSR_MOBILE_KEY=${authKey}&START_TIME=${fmt(startDate)}&END_TIME=${fmt(new Date())}&LIMIT=50&FLAG=1`;
-
-        let data;
-        const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
-        const rawText = await response.text();
-        console.log(`[IndiaMART - ${apiName || sellerMobile}] HTTP ${response.status} — Raw response: ${rawText.substring(0, 300)}`);
-        
-        try {
-          data = JSON.parse(rawText);
-        } catch {
-          errors.push(`Account ${apiName || sellerMobile}: Non-JSON response returned from API.`);
+        // 2 Dec 2026: the current Pull API (crmListing/v2 + CRM key) — services/integrations/indiamartLeads.js
+        const pulled = await fetchIndiamartLeads(authKey, apiName || sellerMobile);
+        if (!pulled.ok) {
+          errors.push(`Account ${apiName || sellerMobile}: ${pulled.message}`);
           continue;
         }
 
-        if (data?.RESPONSE?.length) {
-          for (const lead of data.RESPONSE) {
-            const queryId = (lead.QUERY_ID || '').trim();
+        if (pulled.leads.length) {
+          for (const lead of pulled.leads) {
+            const queryId = indiamartQueryIdOf(lead);
             if (!queryId) continue;
 
             // Check duplicate using fast indexed field first
@@ -1344,37 +1302,14 @@ export const syncIndiamartLeads = async (req, res) => {
             }
             if (exists) { skipped++; continue; }
 
-            // 🎯 CRUNCHER FLOW: IndiaMART leads are always UNASSIGNED
+            // 🎯 CRUNCHER FLOW: IndiaMART leads are always UNASSIGNED (the shared fields set assignedTo null)
             // Cruncher will review and manually assign to Sales Employees
-            const assignedTo = null;
-
             const leadCode = await generateLeadCode(req.user.companyId);
 
-            const senderName = lead.SENDER_NAME || lead.SUBJECT || 'IndiaMART Lead';
-            const senderMobile = lead.SENDER_MOBILE || lead.SENDER_MOBILE_ALT || '0000000000';
-            const senderEmail = lead.SENDER_EMAIL || `indiamartlead_${queryId}@noemail.com`;
-
             const newLead = new Lead({
+              ...indiamartLeadFields(lead, { apiName: apiName || 'Default', via: 'Sync IndiaMart', performedBy: req.user._id }),
               leadCode,
               companyId: req.user.companyId,
-              source: 'IndiaMart',
-              status: 'New',
-              stage: 'N/A',
-              productRequired: lead.PRODUCT_NAME || lead.SUBJECT || 'Unknown',
-              describeRequirements: `${lead.QUERY_MESSAGE || ''} [QueryID:${queryId}] (Account: ${apiName || 'Default'})`,
-              indiamartQueryId: queryId,
-              companyName: senderName,
-              contactPerson: senderName,
-              mobile: senderMobile,
-              email: senderEmail,
-              address: lead.SENDER_ADDRESS || '',
-              assignedTo,
-              leadDate: lead.QUERY_TIME ? new Date(lead.QUERY_TIME) : new Date(),
-              history: [{
-                action: 'Lead Created',
-                notes: `Auto-imported from IndiaMART account "${apiName || 'Default'}" (QueryID: ${queryId}) — Pending Cruncher assignment`,
-                performedBy: req.user._id
-              }]
             });
 
             await newLead.save();
@@ -1418,10 +1353,8 @@ export const syncIndiamartLeads = async (req, res) => {
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 export const syncIvrLeads = async (req, res) => {
   try {
-    // Same deliberate single-company behavior as syncIndiamartLeads above —
-    // this manual button always imports into req.user.companyId only.
-    const settings = await ApiSettings.findOne()
-      .populate('ivr.assignedUserIds', 'fullName username _id');
+    // Feature 37: the caller's company's own Acefone settings; leads go into that company only.
+    const settings = await integrationsOf(req.user.companyId, { populate: ['ivr.assignedUserIds'] });
 
     if (!settings?.ivr?.enabled || !settings.ivr.apiKey) {
       return res.status(400).json({ success: false, message: 'IVR API not configured or disabled. Please configure in API Settings.' });
@@ -1492,8 +1425,8 @@ export const syncIvrLeads = async (req, res) => {
       imported++;
     }
 
-    await ApiSettings.findOneAndUpdate(
-      {},
+    await ApiSettings.updateOne(
+      { _id: settings._id },
       { 'ivr.lastAssignedIndex': assignIdx, 'ivr.lastSyncedAt': new Date() }
     );
 
@@ -1516,17 +1449,10 @@ export const receiveIvrCallLog = async (req, res) => {
     const q = textKey(req.query.q);
     if (!q) return res.status(400).json({ success: false, message: 'Missing API token' });
 
-    // Find the (global) IVR settings by API key
-    const settings = await ApiSettings.findOne({ 'ivr.apiKey': q });
-    if (!settings) return res.status(401).json({ success: false, message: 'Unauthorized token' });
-
-    const targetCompanyIds = settings.ivr.assignedCompanyIds || [];
-    if (targetCompanyIds.length === 0) {
-      return res.status(500).json({
-        success: false,
-        message: 'This IVR account is not linked to any company yet. Ask your admin to select at least one company in Admin Settings > API Integration Settings > Acefone IVR.'
-      });
-    }
+    // Feature 37: every company that saved this Acefone key (a shared number logs to each).
+    const ivrDocs = await companiesWithKey({ 'ivr.apiKey': q });
+    if (!ivrDocs.length) return res.status(401).json({ success: false, message: 'Unauthorized token' });
+    const targetCompanyIds = ivrDocs.map((d) => d.companyId);
 
     const data = req.body;
     const callId = data.call_id || '';
@@ -1596,17 +1522,11 @@ export const receiveWebsiteWebhook = async (req, res) => {
     const apiKey = textKey(req.query.q) || textKey(req.query.api_key) || textKey(req.body?.api_key);
     if (!apiKey) return res.status(400).json({ success: false, message: 'API Key Missing' });
 
-    const settings = await ApiSettings.findOne({ 'website.apiKey': apiKey })
-      .populate('website.assignedUserIds', '_id fullName companyId');
-    if (!settings) return res.status(401).json({ success: false, message: 'Invalid API Key' });
-
-    const targetCompanyIds = settings.website.assignedCompanyIds || [];
-    if (targetCompanyIds.length === 0) {
-      return res.status(500).json({
-        success: false,
-        message: 'This webhook is not linked to any company yet. Ask your admin to select at least one company in Admin Settings > API Integration Settings > Website Webhook.'
-      });
-    }
+    // Feature 37: every company that saved this website key (decision D), each with its own assignees.
+    const websiteDocs = await companiesWithKey({ 'website.apiKey': apiKey, 'website.enabled': true }, { populate: ['website.assignedUserIds'] });
+    if (!websiteDocs.length) return res.status(401).json({ success: false, message: 'Invalid API Key' });
+    const targetCompanyIds = websiteDocs.map((d) => d.companyId);
+    const websiteAssignees = websiteDocs.flatMap((d) => d.website.assignedUserIds || []);
 
     const input = req.body || {};
     const name    = (input.name || input['form_field-name'] || '').trim();
@@ -1630,7 +1550,7 @@ export const receiveWebsiteWebhook = async (req, res) => {
     // no dedup against companyIds, every selected company gets its own lead.
     const created = await fanOutLeadToCompanies({
       companyIds: targetCompanyIds,
-      assignedUserIds: settings.website.assignedUserIds,
+      assignedUserIds: websiteAssignees,
       dedupeQuery: null,
       buildFields: () => ({
         source: 'Website',
@@ -1674,25 +1594,12 @@ export const receiveIndiamartWebhook = async (req, res) => {
 
     // Match either the legacy single-account fields or one of the
     // multi-account entries — same dual shape syncIndiamartLeads reads.
-    let settings = await ApiSettings.findOne({ 'indiamart.authKey': authKey, 'indiamart.enabled': true });
-    let apiName = 'Primary Account';
-    let accountDoc = null;
-    if (!settings) {
-      settings = await ApiSettings.findOne({ 'indiamart.accounts.authKey': authKey, 'indiamart.enabled': true });
-      if (settings) {
-        accountDoc = settings.indiamart.accounts.find(a => a.authKey === authKey);
-        apiName = accountDoc?.apiName || apiName;
-      }
-    }
-    if (!settings) return res.status(401).json({ success: false, message: 'Invalid or inactive IndiaMART API key' });
-
-    const targetCompanyIds = settings.indiamart.assignedCompanyIds || [];
-    if (targetCompanyIds.length === 0) {
-      return res.status(500).json({
-        success: false,
-        message: 'This IndiaMART account is not linked to any company yet. Ask your admin to select at least one company in Admin Settings > API Integration Settings > IndiaMART.'
-      });
-    }
+    // Feature 37: every company that saved this IndiaMART account (decision D: an account two
+    // companies both added sends its leads to both, as the old "several companies" did).
+    const imDocs = await companiesWithKey({ 'indiamart.enabled': true, $or: [{ 'indiamart.authKey': authKey }, { 'indiamart.accounts.authKey': authKey }] });
+    if (!imDocs.length) return res.status(401).json({ success: false, message: 'Invalid or inactive IndiaMART API key' });
+    const apiName = imDocs.map((d) => (d.indiamart.accounts || []).find((a) => a.authKey === authKey)?.apiName).find(Boolean) || 'Primary Account';
+    const targetCompanyIds = imDocs.map((d) => d.companyId);
 
     // IndiaMART posts either { RESPONSE: {...one lead...} } or
     // { RESPONSE: [...several...] } — normalise both to an array.
@@ -1707,15 +1614,11 @@ export const receiveIndiamartWebhook = async (req, res) => {
       return res.status(400).json({ success: false, message: 'No lead data found in webhook payload' });
     }
 
-    const cleanNum = (n) => n ? String(n).replace(/\D/g, '').slice(-10) : '';
     let imported = 0;
 
     for (const item of items) {
-      const queryId = String(item.UNIQUE_QUERY_ID || item.QUERY_ID || '').trim();
+      const queryId = indiamartQueryIdOf(item);
       if (!queryId) continue;
-
-      const senderName = item.SENDER_NAME || item.SUBJECT || 'IndiaMART Lead';
-      const senderMobile = cleanNum(item.SENDER_MOBILE) || cleanNum(item.SENDER_MOBILE_ALT) || '0000000000';
 
       // 🎯 CRUNCHER FLOW: same as the polling sync (syncIndiamartLeads /
       // runBackgroundApiSync) — IndiaMART leads are always UNASSIGNED so all
@@ -1727,39 +1630,17 @@ export const receiveIndiamartWebhook = async (req, res) => {
         companyIds: targetCompanyIds,
         assignedUserIds: null,
         dedupeQuery: { indiamartQueryId: queryId },
-        buildFields: () => ({
-          source: 'IndiaMart',
-          status: 'New',
-          stage: 'N/A',
-          productRequired: item.QUERY_PRODUCT_NAME || item.PRODUCT_NAME || item.SUBJECT || 'Unknown',
-          describeRequirements: `${item.QUERY_MESSAGE || ''} [QueryID:${queryId}] (Account: ${apiName})`,
-          indiamartQueryId: queryId,
-          companyName: item.SENDER_COMPANY || senderName,
-          contactPerson: senderName,
-          designation: item.DESIGNATION || '',
-          mobile: senderMobile,
-          alternateMobile: cleanNum(item.SENDER_MOBILE_ALT),
-          email: item.SENDER_EMAIL || `indiamartlead_${queryId}@noemail.com`,
-          alternateEmail: item.SENDER_EMAIL_ALT || '',
-          address: item.SENDER_ADDRESS || '',
-          city: item.SENDER_CITY || '',
-          state: item.SENDER_STATE || '',
-          country: item.SENDER_COUNTRY_ISO || 'India',
-          pincode: item.SENDER_PINCODE || '',
-          leadDate: item.QUERY_TIME ? new Date(item.QUERY_TIME) : new Date(),
-          history: [{
-            action: 'Lead Created',
-            notes: `Auto-imported via IndiaMART webhook (Account: ${apiName}, QueryID: ${queryId}) — Pending Cruncher assignment`,
-            performedBy: null
-          }]
-        })
+        buildFields: () => indiamartLeadFields(item, { apiName, via: 'IndiaMART webhook' }),
       });
       imported += created.length;
     }
 
-    if (accountDoc) accountDoc.lastSyncedAt = new Date();
-    settings.indiamart.lastSyncedAt = new Date();
-    await settings.save();
+    for (const d of imDocs) {
+      const acc = (d.indiamart.accounts || []).find((a) => a.authKey === authKey);
+      if (acc) acc.lastSyncedAt = new Date();
+      d.indiamart.lastSyncedAt = new Date();
+      await d.save();
+    }
 
     res.json({ success: true, message: `IndiaMART webhook processed. Leads created: ${imported} (across ${targetCompanyIds.length} compan${targetCompanyIds.length === 1 ? 'y' : 'ies'}, duplicates skipped automatically)` });
   } catch (error) {
@@ -1788,12 +1669,12 @@ export const receiveGoogleAdsWebhook = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Missing key' });
     }
 
-    const settings = await ApiSettings.findOne({ 'googleAds.webhookKey': googleKey, 'googleAds.enabled': true })
-      .populate('googleAds.assignedUserIds', '_id fullName companyId');
+    // Feature 37: every company that saved this Google Ads key (decision D), each with its own assignees.
+    const gaDocs = await companiesWithKey({ 'googleAds.webhookKey': googleKey, 'googleAds.enabled': true }, { populate: ['googleAds.assignedUserIds'] });
 
     // Google's own key check — the payload's google_key must match what
     // this company configured, independent of the ?q= tenant lookup above.
-    if (!settings || payload.google_key !== googleKey) {
+    if (!gaDocs.length || payload.google_key !== googleKey) {
       // Still echo the contract shape back so Google's own key-mismatch
       // diagnostics work, just without ever creating a lead.
       return res.status(401).json({ google_key: payload.google_key || '' });
@@ -1807,13 +1688,7 @@ export const receiveGoogleAdsWebhook = async (req, res) => {
       return res.status(200).json({ google_key: googleKey });
     }
 
-    const targetCompanyIds = settings.googleAds.assignedCompanyIds || [];
-    if (targetCompanyIds.length === 0) {
-      console.error('[Google Ads] webhookKey matched but no assignedCompanyIds configured — lead dropped.');
-      // Google only cares that we ack with 200 + the key; logging server-side
-      // is the only way to surface this misconfiguration.
-      return res.status(200).json({ google_key: googleKey });
-    }
+    const targetCompanyIds = gaDocs.map((d) => d.companyId);
 
     const leadId = String(payload.lead_id || '').trim();
 
@@ -1830,7 +1705,7 @@ export const receiveGoogleAdsWebhook = async (req, res) => {
 
     await fanOutLeadToCompanies({
       companyIds: targetCompanyIds,
-      assignedUserIds: settings.googleAds.assignedUserIds,
+      assignedUserIds: gaDocs.flatMap((d) => d.googleAds.assignedUserIds || []),
       dedupeQuery: leadId ? { googleAdsLeadId: leadId } : null,
       buildFields: () => ({
         source: 'Google Ads',
@@ -1856,8 +1731,7 @@ export const receiveGoogleAdsWebhook = async (req, res) => {
       })
     });
 
-    settings.googleAds.lastSyncedAt = new Date();
-    await settings.save();
+    for (const d of gaDocs) { d.googleAds.lastSyncedAt = new Date(); await d.save(); }
 
     // Google requires exactly this response shape to consider delivery successful
     return res.status(200).json({ google_key: googleKey });
@@ -1902,8 +1776,9 @@ export const verifyFacebookWebhook = async (req, res) => {
     // hub.verify_token IS our tenant/security identifier here — Facebook's
     // protocol already gives us a shared secret round-trip, so no separate
     // ?q= param is needed the way the other webhooks use one.
-    const settings = await ApiSettings.findOne({ 'facebook.verifyToken': token, 'facebook.enabled': true });
-    if (!settings) {
+    // Feature 37: any company that saved this verify token.
+    const fbDocs = await companiesWithKey({ 'facebook.verifyToken': token, 'facebook.enabled': true });
+    if (!fbDocs.length) {
       return res.status(403).send('Verification token mismatch');
     }
 
@@ -1940,24 +1815,19 @@ export const receiveFacebookWebhook = async (req, res) => {
 };
 
 async function processFacebookLead(pageId, leadgenId, changeValue) {
-  const settings = await ApiSettings.findOne({
-    'facebook.enabled': true,
-    ...(pageId ? { 'facebook.pageId': pageId } : {})
-  }).populate('facebook.assignedUserIds', '_id fullName companyId');
-  if (!settings) {
-    console.error(`[Facebook] No enabled settings found for page ${pageId}`);
+  // Feature 37: every company that saved this page (matched by the page id Facebook sends).
+  if (!pageId) { console.error(`[Facebook] Lead ${leadgenId} came without a page id — dropped.`); return; }
+  const fbDocs = await companiesWithKey({ 'facebook.enabled': true, 'facebook.pageId': String(pageId) }, { populate: ['facebook.assignedUserIds'] });
+  if (!fbDocs.length) {
+    console.error(`[Facebook] No company has page ${pageId} switched on — lead ${leadgenId} dropped.`);
     return;
   }
+  const targetCompanyIds = fbDocs.map((d) => d.companyId);
 
-  const targetCompanyIds = settings.facebook.assignedCompanyIds || [];
-  if (targetCompanyIds.length === 0) {
-    console.error(`[Facebook] Page ${pageId} is enabled but has no assignedCompanyIds — lead ${leadgenId} dropped. Select at least one company in Admin Settings → Facebook.`);
-    return;
-  }
-
-  const pageAccessToken = settings.facebook.pageAccessToken;
+  // The lead is fetched once, with the first saved page token.
+  const pageAccessToken = fbDocs.map((d) => d.facebook.pageAccessToken).find(Boolean);
   if (!pageAccessToken) {
-    console.error(`[Facebook] Page Access Token not configured — cannot fetch lead ${leadgenId}. Configure it in Admin Settings → Facebook.`);
+    console.error(`[Facebook] Page Access Token not configured — cannot fetch lead ${leadgenId}. Configure it in Company Settings → Integrations → Facebook.`);
     return;
   }
 
@@ -1987,7 +1857,7 @@ async function processFacebookLead(pageId, leadgenId, changeValue) {
 
   await fanOutLeadToCompanies({
     companyIds: targetCompanyIds,
-    assignedUserIds: settings.facebook.assignedUserIds,
+    assignedUserIds: fbDocs.flatMap((d) => d.facebook.assignedUserIds || []),
     dedupeQuery: { facebookLeadId: leadgenId },
     buildFields: () => ({
       source: 'Facebook Ads',
@@ -2013,8 +1883,7 @@ async function processFacebookLead(pageId, leadgenId, changeValue) {
     })
   });
 
-  settings.facebook.lastSyncedAt = new Date();
-  await settings.save();
+  for (const d of fbDocs) { d.facebook.lastSyncedAt = new Date(); await d.save(); }
 }
 
 export const getCallLogs = async (req, res) => {
@@ -2049,8 +1918,8 @@ export const clickToCall = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Customer number required' });
     }
 
-    // IVR settings are global now (shared across all companies)
-    const settings = await ApiSettings.findOne();
+    // Feature 37: the caller's company's own Acefone settings.
+    const settings = await integrationsOf(req.user.companyId);
     if (!settings?.ivr?.enabled || !settings.ivr.apiKey) {
       return res.status(400).json({ success: false, message: 'IVR API not configured. Please configure in API Settings.' });
     }
@@ -2121,130 +1990,80 @@ export const clickToCall = async (req, res) => {
 export const runBackgroundApiSync = async () => {
   console.log('🔄 [CRON] Starting background IndiaMART & IVR Lead Sync...');
   try {
-    // 1. IndiaMART Sync — one global settings doc, fanned out to every
-    // company selected in indiamart.assignedCompanyIds.
-    const indiamartSettings = await ApiSettings.findOne({ 'indiamart.enabled': true });
-    const indiamartCompanyIds = indiamartSettings?.indiamart?.assignedCompanyIds || [];
-
-    if (!indiamartSettings) {
-      console.log('[CRON] IndiaMART sync disabled — skipping.');
-    } else if (indiamartCompanyIds.length === 0) {
-      console.log('[CRON] IndiaMART is enabled but has no assignedCompanyIds — skipping.');
-    } else {
-      let activeAccounts = [];
-      if (indiamartSettings.indiamart.accounts && indiamartSettings.indiamart.accounts.length > 0) {
-        activeAccounts = indiamartSettings.indiamart.accounts.filter(acc => acc.sellerMobile && acc.authKey);
-      } else if (indiamartSettings.indiamart.sellerMobile && indiamartSettings.indiamart.authKey) {
-        activeAccounts = [{
-          apiName: 'Primary Account',
-          sellerMobile: indiamartSettings.indiamart.sellerMobile,
-          authKey: indiamartSettings.indiamart.authKey,
-          _id: null
-        }];
+    // Feature 37 (1 Dec 2026): each company has its own accounts. An account (or Acefone key) that
+    // several companies saved is pulled ONCE (IndiaMART limits how often an account may be pulled)
+    // and its leads go to each of those companies (decision D).
+    // 1. IndiaMART: group every company's active accounts by the account (mobile + key).
+    const imDocs = await companiesWith({ 'indiamart.enabled': true });
+    const accountsByKey = new Map(); // `${mobile}|${key}` → { account, docs: [doc] }
+    for (const d of imDocs) {
+      for (const acc of (d.indiamart.accounts || []).filter((a) => a.sellerMobile && a.authKey)) {
+        const k = `${acc.sellerMobile}|${acc.authKey}`;
+        if (!accountsByKey.has(k)) accountsByKey.set(k, { account: acc, docs: [] });
+        accountsByKey.get(k).docs.push(d);
       }
-
-      const startDate = new Date();
-      startDate.setDate(startDate.getDate() - 3);
-      const fmt = (d) => d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-');
-
-      let totalImported = 0;
-
-      for (const account of activeAccounts) {
-        try {
-          const { sellerMobile, authKey, apiName } = account;
-          const url = `https://mapi.indiamart.com/wservce/enquiry/listing/v2/?GLUSR_MOBILE=${sellerMobile}&GLUSR_MOBILE_KEY=${authKey}&START_TIME=${fmt(startDate)}&END_TIME=${fmt(new Date())}&LIMIT=50&FLAG=1`;
-
-          const response = await fetch(url);
-          const data = await response.json();
-
-          if (data?.RESPONSE?.length) {
-            for (const lead of data.RESPONSE) {
-              const queryId = (lead.QUERY_ID || '').trim();
-              if (!queryId) continue;
-
-              const senderName = lead.SENDER_NAME || lead.SUBJECT || 'IndiaMART Lead';
-              const senderMobile = lead.SENDER_MOBILE || lead.SENDER_MOBILE_ALT || '0000000000';
-              const senderEmail = lead.SENDER_EMAIL || `indiamartlead_${queryId}@noemail.com`;
-
-              // 🎯 CRUNCHER FLOW: IndiaMART leads always UNASSIGNED — Cruncher
-              // will assign manually. Dedup (indiamartQueryId) is per company,
-              // matching the webhook's dedup key, so polling never re-imports
-              // a lead the push webhook already delivered for that company.
-              const created = await fanOutLeadToCompanies({
-                companyIds: indiamartCompanyIds,
-                assignedUserIds: null,
-                dedupeQuery: { indiamartQueryId: queryId },
-                buildFields: () => ({
-                  source: 'IndiaMart',
-                  status: 'New',
-                  stage: 'N/A',
-                  productRequired: lead.PRODUCT_NAME || lead.SUBJECT || 'Unknown',
-                  describeRequirements: `${lead.QUERY_MESSAGE || ''} [QueryID:${queryId}] (Account: ${apiName || 'Default'})`,
-                  indiamartQueryId: queryId,
-                  companyName: senderName,
-                  contactPerson: senderName,
-                  mobile: senderMobile,
-                  email: senderEmail,
-                  address: lead.SENDER_ADDRESS || '',
-                  leadDate: lead.QUERY_TIME ? new Date(lead.QUERY_TIME) : new Date(),
-                  history: [{
-                    action: 'Lead Created',
-                    notes: `Auto-imported via background sync from account "${apiName || 'Default'}" (QueryID: ${queryId}) — Pending Cruncher assignment`,
-                    performedBy: null
-                  }]
-                })
-              });
-              totalImported += created.length;
-            }
-
-            // Update lastSyncedAt for this specific account
-            if (account._id && indiamartSettings.indiamart.accounts) {
-              const accDoc = indiamartSettings.indiamart.accounts.id(account._id);
-              if (accDoc) accDoc.lastSyncedAt = new Date();
-            }
-          }
-        } catch (accErr) {
-          console.error(`[CRON] IndiaMART sync error for account ${account.apiName || account.sellerMobile}:`, accErr.message);
-        }
-      }
-
-      indiamartSettings.indiamart.lastSyncedAt = new Date();
-      await indiamartSettings.save();
-      console.log(`[CRON] IndiaMART sync complete. Leads created: ${totalImported} across ${indiamartCompanyIds.length} compan${indiamartCompanyIds.length === 1 ? 'y' : 'ies'}.`);
     }
+    if (!accountsByKey.size) console.log('[CRON] IndiaMART: no company has an active account — skipping.');
+    let imImported = 0;
+    for (const { account, docs } of accountsByKey.values()) {
+      try {
+        const { sellerMobile, authKey, apiName } = account;
+        // 2 Dec 2026: the current Pull API (crmListing/v2 + CRM key) — services/integrations/indiamartLeads.js
+        const pulled = await fetchIndiamartLeads(authKey, `CRON ${apiName || sellerMobile}`);
+        if (!pulled.ok) {
+          console.error(`[CRON] IndiaMART sync error for account ${apiName || sellerMobile}: ${pulled.message}`);
+          continue; // lastSyncedAt stays as it was: the pull didn't happen
+        }
+        if (pulled.leads.length) {
+          const companyIds = docs.map((d) => d.companyId);
+          for (const lead of pulled.leads) {
+            const queryId = indiamartQueryIdOf(lead);
+            if (!queryId) continue;
+            // 🎯 CRUNCHER FLOW: IndiaMART leads always UNASSIGNED — Cruncher assigns manually.
+            // Dedup (indiamartQueryId) is per company, matching the push webhook's key.
+            const created = await fanOutLeadToCompanies({
+              companyIds,
+              assignedUserIds: null,
+              dedupeQuery: { indiamartQueryId: queryId },
+              buildFields: () => indiamartLeadFields(lead, { apiName: apiName || 'Default', via: 'background sync' }),
+            });
+            imImported += created.length;
+          }
+        }
+        for (const d of docs) {
+          const acc = (d.indiamart.accounts || []).find((a) => a.sellerMobile === sellerMobile && a.authKey === authKey);
+          if (acc) acc.lastSyncedAt = new Date();
+        }
+      } catch (accErr) {
+        console.error(`[CRON] IndiaMART sync error for account ${account.apiName || account.sellerMobile}:`, accErr.message);
+      }
+    }
+    for (const d of imDocs) { d.indiamart.lastSyncedAt = new Date(); await d.save(); }
+    if (accountsByKey.size) console.log(`[CRON] IndiaMART sync complete. Leads created: ${imImported} (${accountsByKey.size} account(s), ${imDocs.length} compan${imDocs.length === 1 ? 'y' : 'ies'}).`);
 
-    // 2. IVR Sync (Acefone) — one global settings doc, fanned out to every
-    // company selected in ivr.assignedCompanyIds.
-    const ivrSettings = await ApiSettings.findOne({ 'ivr.enabled': true })
-      .populate('ivr.assignedUserIds', '_id companyId');
-    const ivrCompanyIds = ivrSettings?.ivr?.assignedCompanyIds || [];
-
-    if (!ivrSettings?.ivr?.apiKey) {
-      console.log('[CRON] IVR sync disabled or not configured — skipping.');
-    } else if (ivrCompanyIds.length === 0) {
-      console.log('[CRON] IVR is enabled but has no assignedCompanyIds — skipping.');
-    } else {
-      const { apiKey, assignedUserIds } = ivrSettings.ivr;
-
-      const response = await fetch(`https://api.acefone.in/get_leads?api_key=${encodeURIComponent(apiKey)}`);
-      const data = await response.json();
-      const leads = data?.data || (Array.isArray(data) ? data : []);
-
-      if (leads.length) {
-        let totalImported = 0;
-
+    // 2. Acefone: group the companies by API key; each company's leads go to its own people.
+    const ivrDocs = await companiesWith({ 'ivr.enabled': true, 'ivr.apiKey': { $nin: ['', null] } }, { populate: ['ivr.assignedUserIds'] });
+    const ivrByKey = new Map();
+    for (const d of ivrDocs) {
+      if (!ivrByKey.has(d.ivr.apiKey)) ivrByKey.set(d.ivr.apiKey, []);
+      ivrByKey.get(d.ivr.apiKey).push(d);
+    }
+    if (!ivrByKey.size) console.log('[CRON] IVR: no company has Acefone switched on — skipping.');
+    for (const [apiKey, docs] of ivrByKey) {
+      try {
+        const response = await fetch(`https://api.acefone.in/get_leads?api_key=${encodeURIComponent(apiKey)}`);
+        const data = await response.json();
+        const leads = data?.data || (Array.isArray(data) ? data : []);
+        let ivrImported = 0;
+        const companyIds = docs.map((d) => d.companyId);
+        const assignedUserIds = docs.flatMap((d) => d.ivr.assignedUserIds || []);
         for (const ivrLead of leads) {
           const callerNumber = (ivrLead.caller_number || '').trim();
           if (!callerNumber) continue;
-
-          // Round-robin's shared index was per-company before this settings
-          // doc became a single global record; with assignedUserIds now a
-          // flat cross-company list too, each company's pick is simplified
-          // to random-among-its-own-users here (assignmentRule's round-robin
-          // still applies as before on the manual "Sync" button / syncIvrLeads,
-          // which acts on one company at a time).
+          // Each company's pick is random among its own people (fanOutLeadToCompanies filters by company);
+          // round-robin still applies on the manual "Sync" button (syncIvrLeads).
           const created = await fanOutLeadToCompanies({
-            companyIds: ivrCompanyIds,
+            companyIds,
             assignedUserIds,
             dedupeQuery: { mobile: callerNumber, source: 'IVR' },
             buildFields: () => ({
@@ -2265,12 +2084,12 @@ export const runBackgroundApiSync = async () => {
               }]
             })
           });
-          totalImported += created.length;
+          ivrImported += created.length;
         }
-
-        ivrSettings.ivr.lastSyncedAt = new Date();
-        await ivrSettings.save();
-        console.log(`[CRON] IVR sync complete. Leads created: ${totalImported} across ${ivrCompanyIds.length} compan${ivrCompanyIds.length === 1 ? 'y' : 'ies'}.`);
+        for (const d of docs) await ApiSettings.updateOne({ _id: d._id }, { $set: { 'ivr.lastSyncedAt': new Date() } });
+        if (leads.length) console.log(`[CRON] IVR sync complete. Leads created: ${ivrImported} across ${docs.length} compan${docs.length === 1 ? 'y' : 'ies'}.`);
+      } catch (ivrErr) {
+        console.error('[CRON] IVR sync error:', ivrErr.message);
       }
     }
   } catch (globalErr) {

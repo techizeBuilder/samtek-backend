@@ -82,6 +82,19 @@ export const updateSettings = async (req, res) => {
   }
 };
 
+// Feature 38 (1 Dec 2026): the login screen's branding, read BEFORE login (no token). Only the
+// platform name, the logo's address (the file is already public under /uploads) and its shape.
+export const getPublicBranding = async (req, res) => {
+  try {
+    const s = await Settings.getSettings();
+    const c = s?.company || {};
+    res.json({ success: true, branding: { name: c.name || '', logo: c.logo || null, logoShape: c.logoShape || null } });
+  } catch (error) {
+    console.error('Get branding error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+};
+
 export const updateCompanySettings = async (req, res) => {
   try {
     if (req.user.role !== USER_ROLES.SUPER_ADMIN) {
@@ -90,7 +103,12 @@ export const updateCompanySettings = async (req, res) => {
 
     console.log('Received company settings update request:', req.body);
 
-    const { name, address, contact, gstNumber, panNumber, email, logo, phone, website } = req.body;
+    const { name, address, contact, gstNumber, panNumber, email, logo, phone, website, logoShape } = req.body;
+
+    // Feature 38 (1 Dec 2026): how the login screen shows the logo, the Super Admin's choice.
+    if (logoShape !== undefined && !['rectangle', 'circle'].includes(logoShape)) {
+      return res.status(400).json({ message: 'The logo shape is Rectangle or Circle.' });
+    }
 
     const settings = await Settings.getSettings();
 
@@ -155,6 +173,8 @@ export const updateCompanySettings = async (req, res) => {
       console.log('Updating logo:', logo);
       settings.company.logo = logo;
     }
+
+    if (logoShape !== undefined) settings.company.logoShape = logoShape;
 
     if (gstNumber !== undefined) {
       console.log('Updating GST number:', gstNumber);
@@ -255,31 +275,8 @@ export const updateNotificationSettings = async (req, res) => {
   }
 };
 
-export const updateBackupSettings = async (req, res) => {
-  try {
-    if (req.user.role !== USER_ROLES.SUPER_ADMIN) {
-      return res.status(403).json({ message: 'Access denied' });
-    }
-
-    const { enabled, frequency, time } = req.body;
-
-    const settings = await Settings.getSettings();
-
-    if (typeof enabled === 'boolean') settings.backup.enabled = enabled;
-    if (frequency) settings.backup.frequency = frequency;
-    if (time) settings.backup.time = time;
-
-    await settings.save();
-
-    res.json({
-      message: 'Backup settings updated successfully',
-      backup: settings.backup
-    });
-  } catch (error) {
-    console.error('Update backup settings error:', error);
-    res.status(500).json({ message: 'Internal server error' });
-  }
-};
+// Feature 40 (2 Dec 2026): updateBackupSettings (never routed) is replaced by PUT /api/super-admin/backup/settings
+// (services/platformBackup/nightly.js).
 
 export const updateThemeSettings = async (req, res) => {
   try {

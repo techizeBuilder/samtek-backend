@@ -8,8 +8,29 @@ const adminSettingsSchema = new mongoose.Schema({
     unique: true
   },
 
-  // Note: SMTP / Email settings used to live here per-company. They are now
-  // platform-wide, shared by every company — see models/GlobalSmtpSettings.js.
+  // Feature 37 (1 Dec 2026): each company's own department mailboxes, set by its Company Admin
+  // (Company Settings → Email). Copied once from the old platform-wide GlobalSmtpSettings
+  // (copySmtpToCompaniesOnce); config/mailAccounts.js getDeptMailer(department, companyId) reads them.
+  // HIDDEN BY DEFAULT (select: false): GET /api/admin-settings hands this record to any logged-in
+  // user of the company, and the passwords must never go with it. Only the mail lookup and the
+  // Company Admin's own SMTP handlers ask for it ('+smtp').
+  smtp: {
+    type: [{
+      department: {
+        type: String,
+        enum: ['SALES', 'ACCOUNTS', 'PURCHASE', 'HR', 'INFO', 'CASH_ACCESS'],
+        required: true,
+      },
+      provider: { type: String, enum: ['Gmail', 'Other'], default: 'Gmail' },
+      mailServer: { type: String, default: 'smtp.gmail.com' },
+      port: { type: Number, default: 587 },
+      email: { type: String, default: '' },
+      password: { type: String, default: '' },
+      isActive: { type: Boolean, default: true },
+    }],
+    select: false,
+  },
+  smtpCopiedAt: { type: Date, default: null }, // when the platform mailboxes were copied in (feature 37)
 
   // ─── Lead Settings ─────────────────────────────────────────────
   leadStages: [{

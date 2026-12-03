@@ -18,6 +18,9 @@ const globalSmtpSettingsSchema = new mongoose.Schema({
     password: { type: String, default: '' },
     isActive: { type: Boolean, default: true },
   }],
+  // Feature 37 (1 Dec 2026): when these mailboxes were copied into every company's own
+  // AdminSettings.smtp. After that nothing reads this document; it's kept for rollback.
+  movedToCompaniesAt: { type: Date, default: null },
 }, { timestamps: true });
 
 export default mongoose.model('GlobalSmtpSettings', globalSmtpSettingsSchema);

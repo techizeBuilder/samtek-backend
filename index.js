@@ -20,6 +20,8 @@ function log(message, type = "log") {
 import connectDB from "./config/database.js";
 import ProfileUpdateRouter from "./routes/profileUpdate.routes.js";
 import { dropUploadsOnRefusal } from "./utils/safeUpload.js";
+import { pauseMiddleware, pauseCronJobs } from "./services/platformBackup/pause.js";
+import { runStartupUpdates } from "./services/startupUpdates.js";
 const app = express();
 // Basic middleware - JSON parsing will be handled by API router
 app.use((req, res, next) => {
@@ -50,6 +52,8 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '50mb' }));
 // Security E7 (28 Nov 2026): a refused request (4xx) leaves no uploaded file on disk.
 app.use(dropUploadsOnRefusal);
+// Feature 40 (2 Dec 2026): while a Platform Backup restore runs, every /api request gets 503 (decision D).
+app.use(pauseMiddleware);
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Aadhaar, PAN and the like aren't public: they open through GET /api/documents/file/:docId.
 app.use('/uploads/documents', (req, res) => res.status(403).json({ message: 'Open this document from inside the app.' }));
@@ -70,55 +74,23 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
     try {
         // Connect to MongoDB
         await connectDB();
-        // People with no login (2026-11-06): email is unique only when filled in.
+        // Feature 40 (2 Dec 2026): every timed job skips its run while a Platform Backup restore runs. Before any
+        // cron.schedule below (and utils/serviceSlaMonitor.ts), which all share node-cron's one object.
+        pauseCronJobs((await import('node-cron')).default);
+        // The one-time start-up updates (grants, per-company copies, role trims, department lists), moved unchanged
+        // into services/startupUpdates.js so a restore can run them again (feature 40, decision J).
+        await runStartupUpdates();
+        // Feature 40: Platform Backup: leftovers of a crashed restore, the history's index, the nightly backup on once.
         try {
-            const { ensureUserIndexes } = await import('./services/peopleService.js');
-            await ensureUserIndexes();
+            const mongoose = (await import('mongoose')).default;
+            const { cleanupLeftovers, ensureLogIndex, backupDir } = await import('./services/platformBackup/backupService.js');
+            await cleanupLeftovers(mongoose.connection.db, backupDir());
+            await ensureLogIndex(mongoose.connection.db);
+            const { nightlyBackupSetupOnce } = await import('./services/platformBackup/nightly.js');
+            await nightlyBackupSetupOnce();
         }
-        catch (indexError) {
-            console.error('User index update failed:', indexError.message);
-        }
-        // HR permissions that were impossible to give (2026-11-11): once per user.
-        try {
-            const { backfillHrPermissions, grantHrFeatureOnce, grantModuleFeatureOnce, ORDER_TRACKING_GRANTS, separatePurchaseOnce } = await import('./services/hrPermissionBackfill.js');
-            await backfillHrPermissions();
-            await grantHrFeatureOnce('manpowerScore', 'hrManpowerScoreGrantedAt'); // feature 10, 2026-11-13
-            await grantHrFeatureOnce('kra', 'hrKraGrantedAt'); // feature 25, 2026-11-23
-            // Security re-check M5, 2026-11-27: the new switches for Holidays / HR Policy / HR Expenses, fully on
-            // for every HR once, so nobody loses a page they had.
-            await grantHrFeatureOnce('holidays', 'hrHolidaysGrantedAt');
-            await grantHrFeatureOnce('hrPolicy', 'hrPolicyGrantedAt');
-            await grantHrFeatureOnce('hrExpenses', 'hrExpensesGrantedAt');
-            const { grantCompanyAdminPagesOnce } = await import('./services/hrPermissionBackfill.js');
-            await grantCompanyAdminPagesOnce(); // feature 27, 2026-11-24: Company Admins saved with no pages
-            const { grantHrOrgPagesOnce } = await import('./services/hrPermissionBackfill.js');
-            await grantHrOrgPagesOnce(); // feature 29, 2026-11-24: HR sees Departments, sets Designations
-            const { copyPlatformListsOnce } = await import('./controllers/adminSettingsController.js');
-            await copyPlatformListsOnce(); // feature 28, 2026-11-24: packing checklist / document types / custom roles per company
-            await grantModuleFeatureOnce('orderTracking', 'orderTrackingGrantedAt', ORDER_TRACKING_GRANTS); // feature 12, 2026-11-14
-            await separatePurchaseOnce(); // Purchase separated from Accounts, 2026-11-16 (docs/purchase-separation)
-            const { grantTaskManagementOnce } = await import('./services/hrPermissionBackfill.js');
-            await grantTaskManagementOnce(); // feature 33, 2026-11-25: the Task Management switch, kept on for everyone who has the page
-            const { syncPermissionRoleOnce } = await import('./services/hrPermissionBackfill.js');
-            await syncPermissionRoleOnce(); // feature 30, 2026-11-24: hidden permission role = real role (last, after the grants above)
-            // Feature 34, 2026-11-26: the grants above give pages by role; nobody on a custom role keeps more than it allows.
-            const { trimAllCustomRoleUsersAtStart } = await import('./services/access/customRoles.js');
-            await trimAllCustomRoleUsersAtStart();
-            // 26 Nov 2026: Store holds only R&D's two views (machines, sub child parts); the grants above can add more.
-            const { applyRoleLimitsAtStart } = await import('./services/access/roleLimits.js');
-            await applyRoleLimitsAtStart();
-        }
-        catch (permError) {
-            console.error('HR permission backfill failed:', permError.message);
-        }
-        // Departments from roles (2026-11-06): an existing company with none gets
-        // the list once. Must never stop the server starting.
-        try {
-            const { seedExistingCompanies } = await import('./services/departmentSeedService.js');
-            await seedExistingCompanies();
-        }
-        catch (seedError) {
-            console.error('Department seed failed:', seedError.message);
+        catch (backupError) {
+            console.error('Platform Backup start-up failed:', backupError.message);
         }
         // Import all models to ensure they're registered with mongoose
         console.log('🔄 Registering models...');
@@ -444,6 +416,7 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             app.use('/api/step-media', (await import('./routes/stepMedia.routes.js')).default); // feature 23 (step photos / videos)
             app.use('/api/kra', (await import('./routes/kra.routes.js')).default); // feature 25 (KRAs)
             app.use('/api/kra-tasks', (await import('./routes/kraTasks.routes.js')).default); // feature 25 slice 2 (tasks on KRAs)
+            app.use('/api/company-dashboard', (await import('./routes/companyDashboard.routes.js')).default); // feature 42 (the Company Admin's dashboard)
             app.use('/api/payslips', payslipRouter);
             app.use('/api/job-openings', jobOpeningRouter);
             app.use('/api/candidates', candidateRouter);
@@ -825,6 +798,14 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             }
             catch (cronError) {
                 console.warn('⚠️ KRA routine cron setup warning:', cronError.message);
+            }
+            // ─── Feature 40 (2 Dec 2026): the nightly Platform Backup (02:00 India time unless the Super Admin changes it) ──
+            try {
+                const { scheduleNightly } = await import('./services/platformBackup/nightly.js');
+                await scheduleNightly();
+            }
+            catch (cronError) {
+                console.warn('⚠️ Nightly backup setup warning:', cronError.message);
             }
         }
         catch (error) {

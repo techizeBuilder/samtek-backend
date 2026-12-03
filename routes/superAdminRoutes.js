@@ -26,7 +26,6 @@ import {
 import { isSuperAdmin } from '../services/superAdmin/superAdminStats.js';
 
 // Import API Settings functions from leadController
-import { getApiSettings, saveApiSettings } from '../controllers/leadController.js';
 
 // Import company management functions
 import {
@@ -65,7 +64,18 @@ import {
   exportCustomerCategoriesToExcel
 } from '../controllers/inventoryController.js';
 
+// Feature 40 (2 Dec 2026): Platform Backup.
+import {
+  getOverview as backupOverview, getStatus as backupStatus, postRun as backupRun, postUpload as backupUpload,
+  postCheck as backupCheck, postRestore as backupRestore, putSettings as backupSettings, postTicket as backupTicket,
+  getDownload as backupDownload, postCheckFiles as backupCheckFiles, postDelete as backupDelete,
+} from '../controllers/platformBackupController.js';
+
 const router = express.Router();
+
+// Feature 40: the download is the one route before the login check. Its one-time ticket (60 s, made by
+// POST /backup/ticket, which needs the Super Admin) is the login, so a plain browser link can download.
+router.get('/backup/download/:ticket', backupDownload);
 
 // Apply authentication to all routes
 router.use(authenticateToken);
@@ -102,6 +112,19 @@ router.get('/test', (req, res) => {
     }
   });
 });
+
+// Feature 40 (2 Dec 2026): Platform Backup (Super Admin only, by the guard above).
+// docs/client-features-2026-12/40-platform-backup-plan.md
+router.get('/backup', backupOverview);
+router.get('/backup/status', backupStatus);
+router.post('/backup/run', backupRun);
+router.post('/backup/upload', backupUpload);
+router.post('/backup/check', backupCheck);
+router.post('/backup/restore', backupRestore);
+router.put('/backup/settings', backupSettings);
+router.post('/backup/ticket', backupTicket);
+router.post('/backup/check-files', backupCheckFiles);
+router.post('/backup/delete', backupDelete); // added 2 Dec (the user)
 
 // Super Admin Dashboard
 router.get('/dashboard', getDashboard);
@@ -315,10 +338,8 @@ router.get('/inventory/customer-categories/export', exportCustomerCategoriesToEx
 router.get('/dispatches', getSuperAdminDispatches);
 router.get('/dispatches/:id', getSuperAdminDispatchById);
 
-// ─── API Integration Settings (IndiaMART + Acefone IVR) ───────────────────────
-// Super Admin manages API keys, Caller ID, IndiaMART seller mobile globally
-router.get('/api-settings', getApiSettings);
-router.post('/api-settings', saveApiSettings);
+// Feature 37 (1 Dec 2026): API Integration Settings moved to each company's Company Admin
+// (/api/admin-settings/integrations); the Super Admin no longer sees any company's keys.
 
 // Get all Sales Employees for assigning in API settings
 router.get('/sales-employees', async (req, res) => {

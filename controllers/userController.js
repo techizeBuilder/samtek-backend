@@ -2,6 +2,7 @@ import User from '../models/User.js';
 import { Company } from '../models/Company.js';
 import Department from '../models/Department.js';
 import Designation from '../models/Designation.js';
+import { departmentPeopleQuery } from '../services/departmentSeedService.js'; // feature 39
 import { USER_ROLES } from '../shared/schema.js';
 import bcrypt from 'bcryptjs';
 import { generateEmployeeId } from '../utils/employeeUtils.js';
@@ -76,6 +77,20 @@ export const getNextEmployeeId = async (req, res) => {
   } catch (error) {
     console.error("Generate Employee ID error:", error);
     return res.status(500).json({ message: "Failed to generate employee ID" });
+  }
+};
+
+// Feature 39 (1 Dec 2026): the unit names in use in the caller's company, for Roles & Permissions' Operating
+// Unit filter (people carry a plain unit name). The Super Admin passes ?companyId=.
+export const getUnitNames = async (req, res) => {
+  try {
+    const u = req.user;
+    const companyId = u.companyId || (mongoose.isValidObjectId(String(req.query.companyId || '')) ? req.query.companyId : null);
+    if (!companyId) return res.json({ success: true, units: [] });
+    const names = (await User.distinct('unit', { companyId })).map((x) => String(x || '').trim()).filter(Boolean);
+    res.json({ success: true, units: [...new Set(names)].sort((a, b) => a.localeCompare(b)) });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Could not load the unit names' });
   }
 };
 
@@ -216,6 +231,23 @@ export const getUsers = async (req, res) => {
       const ids = await Department.find({ name: new RegExp(escapeRegex(department), 'i') }).distinct('_id');
       query.departmentId = { $in: ids };
     }
+
+    // Feature 39 (1 Dec 2026): Roles & Permissions' exact filters. A department or designation must be
+    // the caller's own company's (else it's ignored); a department also counts the people whose
+    // department comes from their role (departmentPeopleQuery, the same rule as departmentOf).
+    const ownCompany = currentUser.companyId || (mongoose.isValidObjectId(String(companyId || '')) ? companyId : null);
+    const exact = [];
+    if (ownCompany && mongoose.isValidObjectId(String(req.query.departmentId || ''))) {
+      const dept = await Department.findOne({ _id: String(req.query.departmentId), companyId: ownCompany }).select('name').lean();
+      if (dept) exact.push(departmentPeopleQuery(dept, await User.distinct('role', { companyId: ownCompany })));
+    }
+    if (ownCompany && mongoose.isValidObjectId(String(req.query.designationId || ''))) {
+      const des = await Designation.findOne({ _id: String(req.query.designationId), companyId: ownCompany }).select('_id').lean();
+      if (des) exact.push({ designationId: des._id });
+    }
+    if (typeof req.query.unitName === 'string' && req.query.unitName.trim()) exact.push({ unit: req.query.unitName.trim() });
+    if (req.query.headWaiting === '1') exact.push({ 'headApproval.status': 'pending' });
+    if (exact.length) query.$and = (query.$and || []).concat(exact);
 
     // Only apply the manager-name filter if the role-isolation block above
     // didn't already pin reportingManager to the current Manager's own id.

@@ -249,7 +249,8 @@ async function scoreRows(cid, settings, userIds = null, now) {
   })).sort((a, b) => (b.month ?? -1) - (a.month ?? -1));
 }
 
-async function moneyTiles(cid, now) {
+// Exported for the Company Admin's dashboard (feature 42): the same "we owe vendors" figures as this dashboard.
+export async function moneyTiles(cid, now) {
   const [bills, refunds] = await Promise.all([
     PurchaseInvoice.find({ companyId: cid, status: { $ne: 'Cancelled' } })
       .select('purchaseOrder outsourceOrder status totalAmount paidAmount advanceAmount advancePaid advancePercent acceptedValue fullyAcceptedAt dueDate').lean(),

@@ -72,7 +72,7 @@ export const verifyPassword = async (req, res) => {
     });
 
     try {
-      await sendOtpEmail({
+      await sendOtpEmail({ companyId,
         to: admin.email,
         otp,
         requestedByName: req.user.fullName || req.user.username,

@@ -20,7 +20,11 @@ import { MAX_ROWS, ImportError, text, matchIn, num, readSheet, workbook, listCol
 import { codeKeeper, nextNumbered, derivePrefix } from './codes.js'; // feature 35
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
-const FABRICATION = 'Fabrication Item'; // the form's fixed Item Process Type (not a master option)
+const FABRICATION = 'Fabrication Item'; // the form's fixed Item Process Type (not a master option): the SAVED value
+// 3 Dec 2026 (client): users see it as "Fabrication Process". The saved value stays "Fabrication Item" (Purchase /
+// Production / the reorder material lists read it); a file may use either word.
+const FABRICATION_LABEL = 'Fabrication Process';
+const isFabricationWord = (v) => ['fabrication item', 'fabrication process'].includes(String(v || '').trim().toLowerCase());
 const AMOUNT_UNIT_TYPES = ['Length Unit', 'Area Unit', 'Volume Unit'];
 const FLOWS = ['High Flow', 'Medium Flow', 'Low Flow'];
 const FLOW_MIN = { 'High Flow': 20, 'Medium Flow': 10, 'Low Flow': 5 };
@@ -45,7 +49,7 @@ export const COLUMNS = [
   // older headers still read (aliases). `label` is the short name problems are shown under.
   { key: 'jobWorkType', title: 'Job Work Type (only for Job Work)', label: 'Job Work Type', aliases: ['Job Work Type'],
     help: 'Only when Item Type is "Job Work" (the form shows it only then): which outside service, e.g. Powder Coating. From the list, or a new value. Leave blank on other rows.' },
-  { key: 'itemProcessType', title: 'Item Process Type', help: '"Fabrication Item" makes the row a fabrication item (see below). Others: from the list, or a new value.' },
+  { key: 'itemProcessType', title: 'Item Process Type', help: '"Fabrication Process" makes the row a fabrication item (see below; "Fabrication Item" reads the same). Others: from the list, or a new value.' },
   { key: 'fabricationCode', title: 'Fabrication Master Code (fabrication only)', label: 'Fabrication Master Code', aliases: ['Fabrication Master Code'], help: 'Fabrication rows only (required there): the Fabrication Master entry\'s code.' },
   { key: 'name', title: 'Item Name * (fabrication: blank = from master)', label: 'Item Name', aliases: ['Item Name *'], required: true, help: 'At least 2 characters. Fabrication row: blank takes the master\'s name.' },
   // Feature 35 (27 Nov 2026): a blank code is made on import (normal items), as Fabrication Master does.
@@ -53,10 +57,9 @@ export const COLUMNS = [
     help: 'Typed: unused anywhere (any letter case), not repeated in the file. Blank on a normal item: made on import from the name\'s first 3 letters and the next number (Bearing 6205 → BEA-001), never one that is already used. Fabrication row: blank takes the master\'s code.' },
   { key: 'modelNumber', title: 'Model Number', help: 'Free text.' },
   { key: 'brand', title: 'Brand Name', help: 'Free text.' },
-  { key: 'itemCategories', title: 'Item Category', help: 'One or more, separated by commas. A value not in the list yet is added to it on import (the check shows it first).' },
   { key: 'sourceType', title: 'Source Type', help: 'From the list. A value not in the list yet is added to it on import (the check shows it first).' },
   { key: 'itemSourceType', title: 'Item Source Type', help: 'From the list. A value not in the list yet is added to it on import (the check shows it first).' },
-  { key: 'metrology', title: 'Metrology', help: 'From the list. A value not in the list yet is added to it on import (the check shows it first).' },
+  { key: 'metrology', title: 'Metallurgy', aliases: ['Metrology'], help: 'From the list. A value not in the list yet is added to it on import (the check shows it first).' },
   notFab({ key: 'materialGrade', title: 'Material Grade', help: 'From the list, or a new value.' }),
   notFab({ key: 'unitWeightValue', title: 'Unit Weight (kg)', help: 'A number, 0 or more.' }),
   notFab({ key: 'unitWeightUnit', title: 'Unit Weight per', help: 'Only for a Length / Area / Volume Used Unit: the unit the kg is per (e.g. Meter). Blank = the Used Unit.' }),
@@ -83,7 +86,7 @@ const TITLE = Object.fromEntries(COLUMNS.map((c) => [c.key, c.label || c.title.r
 // The dropdown list behind each list column: [field, which collection].
 const LIST_FIELD = {
   itemType: ['ItemType', 'inventory'], jobWorkType: ['JobWorkType', 'inventory'], itemProcessType: ['ItemProcessType', 'inventory'],
-  itemCategories: ['ItemCategory', 'inventory'], sourceType: ['SourceType', 'inventory'], itemSourceType: ['ItemSourceType', 'inventory'],
+  sourceType: ['SourceType', 'inventory'], itemSourceType: ['ItemSourceType', 'inventory'],
   metrology: ['Metrology', 'rd'], materialGrade: ['MaterialGrade', 'rd'],
 };
 // validateItemData's field names → the column a problem is shown under.
@@ -100,8 +103,7 @@ async function companyLists(companyId) {
   const of = (rows, field) => [...new Set(rows.filter((o) => o.field === field).map((o) => o.value))].sort((a, b) => a.localeCompare(b));
   return {
     itemType: of(inv, 'ItemType'),
-    itemProcessType: [FABRICATION, ...of(inv, 'ItemProcessType').filter((v) => v.toLowerCase() !== FABRICATION.toLowerCase())],
-    itemCategory: of(inv, 'ItemCategory'),
+    itemProcessType: [FABRICATION, ...of(inv, 'ItemProcessType').filter((v) => !isFabricationWord(v))],
     sourceType: of(inv, 'SourceType'),
     itemSourceType: of(inv, 'ItemSourceType'),
     jobWorkType: of(inv, 'JobWorkType'),
@@ -115,8 +117,8 @@ async function companyLists(companyId) {
 export async function buildTemplate(companyId) {
   const L = await companyLists(companyId);
   const lists = {
-    'Item Type': L.itemType, 'Job Work Type': L.jobWorkType, 'Item Process Type': L.itemProcessType, 'Item Category': L.itemCategory,
-    'Source Type': L.sourceType, 'Item Source Type': L.itemSourceType, Metrology: L.metrology, 'Material Grade': L.materialGrade,
+    'Item Type': L.itemType, 'Job Work Type': L.jobWorkType, 'Item Process Type': L.itemProcessType.map((v) => (v === FABRICATION ? FABRICATION_LABEL : v)),
+    'Source Type': L.sourceType, 'Item Source Type': L.itemSourceType, Metallurgy: L.metrology, 'Material Grade': L.materialGrade,
     'Purchase or Make': ['Purchase', 'Make'], 'How is it used in production?': ['Built into the product', 'Used to make the product'],
     'Material Flow': FLOWS, 'Size unit': DIM_UNITS, 'Item Status': ['Continue', 'Discontinue'],
   };
@@ -136,7 +138,7 @@ export async function buildTemplate(companyId) {
     ['Upload the file: every row is checked first. If any row has a problem, nothing is imported and every problem is listed by row and column. Fix the file and upload it again.'],
     ['New items only: a code that already exists is a problem (edit existing items on the form). Stock starts at 0, as with the form.'],
     ['Item Code left blank on a normal item: the system makes one on import, from the name\'s first 3 letters and the next free number (e.g. BEA-001), never a code that is already used or typed elsewhere in the file. The check shows each made code first, and the import lists them all with a Copy button.'],
-    ['Fabrication items: first add (or import) the entry in Fabrication Master. Then a row with Item Process Type "Fabrication Item" and its Fabrication Master Code: name, code, units, sizes and weights come from the master. The columns marked "(not for fabrication)" come from the master too: leave them blank. If they are filled anyway, they are not used, and the check lists every value that differs from the master. Item Name and Item Code may be left blank to take the master\'s.'],
+    ['Fabrication items: first add (or import) the entry in Fabrication Master. Then a row with Item Process Type "Fabrication Process" and its Fabrication Master Code: name, code, units, sizes and weights come from the master. The columns marked "(not for fabrication)" come from the master too: leave them blank. If they are filled anyway, they are not used, and the check lists every value that differs from the master. Item Name and Item Code may be left blank to take the master\'s.'],
     ['Purchasable items with a Material Flow are not reordered until Store records their stock once (stock audit). Store sees them under "Waiting for first stock count".'],
     [`Up to ${MAX_ROWS} rows per file.`],
     [],
@@ -226,7 +228,7 @@ export async function check(companyId, buffer) {
     };
 
     // Kind of row.
-    const processType = pick('itemProcessType', L.itemProcessType);
+    const processType = isFabricationWord(v.itemProcessType) ? FABRICATION : pick('itemProcessType', L.itemProcessType);
     const isFab = processType === FABRICATION;
     const fabCode = text(v.fabricationCode);
     let master = null;
@@ -259,7 +261,7 @@ export async function check(companyId, buffer) {
         if (differs.length) fromMaster.push({ row, code: master.itemCode, columns: differs });
       }
     } else if (fabCode) {
-      bad(row, 'fabricationCode', 'Only for a fabrication item (Item Process Type "Fabrication Item"). Leave blank.');
+      bad(row, 'fabricationCode', 'Only for a fabrication item (Item Process Type "Fabrication Process"). Leave blank.');
     }
 
     // Name and code.
@@ -292,12 +294,7 @@ export async function check(companyId, buffer) {
     const isJobWork = itemType.toLowerCase() === 'job work';
     const jobWorkType = isJobWork ? pick('jobWorkType', L.jobWorkType) : '';
     if (!isJobWork && text(v.jobWorkType)) bad(row, 'jobWorkType', 'Only when Item Type is "Job Work". Leave blank.');
-    const cats = text(v.itemCategories).split(',').map((x) => x.trim()).filter(Boolean);
-    const itemCategories = [];
-    for (const c of cats) {
-      const hit = valueFor('itemCategories', c, L.itemCategory, row);
-      if (hit && !itemCategories.includes(hit)) itemCategories.push(hit);
-    }
+    // 3 Dec 2026: Item Category is gone from the form and the template; a file that still has the column is ignored.
     const sourceType = pick('sourceType', L.sourceType);
     const itemSourceType = pick('itemSourceType', L.itemSourceType);
     const metrology = pick('metrology', L.metrology);
@@ -415,7 +412,7 @@ export async function check(companyId, buffer) {
       name, code, description: text(v.description), modelNumber: text(v.modelNumber), brand: text(v.brand),
       itemType, jobWorkType, type: 'Material', importance: 'Normal', itemProcessType: processType,
       fabricationRef: master ? master._id : null, isSheetMetal: !!master?.isSheetMetal,
-      itemCategories, sourceType, itemSourceType, metrology, materialGrade,
+      sourceType, itemSourceType, metrology, materialGrade,
       purchase, internalManufacturing: !purchase,
       purchaseUnitType: purchase ? bought.type : '', purchaseUnit: purchase ? bought.unit : '',
       unitType: used.type, unit: used.unit,

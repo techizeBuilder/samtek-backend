@@ -478,7 +478,7 @@ export async function sendPurchaseOrderToVendor(purchase) {
     console.error(`PO PDF failed for ${po.purchaseOrderNumber}:`, err);
     return { success: false, error: `Couldn't make the PO PDF: ${err.message}` };
   }
-  const result = await sendPurchaseOrderEmail({
+  const result = await sendPurchaseOrderEmail({ companyId: po.companyId,
     to: po.supplier.email,
     vendorName: po.supplier.supplierName || 'Vendor',
     companyName: company?.name || 'Samtek',

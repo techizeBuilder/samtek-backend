@@ -24,7 +24,7 @@ export const BOM_FIELD_CATALOG = [
   { key: 'itemCategories', label: 'Item Category' },
   { key: 'sourceType', label: 'Source Type' },
   { key: 'itemSourceType', label: 'Item Source Type' },
-  { key: 'metrology', label: 'Metrology' },
+  { key: 'metrology', label: 'Metallurgy' },
   { key: 'materialGrade', label: 'Material Grade' },
   { key: 'unit', label: 'Used Unit' },
   { key: 'dimensions', label: 'Dimensions' },

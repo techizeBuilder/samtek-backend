@@ -401,7 +401,7 @@ export async function applyCancellation(po, request, reviewer, remarks = '', req
     const vendor = await Supplier.findById(po.supplier).select('supplierName email').lean();
     if (vendor?.email) {
       const company = await Company.findById(po.companyId).select('name').lean();
-      const sent = await sendPurchaseOrderCancellationEmail({
+      const sent = await sendPurchaseOrderCancellationEmail({ companyId: po.companyId,
         to: vendor.email,
         vendorName: vendor.supplierName,
         companyName: company?.name || 'Samtek',

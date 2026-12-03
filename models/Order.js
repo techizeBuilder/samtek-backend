@@ -203,6 +203,10 @@ const orderSchema = new mongoose.Schema({
   quotation: {
     type: String  // Stores base64 PDF content
   },
+  // Feature 43 (2 Dec 2026): the warranty agreed at Deal Won, kept so a later change on Pricing Value doesn't change
+  // this deal: { productCode, productName, months, type, terms, confirmed, promised: { months, reason } | null, at }.
+  // services/warranty/productWarranty.js (snapshotFor / agreedFor). Absent on orders won before 2 Dec 2026.
+  warranty: { type: mongoose.Schema.Types.Mixed, default: undefined },
   // 📋 SALES CHECKLIST (Filled by Sales Employee during Deal Won, verified by Service Team)
   salesChecklist: {
     type: mongoose.Schema.Types.Mixed,

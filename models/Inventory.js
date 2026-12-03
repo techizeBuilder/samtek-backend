@@ -761,6 +761,10 @@ const itemSchema = new mongoose.Schema({
       type: String,
       trim: true
     },
+    // Feature 43 (2 Dec 2026): set by the Company Admin on Pricing Value. null = never set: the default 12 months,
+    // shown as "default, not confirmed". services/warranty/productWarranty.js
+    setAt: { type: Date, default: null },
+    setBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     // Warranty card document uploaded at time of receiving item from purchase
     cardUrl: {
       type: String,

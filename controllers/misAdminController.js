@@ -345,9 +345,12 @@ export const getFinanceReport = async (req, res) => {
     if (from) dateFilter.$gte = new Date(from);
     if (to) dateFilter.$lte = new Date(new Date(to).setHours(23, 59, 59, 999));
     const dateMatch = Object.keys(dateFilter).length ? { createdAt: dateFilter } : {};
-    const matchFilter = { ...companyFilter, ...dateMatch };
+    // Feature 42 (2 Dec 2026): real Pakka bills only, as every other MIS report already does; Kachha bills hold the
+    // order forms' cash and Store's placeholders aren't bills. The Pakka / Kachha split is no longer sent.
+    const billed = { invoiceType: 'Pakka', isPlaceholder: { $ne: true } };
+    const matchFilter = { ...companyFilter, ...dateMatch, ...billed };
 
-    const [revenueByMonth, paymentMethodBreakdown, invoiceTypeSplit, ageingReport, gstSummary] = await Promise.all([
+    const [revenueByMonth, paymentMethodBreakdown, ageingReport, gstSummary] = await Promise.all([
       // Revenue by month
       Sale.aggregate([
         { $match: matchFilter },
@@ -369,17 +372,12 @@ export const getFinanceReport = async (req, res) => {
         { $group: { _id: '$paymentMethod', count: { $sum: 1 }, amount: { $sum: '$paidAmount' } } }
       ]),
 
-      // Invoice type (Pakka/Kachha)
-      Sale.aggregate([
-        { $match: matchFilter },
-        { $group: { _id: '$invoiceType', count: { $sum: 1 }, amount: { $sum: '$totalAmount' } } }
-      ]),
-
       // Ageing report: 0-30, 31-60, 61-90, 90+ days overdue
       Sale.aggregate([
         {
           $match: {
             ...companyFilter,
+            ...billed,
             paymentStatus: { $in: ['Pending', 'Overdue', 'Partially Paid'] }
           }
         },
@@ -444,7 +442,6 @@ export const getFinanceReport = async (req, res) => {
         overall: overall[0] || { totalRevenue: 0, totalCollected: 0, totalPending: 0, totalTax: 0 },
         revenueByMonth,
         paymentMethodBreakdown,
-        invoiceTypeSplit,
         ageingReport,
         gstSummary
       }

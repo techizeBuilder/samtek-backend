@@ -88,7 +88,7 @@ export async function sendVendorReminder({ qr, user }) {
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
   let result;
   try {
-    result = await sendQuotationRequestEmail({
+    result = await sendQuotationRequestEmail({ companyId: qr.companyId,
       to: vendor.email,
       vendorName: vendor.supplierName,
       requestNo: qr.number,

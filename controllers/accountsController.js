@@ -18,6 +18,9 @@ import VendorMoneyBack from '../models/VendorMoneyBack.js';
 import PurchaseReturn from '../models/PurchaseReturn.js';
 import LedgerEntry from '../models/LedgerEntry.js';
 import BankAccount from '../models/BankAccount.js';
+// Feature 42 (2 Dec 2026): the money rule: billed (Pakka) figures only, the same as the Financial Summary.
+import OrderForm from '../models/OrderForm.js';
+import { computeFinanceSummary, PAKKA_REAL } from '../services/finance/financeSummary.js';
 
 /**
  * Get all sales invoices for the company
@@ -2187,15 +2190,15 @@ export const getAccountsDashboardData = async (req, res) => {
     // ── 1. Revenue (Sales) ───────────────────────────────────────────────────
     const [revThisMonth, revLastMonth, revYear] = await Promise.all([
       Sale.aggregate([
-        { $match: { companyId: cid, saleDate: { $gte: startOfMonth } } },
+        { $match: { companyId: cid, saleDate: { $gte: startOfMonth }, ...PAKKA_REAL } },
         { $group: { _id: null, total: { $sum: '$totalAmount' } } }
       ]),
       Sale.aggregate([
-        { $match: { companyId: cid, saleDate: { $gte: startOfLastMonth, $lte: endOfLastMonth } } },
+        { $match: { companyId: cid, saleDate: { $gte: startOfLastMonth, $lte: endOfLastMonth }, ...PAKKA_REAL } },
         { $group: { _id: null, total: { $sum: '$totalAmount' } } }
       ]),
       Sale.aggregate([
-        { $match: { companyId: cid, saleDate: { $gte: startOfYear } } },
+        { $match: { companyId: cid, saleDate: { $gte: startOfYear }, ...PAKKA_REAL } },
         { $group: { _id: null, total: { $sum: '$totalAmount' } } }
       ])
     ]);
@@ -2248,9 +2251,11 @@ export const getAccountsDashboardData = async (req, res) => {
     const unpaidPurchases = purchaseStats[0]?.unpaid || 0;
 
     // ── 4. Net profit & margin ────────────────────────────────────────────────
-    const netProfit = totalRevenue - totalExpenses - totalPurchases;
-    const profitMargin = totalRevenue > 0
-      ? Math.round((netProfit / totalRevenue) * 1000) / 10
+    // Feature 42: the Financial Summary's Net Profit for this year (Pakka net sales − every department's expenses).
+    const yearFigures = await computeFinanceSummary({ query: { companyId: cid }, start: startOfYear, end: now });
+    const netProfit = yearFigures.netProfit;
+    const profitMargin = yearFigures.netSales > 0
+      ? Math.round((netProfit / yearFigures.netSales) * 1000) / 10
       : 0;
 
     // ── 5. Pending / overdue Sales Invoices (Orders) ─────────────────────────
@@ -2275,7 +2280,7 @@ export const getAccountsDashboardData = async (req, res) => {
 
     // ── 8. Revenue breakdown by payment status ────────────────────────────────
     const revenueByStatus = await Sale.aggregate([
-      { $match: { companyId: cid, saleDate: { $gte: startOfYear } } },
+      { $match: { companyId: cid, saleDate: { $gte: startOfYear }, ...PAKKA_REAL } },
       {
         $group: {
           _id: '$paymentStatus',
@@ -2319,10 +2324,25 @@ export const getAccountsDashboardData = async (req, res) => {
       .limit(5)
       .lean();
 
+    // Feature 42: the billed amount: the Pakka bill's balance, else the order form's Bill + GST; never the deal value.
+    const pendingIds = pendingOrders.map(o => o._id);
+    const [pendingSales, pendingForms] = await Promise.all([
+      Sale.find({ order: { $in: pendingIds }, ...PAKKA_REAL }).select('order balanceAmount totalAmount').lean(),
+      OrderForm.find({ orderId: { $in: pendingIds }, status: 'Submitted' }).select('orderId totals.billAmount totals.gstAmount').lean(),
+    ]);
+    const saleByOrder = new Map(pendingSales.map(x => [String(x.order), x]));
+    const formByOrder = new Map(pendingForms.map(x => [String(x.orderId), x]));
+    const billedAmountOf = (o) => {
+      const sale = saleByOrder.get(String(o._id));
+      if (sale) return Math.round((sale.balanceAmount ?? sale.totalAmount ?? 0) * 100) / 100;
+      const form = formByOrder.get(String(o._id));
+      if (form) return Math.round(((form.totals?.billAmount || 0) + (form.totals?.gstAmount || 0)) * 100) / 100;
+      return null; // not billed yet: shown as "—"
+    };
     const pendingTransactions = pendingOrders.map(o => ({
       id: o.orderCode || o._id.toString().slice(-8).toUpperCase(),
       client: o.customer?.name || 'Unknown Customer',
-      amount: o.totalAmount || 0,
+      amount: billedAmountOf(o),
       dueDate: o.expectedDeliveryDate
         ? new Date(o.expectedDeliveryDate).toISOString().split('T')[0]
         : 'N/A',

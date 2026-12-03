@@ -104,20 +104,31 @@ export async function runQcVendorEmailSweep(now = new Date(), { companyId = null
   for (const b of bills) slot(b.purchaseOrder).bill = b;
   if (!byPo.size) return { pos: 0, sent: 0, skipped: 0 };
 
-  const mailer = givenMailer || await getDeptMailer(DEPARTMENTS.PURCHASE);
-  if (!mailer) {
-    console.log('[EMAIL SKIPPED] Purchase SMTP not configured — QC results to vendors wait for the next run.');
-    const companies = await Purchase.distinct('companyId', { _id: { $in: [...byPo.keys()] } });
-    for (const c of companies) await reportMissingMailbox(DEPARTMENTS.PURCHASE, { companyId: c, what: 'QC results to vendors' });
-    return { pos: byPo.size, sent: 0, skipped: byPo.size, notConfigured: true };
-  }
+  // Feature 37 (1 Dec 2026): each PO goes from ITS company's Purchase mailbox (one lookup per
+  // company per run). A company without one is told once (bell) and its POs wait for the next run.
+  const mailers = new Map();
+  const mailerOf = async (companyId) => {
+    const k = String(companyId);
+    if (!mailers.has(k)) {
+      const m = givenMailer || await getDeptMailer(DEPARTMENTS.PURCHASE, companyId);
+      if (!m) {
+        console.log(`[EMAIL SKIPPED] Purchase SMTP not configured for company ${k} — its QC results to vendors wait for the next run.`);
+        await reportMissingMailbox(DEPARTMENTS.PURCHASE, { companyId, what: 'QC results to vendors' });
+      }
+      mailers.set(k, m);
+    }
+    return mailers.get(k);
+  };
 
   let sent = 0;
   let skipped = 0;
+  let notConfigured = 0;
   for (const [poId, got] of byPo) {
     const po = await Purchase.findById(poId).populate('supplier', 'supplierName email').lean();
     if (!po) { skipped += 1; continue; }
     if (!po.supplier?.email) { skipped += 1; continue; } // nothing sent or stamped
+    const mailer = await mailerOf(po.companyId);
+    if (!mailer) { skipped += 1; notConfigured += 1; continue; } // nothing sent or stamped
 
     // The rejections' sizes (their requests).
     const rejPrs = await PurchaseRequest.find({ _id: { $in: got.rejections.map(r => r.purchaseRequest) } })
@@ -156,7 +167,7 @@ export async function runQcVendorEmailSweep(now = new Date(), { companyId = null
     }
 
     const company = await Company.findById(po.companyId).select('name').lean();
-    const result = await sendQcResultEmail({
+    const result = await sendQcResultEmail({ companyId: po.companyId,
       mailer,
       to: po.supplier.email,
       vendorName: po.supplier.supplierName || 'Vendor',
@@ -183,5 +194,5 @@ export async function runQcVendorEmailSweep(now = new Date(), { companyId = null
     });
     sent += 1;
   }
-  return { pos: byPo.size, sent, skipped };
+  return { pos: byPo.size, sent, skipped, ...(notConfigured ? { notConfigured } : {}) };
 }

@@ -1,14 +1,24 @@
 import mongoose from 'mongoose';
 
-// A single global document — there is exactly one ApiSettings record for the
-// whole software, not one per company (see docs/global-api-settings-2026-11.md).
-// Each integration below instead carries its own `assignedCompanyIds`: the
-// subset of companies that should receive the leads/candidates/call-logs that
-// integration produces. A webhook with an empty assignedCompanyIds has nowhere
-// to deliver leads and is treated as not-yet-configured by its receiver.
+// Until 1 Dec 2026 this was a single global document whose integrations each carried
+// `assignedCompanyIds` (the companies that got its leads). Feature 37 made it one document
+// per company (see the companyId note below and docs/client-features-2026-12/37-*).
 const companyRef = { type: mongoose.Schema.Types.ObjectId, ref: 'Company' };
 
 const apiSettingsSchema = new mongoose.Schema({
+  // Feature 37 (1 Dec 2026): one document PER COMPANY now (its Company Admin sets it in
+  // Company Settings → Integrations); the assignedCompanyIds below are no longer read.
+  // The old shared document has no companyId: it was copied into the companies once
+  // (movedToCompaniesAt) and is kept, unread, for rollback. Readers go through
+  // services/integrations/companyIntegrations.js.
+  companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', default: null },
+  // true on every per-company document. The old shared one (which still carried the companyId of
+  // the company that first created it, from before the settings were shared) has none: its
+  // companyId was moved to legacyCompanyId when it was copied out (movedToCompaniesAt).
+  perCompany: { type: Boolean, default: false },
+  legacyCompanyId: { type: mongoose.Schema.Types.ObjectId, default: null },
+  movedToCompaniesAt: { type: Date, default: null },
+
   // ─── IndiaMART Settings ───────────────────────────────────────
   indiamart: {
     enabled: { type: Boolean, default: false },
@@ -97,5 +107,8 @@ const apiSettingsSchema = new mongoose.Schema({
   }
 
 }, { timestamps: true });
+
+// One per company (the old shared document has companyId null, which the partial filter leaves out).
+apiSettingsSchema.index({ companyId: 1 }, { unique: true, partialFilterExpression: { companyId: { $type: 'objectId' } } });
 
 export default mongoose.model('ApiSettings', apiSettingsSchema);

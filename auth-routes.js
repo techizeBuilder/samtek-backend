@@ -5,6 +5,7 @@ import { checkPermission } from './middleware/permissions.js';
 
 import {
   getUsers,
+  getUnitNames,
   getUserById,
   createUser,
   updateUser,
@@ -23,6 +24,7 @@ import {
   updateSystemSettings,
   updateNotificationSettings,
   uploadCompanyLogo,
+  getPublicBranding,
   upload
 } from './controllers/settingsController.js';
 import {
@@ -399,6 +401,7 @@ const gateEmployeeEdit = (req, res, next) => {
 };
 
 router.get('/users', verifyToken, getUsers);
+router.get('/users/unit-names', verifyToken, getUnitNames); // feature 39: before /users/:id
 router.get('/users/generate-employee-id', verifyToken, getNextEmployeeId);
 // Feature 31 (25 Nov 2026): Head roles from HR wait for the Company Admin (checked in the controller).
 router.get('/users/head-approvals', verifyToken, listHeadApprovals);
@@ -416,6 +419,9 @@ router.delete('/users/:id', verifyToken, authorizeRoles(...ADMIN_TIER_ROLES), em
 router.post('/users/:id/reset-password', verifyToken, authorizeRoles(...ADMIN_TIER_ROLES), employeeManagementEdit, resetUserPassword);
 router.put('/users/:id/password', verifyToken, authorizeRoles(...ADMIN_TIER_ROLES), employeeManagementEdit, updateUserPassword);
 
+
+// Feature 38 (1 Dec 2026): the login screen's logo, BEFORE login: only the platform name, logo and its shape.
+router.get('/branding', getPublicBranding);
 
 // Settings Routes (Super Admin Only)
 router.get('/settings', verifyToken, getSettings);

@@ -26,7 +26,7 @@ const TREE = { pType: 'P-Type', category: 'Category', name: 'ProductName', varia
 const TREE_LABEL = { 'P-Type': 'Category', Category: 'Sub Category', ProductName: 'Product Name', ProductVariant: 'Variant', 'P-SourceType': 'Product Source Type' };
 const DEPTH = { 'P-Type': 0, Category: 1, ProductName: 2, 'P-SourceType': 2, ProductVariant: 3 };
 const LISTS = { metrology: 'Metrology', materialGrade: 'MaterialGrade', power: 'PowerSource' };
-const LIST_LABEL = { Metrology: 'Metrology', MaterialGrade: 'Material Grade', PowerSource: 'Power Source' };
+const LIST_LABEL = { Metrology: 'Metallurgy', MaterialGrade: 'Material Grade', PowerSource: 'Power Source' };
 
 const POWER = [1, 2, 3];
 export const COLUMNS = [
@@ -38,10 +38,10 @@ export const COLUMNS = [
   // Feature 35 (27 Nov 2026): a blank code is made on import (the Generate button's rule), and a Ref links
   // the Specifications / Custom Fields rows of a product whose code isn't known yet (as Plant Ref does).
   { key: 'ref', title: 'Product Ref', help: 'Optional: your own label for this product in the file (P1, P2 …), unique in the file, not the same as any code. The Specifications and Custom Fields rows can point at it. It isn\'t saved. Needed when the code is left blank and the product has rows on those sheets.' },
-  { key: 'code', title: 'Product Code (blank = made)', label: 'Product Code', aliases: ['Product Code *'], required: true, help: 'Typed: unused anywhere (any letter case), not repeated in the file. Blank: made on import like the Generate button: the initials of the Product Name, the Metrology and the Variant\'s digits (Impact Pulverizer + MS + 6x12 → IPMS612), with -2, -3 … when taken.' },
+  { key: 'code', title: 'Product Code (blank = made)', label: 'Product Code', aliases: ['Product Code *'], required: true, help: 'Typed: unused anywhere (any letter case), not repeated in the file. Blank: made on import like the Generate button: the initials of the Product Name, the Metallurgy and the Variant\'s digits (Impact Pulverizer + MS + 6x12 → IPMS612), with -2, -3 … when taken.' },
   { key: 'productionRate', title: 'Production', help: 'Free text, e.g. 200 Kg/hr.' },
   { key: 'size', title: 'Product Size', help: 'Free text, e.g. 500x300x200mm.' },
-  { key: 'metrology', title: 'Metrology', help: 'From the list, or a new value (added, shown first).' },
+  { key: 'metrology', title: 'Metallurgy', aliases: ['Metrology'], help: 'From the list, or a new value (added, shown first).' },
   { key: 'materialGrade', title: 'Material Grade', help: 'From the list, or a new value (added, shown first).' },
   { key: 'sourcing', title: 'Sourcing *', required: true, help: 'Purchasable (Vendor) or Internal Manufacturing (Purchase / Make read the same).' },
   // 23 Nov (the user's ask): the form shows the weight only once Sourcing is Purchasable, so
@@ -117,17 +117,17 @@ export async function buildTemplate(companyId) {
   for (const t of templates) for (const g of t.groups || []) for (const f of g.fields || []) tplRows.push([t.pType, t.category, t.pSourceType, g.label, f.name]);
   const listOf = (field) => [...new Set((byField.get(field) || []).filter((o) => !o.parentId).map((o) => o.value))].sort((a, b) => a.localeCompare(b));
   const lists = {
-    Metrology: listOf('Metrology'), 'Material Grade': listOf('MaterialGrade'), 'Power Source': listOf('PowerSource'),
+    Metallurgy: listOf('Metrology'), 'Material Grade': listOf('MaterialGrade'), 'Power Source': listOf('PowerSource'),
     'Product Weight Unit (Mass Unit)': massUnits, Sourcing: ['Purchasable (Vendor)', 'Internal Manufacturing'],
     'Product Status': ['Continue', 'Discontinue'], 'Forward to Design & Prototype': ['Yes', 'No'],
   };
   const how = [
     ['How to fill the Product Master import'],
     ['"Products": one row per product. Its Category, Sub Category, Product Name, Variant and Product Source Type are its place in the tree (Manage Classifications). A value the tree doesn\'t have yet is added under that row\'s own path; the check shows every one first, so a typo can be fixed in the file.'],
-    ['Product Code left blank: the system makes one on import, like the Generate button on the page (Name initials + Metrology + Variant digits, e.g. IPMS612; -2, -3 … when taken). The check shows each made code first, and the import lists them all with a Copy button. To give such a product Specifications or Custom Fields, give it a Product Ref (P1, P2 …) and use that Ref on those sheets; the Ref isn\'t saved.'],
+    ['Product Code left blank: the system makes one on import, like the Generate button on the page (Name initials + Metallurgy + Variant digits, e.g. IPMS612; -2, -3 … when taken). The check shows each made code first, and the import lists them all with a Copy button. To give such a product Specifications or Custom Fields, give it a Product Ref (P1, P2 …) and use that Ref on those sheets; the Ref isn\'t saved.'],
     ['"Specifications": one row per key and value, with the product\'s Ref or code. "Custom Fields": one row per field value, with the product\'s Ref or code; a group or field the template for that product\'s Category / Sub Category / Source Type doesn\'t have yet is added to the template (shown first).'],
     ['Upload: every row of every sheet is checked first. If anything has a problem, nothing is imported and every problem is listed by sheet, row and column. New products only; they start Draft / Not Released, as with the form.'],
-    ['Metrology, Material Grade and Power Source: from the lists, or a new value (added, shown first). Product Weight and its unit: only for a Purchasable (Vendor) product, as on the form (leave both blank for Internal Manufacturing); the unit must be a Mass Unit unit. The sheets "Tree" and "Templates" show what you have today.'],
+    ['Metallurgy, Material Grade and Power Source: from the lists, or a new value (added, shown first). Product Weight and its unit: only for a Purchasable (Vendor) product, as on the form (leave both blank for Internal Manufacturing); the unit must be a Mass Unit unit. The sheets "Tree" and "Templates" show what you have today.'],
     [`Up to ${MAX_ROWS} products per file.`],
     [],
     ['Sheet', 'Column', 'Rule'],
