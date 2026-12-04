@@ -24,7 +24,7 @@
 | 4 | Manager | **Checked 27–28 Nov (full way: 129 routes × 7 callers + team scope 48/48):** 7 findings (N1 high: any Manager could override anyone's leave balance; N2 /leaves/all company-wide; N4 interview feedback on any candidate; N5 public résumé upload served as a page; N3, N6, N7 low), **all fixed** 28 Nov at the user's call |
 | 5 | Employee (self-service) | **Checked 28 Nov (full way: 150 routes × 6 callers + own-records 63 checks):** 7 findings: **E1, E2, E3, E7 fixed 28 Nov** (high: any travel request editable incl. its status; an employee setting their own reporting manager / department / unit; a travel receipt onto anyone's request + unsafe file types + the Upload receipt button never worked); E4 (direct route removed), E5 (400 not 500), E6 (Leave Balance fixed; the rest are pages nothing opens) done 30 Nov. **Closed.** E7 = uploads saved under the uploader's extension + refused uploads left on disk, one shared rule now) |
 | 6 | Sales | **Checked 30 Nov (full way: 145 routes × 7 callers + records across 2 companies + own-order approvals):** 11 findings, **all fixed 30 Nov**: S1 webhook key text-only; S2 debug routes removed; S3–S5 by id own company; S4 customer switches; S6 order steps per department; S7 returns; S8 lead payments; S9 Sales Employees own records; S10 400s; S11 Payment Requests page works. Probe re-run: 80/80, no no-login routes, no 500s. **Closed.** Six are high: the website webhook key skipped (no login), debug routes leaking customers (no login), leads / customers / orders by id across companies (read, change, delete), and a Sales Employee approving their own order (shared switch names). |
-| 7 | Accounts (and Purchase) | |
+| 7 | Accounts (and Purchase) | **Checked 3 Dec (full way: 246 routes × 9 callers + records across 2 companies sharing a unit name):** 7 findings. **A2–A7 FIXED 3 Dec** (suite `sec-accounts-fixes` 40/40; regression green); **A1 open, logic doc first**. A1 high: the books (accounts, transactions, ledger, Bank & Cash) are kept by unit name, so two companies with the same unit name share them. A2 high: general Expenses open to any login, edited across companies. A3 purchase request status across companies. A4 expense claims by role name (the purchaser reads / pays them). A5 debug routes leak returns. A6 Store can create / pick vendor quotes (leftover permission, not in the flow). A7 500s. |
 | 8 | Production | |
 | 9 | Packing | |
 | 10 | Packing and Dispatch | |
@@ -48,6 +48,7 @@
 - [2026-11-28: Manager](2026-11-28-manager.md)
 - [2026-11-28: Employee](2026-11-28-employee.md) (all fixed)
 - [2026-11-30: Sales](2026-11-30-sales.md) (all fixed)
+- [2026-12-03: Accounts and Purchase](2026-12-03-accounts-purchase.md) (findings waiting for the user)
 
 ## Notes
 - **The probes live in the scratchpad test kit,** e.g. `sec-superadmin-probe.mjs`. They clean up after themselves.

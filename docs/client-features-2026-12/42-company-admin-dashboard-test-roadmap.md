@@ -44,4 +44,9 @@
 1. **As HR or Accounts:** `/hrms/CompanyAdmin/dashboard` isn't theirs. The server refuses `/api/company-dashboard` and `/cash` (the suites check 403).
 
 ## Result
-*(to fill in after the test)*
+**Done 3 Dec 2026: marked done by the user** after looking at the Company Admin dashboard on test-1 (welcome row, "All clear", Today, This month, the 6-month chart, Needs attention). I only saw those three screenshots, so I can't say which numbered steps above were each ticked.
+
+What the screenshots showed, for the record:
+- "All clear: nothing is waiting for you" (the roadmap said "1 thing" because Vendor requests 1 was on test-1 earlier; the data has changed since).
+- Leads 21 ▲2000% = the 21 IndiaMART leads pulled on 3 Dec; Billed ₹0 this month (nothing billed in December), chart Jul ₹22 L / Aug ₹2,45,851 / Nov small; We owe vendors ₹1,64,704 (₹1,60,324 overdue, 7 bills); Low stock 13.
+- **Customers owe ₹51,16,353** is dev leftover, not a bug. It is exactly the sum of the customers' stored outstanding (checked read-only against the dev database). Many customers carry amounts far above their orders (the user deleted orders by hand), and 12 customers named "Customer … (restored, d…" have ₹13,86,800 and no orders. The card reads the stored figure by design (decision L).

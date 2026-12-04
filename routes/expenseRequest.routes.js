@@ -17,10 +17,12 @@ import { checkPermission, checkAnyPermission } from "../middleware/permissions.j
 // Approving and listing other people's requests needs a permission (2026-11-11).
 const can = (feature, action) => checkPermission("hrms", feature, action);
 const canAny = (features, action) => checkAnyPermission(features.map((f) => ["hrms", f]), action);
-// Security re-check M1 (27 Nov 2026): the Accounts Expenses page (/accounts/expenses, open to the whole
-// Accounts department) lists and pays these, and authorizeRoles used to let Account Employees in through the
-// Accounts Head; they're named here so that keeps working now that a Head role means only the Head.
-const hrOrAccounts = authorizeRoles("HR-Admin", "Hr Admin", "Company Admin", "Superadmin", "Super Admin", "Accounts Head", "Account Employee");
+// Security row 7, A4 (3 Dec 2026): every employee's claims (/all) and paying one (/pay, which posts to the books) need
+// Accounts' "expenses" switch: the Accounts → Expenses page is the only screen that calls them. They were open to role
+// NAMES (re-check M1, 27 Nov), and since the Purchase split (16 Nov) a purchaser is an "Account Employee" too, with no
+// Accounts switch. HR and the Company Admin had no screen for them.
+const expensesView = checkPermission("accounts", "expenses", "view");
+const expensesPay = checkPermission("accounts", "expenses", "edit");
 
 const ExpenseRequestRouter = Router();
 
@@ -41,8 +43,8 @@ ExpenseRequestRouter.put("/:id/status", authMiddleware, can("expenseRequests", "
 ExpenseRequestRouter.delete("/:id", authMiddleware, deleteExpense);
 
 ExpenseRequestRouter.get("/manager", authMiddleware, can("expenseRequests", "view"), getTeamExpenseRequests);
-ExpenseRequestRouter.get("/all", authMiddleware, hrOrAccounts, getAllExpenseRequests);
-ExpenseRequestRouter.post("/:id/pay", authMiddleware, hrOrAccounts, payExpenseRequest);
+ExpenseRequestRouter.get("/all", authMiddleware, expensesView, getAllExpenseRequests);
+ExpenseRequestRouter.post("/:id/pay", authMiddleware, expensesPay, payExpenseRequest);
 
 
 export default ExpenseRequestRouter;

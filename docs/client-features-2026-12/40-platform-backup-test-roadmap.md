@@ -91,3 +91,20 @@
   - the blue bar says "paused for everyone else" only from loading on (the pause starts there)
 - **Added on your request:** nightly off by default; Delete; the space line.
 - **Not done yet:** step 3 (nightly on → Save → off), step 4 (Check files, the uploads zip), step 8 (a Company Admin refused; the suite covers the server side).
+
+**3 Dec 2026 (the user, as the Super Admin):**
+- **Step 3: PASSED.** On at 03:30 and Save: saved as on, daily, 03:30 (11:54). Off and Save: saved as off (11:57), checked read-only both times. The time stays 03:30 for the next switch-on. **Nightly is OFF on dev.**
+- **Step 4: PASSED.**
+  - **Check files:** "596 file links · 417 on disk · 179 missing", exactly as expected.
+  - **The zip:** `samtek-uploads-2026-12-03.zip`, 232 MB, 411 entries (read with Windows' zip reader, not unpacked):
+    - one top folder `uploads` (18 sub-folders: lead-documents 198, rd-docs 68, delivery-docs 42, quote-evidence 17, vendor-documents 16, …)
+    - `HOW-TO-PUT-BACK.txt` at the top
+    - `uploads/_backup-file-list.txt` inside
+  - **Why 409 files against 417 links:** the zip holds each file once, and a few file links point at the same file.
+  - **The History line:** not on the open page at first (the History loads with the page; the server writes the row only after the browser has the whole zip).
+    - Checked read-only: the row is there ("files", `samtek-uploads-2026-12-03.zip`, 409 files, 232 MB, Admin User, 18:02).
+    - A page refresh shows it as "Uploaded files downloaded". Left as is.
+  - Yesterday's Restore line still reads `upload-1796….json.gz`: it was written before the 2 Dec fix that shows the uploaded file's own name.
+- **Step 8: PASSED.** test-1's Company Admin on `/admin/settings`: "Access Denied … Required role: Super Admin".
+
+**Feature 40 browser test: DONE 3 Dec 2026** (all 8 steps). Nightly is OFF on dev.

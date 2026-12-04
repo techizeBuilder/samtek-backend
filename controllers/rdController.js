@@ -135,6 +135,10 @@ const toMachineResponse = (item) => ({
   createdAt: item.createdAt,
   updatedAt: item.updatedAt,
   designFiles: item.designFiles || [],
+  // Feature 43 (fixed 3 Dec 2026): the customer warranty the Company Admin sets on Pricing Value, shown read-only
+  // in Product Master's Warranty column. It was missing here, so the column always showed the default.
+  // Display only: toMachineItemFields below never reads it, so R&D's saves can't change it.
+  warranty: item.warranty || null,
 });
 
 // Translates the flat request body (from ProductMaster.jsx's Add/Edit form,

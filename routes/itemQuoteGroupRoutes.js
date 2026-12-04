@@ -14,20 +14,21 @@ import {
   getSelectionCheck,
 } from '../controllers/itemQuoteGroupController.js';
 import { authenticateToken as authenticateUser } from '../middleware/auth.js';
-import { checkAnyPermission } from '../middleware/permissions.js';
 // Purchase separated from Accounts (2026-11-16): docs/purchase-separation/01-logic.md.
-import { purchaseGate, buyOrPayView, purchaseOrStorePairs, purchaseSettingsGate, purchaseAuditGate } from '../middleware/purchaseGates.js';
+import { purchaseGate } from '../middleware/purchaseGates.js';
 
 const router = express.Router();
 
 router.use(authenticateUser);
 
-// Item-wise PR consolidation (2026-10) — same permission shape as
-// purchaseRequestRoutes.js's own quote endpoints (Purchase/Accounts dept).
-const purchaseRequestModules = purchaseOrStorePairs;
-const purchasesView = checkAnyPermission(purchaseRequestModules, 'view');
-const purchasesAdd = checkAnyPermission(purchaseRequestModules, 'add');
-const purchasesEdit = checkAnyPermission(purchaseRequestModules, 'edit');
+// Item-wise PR consolidation (2026-10). Security row 7, A6 (3 Dec 2026): Purchase only. These routes used the
+// purchase-request rule "Purchase or Store's Purchase Orders", so a Store Employee could create quotes and pick the
+// winning vendor through the API, though no Store screen calls them: quotes and vendor choice are the purchaser's
+// RFQ/PO page (RfqPoTab, RfqItemList, RfqVendorList, PoReviewDialog, StockContext). The purchase-request routes keep
+// the shared rule, which Store really uses to raise and receive.
+const purchasesView = purchaseGate('view');
+const purchasesAdd = purchaseGate('add');
+const purchasesEdit = purchaseGate('edit');
 
 // RFQ/PO page (procurement-v2) — select-everything-by-default + one-call board
 router.post('/auto-select', purchasesAdd, autoSelectGroups);

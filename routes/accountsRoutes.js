@@ -11,9 +11,6 @@ import {
   getAllSalesPersons,
   getSalesPersonById,
   getSalesPersonOrders,
-  debugReturnCollection,
-  debugUserAndReturns,
-  debugShowAllReturns,
   getBankCashSummary,
   reconcileTransaction,
   getTransactions,
@@ -26,7 +23,6 @@ import {
   deleteAccount,
   getSalesReturnsList,
   getSalesDamagesList,
-  debugCheckSalesPersons,
   getDamageExpiryList,
   getDamageExpiryDetail,
   getLedgerRecords,
@@ -230,13 +226,6 @@ accountsRouter.get(
   getSalesPersonOrders
 );
 
-// Debug endpoint - check for sales persons
-accountsRouter.get(
-  '/debug/check-sales-persons',
-  authorizeRoles('Superadmin', 'Admin', 'Accounts', 'Unit Head'),
-  salesView,
-  debugCheckSalesPersons
-);
 
 // ==================== NEW SALESMAN MODULE ROUTES ====================
 
@@ -481,6 +470,14 @@ accountsRouter.get('/ledger', authorizeRoles('Accounts', 'Accounts Head', 'Super
 // Correct a book bank / cash balance to the real one — one ledger line with a reason (B13, 2026-10-19).
 accountsRouter.post('/:id/adjust-balance', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), bankAndCashEdit, adjustAccountBalance);
 
+// Partner Management (company revenue-share partners — see note above).
+// Security row 7, A7 (3 Dec 2026): moved above '/:id'. Below it, GET /partners was read as an account id (it needed
+// the Chart of Accounts switch, then failed with 500), so the Partners list never loaded.
+accountsRouter.get('/partners', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), settingsView, getPartnersList);
+accountsRouter.post('/partners', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), settingsAdd, createPartnerEntry);
+accountsRouter.put('/partners/:id', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), settingsEdit, updatePartnerEntry);
+accountsRouter.delete('/partners/:id', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), settingsDelete, deletePartnerEntry);
+
 // Account Management (Chart of Accounts)
 accountsRouter.get('/', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), chartOfAccountsView, getAccounts);
 accountsRouter.post('/', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), chartOfAccountsAdd, createAccount);
@@ -493,15 +490,5 @@ accountsRouter.delete('/:id', authorizeRoles('Accounts', 'Accounts Head', 'Super
 accountsRouter.get('/sales/returns', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head', 'Unit Manager'), salesView, getSalesReturnsList);
 accountsRouter.get('/sales/damages', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head', 'Unit Manager'), damageAndExpiryView, getSalesDamagesList);
 
-// DEBUG endpoint - remove after fixing
-accountsRouter.get('/debug/returns', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), salesView, debugReturnCollection);
-accountsRouter.get('/debug/user-and-returns', salesView, debugUserAndReturns);
-accountsRouter.get('/debug/show-all-returns', salesView, debugShowAllReturns);
-
-// Partner Management (company revenue-share partners — see note above)
-accountsRouter.get('/partners', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), settingsView, getPartnersList);
-accountsRouter.post('/partners', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), settingsAdd, createPartnerEntry);
-accountsRouter.put('/partners/:id', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), settingsEdit, updatePartnerEntry);
-accountsRouter.delete('/partners/:id', authorizeRoles('Accounts', 'Accounts Head', 'Superadmin', 'Unit Head'), settingsDelete, deletePartnerEntry);
 
 export default accountsRouter;
