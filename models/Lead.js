@@ -52,6 +52,13 @@ const leadSchema = new mongoose.Schema({
     required: true
   },
   describeRequirements: String,
+  // Website inquiry-form extras (Feature: website webhook capture, not yet
+  // surfaced on the Leads/Sales UI — stored now so they're available once
+  // that page is built).
+  industry: String,
+  capacity: String, // e.g. "50kg/hr"
+  budget: String,
+  purchaseTimeline: String, // e.g. "1-3 months"
   indiamartQueryId: { type: String, default: null }, // for dedup of IndiaMart leads
   googleAdsLeadId: { type: String, default: null }, // for dedup of Google Ads Lead Form leads
   facebookLeadId: { type: String, default: null }, // for dedup of Facebook/Meta Lead Ads leads

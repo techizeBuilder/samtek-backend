@@ -1537,6 +1537,12 @@ export const receiveWebsiteWebhook = async (req, res) => {
     const state   = (input.state || input['form_field-state'] || '').trim();
     const country = (input.country || 'India').trim();
     const desc    = (input.describe_requirement || input['form_field-describe_requirement'] || '').trim();
+    // New inquiry-form fields (not yet shown on the Leads UI — captured now for future use)
+    const companyNameInput = (input.company_name || input['form_field-company_name'] || '').trim();
+    const industry = (input.industry || input['form_field-industry'] || '').trim();
+    const capacity = (input.capacity || input['form_field-capacity'] || '').trim();
+    const budget = (input.budget || input['form_field-budget'] || '').trim();
+    const purchaseTimeline = (input.purchase_timeline || input['form_field-purchase_timeline'] || '').trim();
 
     if (!mobile && !email) {
       return res.status(400).json({ success: false, message: 'Mobile or Email required' });
@@ -1558,13 +1564,17 @@ export const receiveWebsiteWebhook = async (req, res) => {
         stage: 'N/A',
         productRequired: product,
         describeRequirements: desc,
-        companyName: name || 'Website Lead',
+        companyName: companyNameInput || name || 'Website Lead',
         contactPerson: name || 'Website Lead',
         mobile: mobile || '0000000000',
         email: email || `website_${Date.now()}@noemail.com`,
         city,
         state,
         country,
+        industry,
+        capacity,
+        budget,
+        purchaseTimeline,
         history: [{
           action: 'Lead Created',
           notes: `Auto-created from Website Webhook`,
