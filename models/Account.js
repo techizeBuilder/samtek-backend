@@ -65,6 +65,13 @@ const accountSchema = new mongoose.Schema({
   timestamps: true
 });
 
+// Security A1 (2026-12-04): one set of books per company. An account the
+// software keeps for itself (systemKey) exists once per company, so two
+// postings at the same moment can't make two. Older accounts have no key.
+accountSchema.index({ companyId: 1, systemKey: 1 }, { unique: true, partialFilterExpression: { systemKey: { $type: 'string' } } });
+accountSchema.index({ companyId: 1, isBankOrCash: 1 });
+accountSchema.index({ companyId: 1, accountName: 1 });
+
 const transactionSchema = new mongoose.Schema({
   transactionNumber: {
     type: String,
@@ -142,10 +149,21 @@ const transactionSchema = new mongoose.Schema({
     type: String,
     enum: ['Cash', 'Bank Transfer', 'Cheque', 'UPI', 'NEFT', 'Other'],
     default: 'Cash'
+  },
+  // The company whose books this line is in (security A1, 2026-12-04). The
+  // books were found by the unit name, so two companies with the same unit
+  // name shared them. Every list and lookup now filters on this.
+  companyId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Company',
+    default: null
   }
 }, {
   timestamps: true
 });
+
+transactionSchema.index({ companyId: 1, 'entries.account': 1, date: -1 });
+transactionSchema.index({ companyId: 1, createdAt: -1 });
 
 transactionSchema.pre('save', async function () {
   if (!this.transactionNumber) {

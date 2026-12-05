@@ -4,6 +4,7 @@ import PurchaseReturn from '../models/PurchaseReturn.js';
 import Supplier from '../models/Supplier.js';
 import { Item } from '../models/Inventory.js';
 import { Transaction, Account } from '../models/Account.js';
+import { booksMatch, findMyAccount, getBookAccount } from '../utils/booksScope.js';
 import mongoose from 'mongoose';
 import { recalculateItemPricing } from '../services/itemPricingService.js';
 import { postEntry, gstLines } from '../services/purchaseLedgerService.js';
@@ -254,9 +255,10 @@ export const createVendorPayment = async (req, res) => {
         }
 
         // The bank / cash account, checked BEFORE anything is written.
+        // From the company's own books (security A1, 2026-12-04).
         const bankAccount = req.body.accountId
-            ? await Account.findOne({ _id: req.body.accountId, isBankOrCash: true })
-            : await Account.findOne({ isBankOrCash: true, unit });
+            ? await findMyAccount(req.user, req.body.accountId, { isBankOrCash: true })
+            : await Account.findOne({ ...booksMatch(req.user), isBankOrCash: true }).sort({ createdAt: 1 });
         if (!bankAccount) {
             throw new Error('Bank or Cash account not found for payment. Please create one in Bank & Cash module.');
         }
@@ -546,30 +548,10 @@ export const createPurchaseReturn = async (req, res) => {
         }
 
         // 4. Ledger Posting
-        let payableAccount = await Account.findOne({ accountName: 'Accounts Payable', unit });
-        let purchaseReturnAccount = await Account.findOne({ accountName: 'Purchase Return', unit });
-
-        if (!payableAccount) {
-            payableAccount = new Account({
-                accountName: 'Accounts Payable',
-                accountNumber: `PAY-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`,
-                accountType: 'Liability',
-                unit,
-                balance: 0
-            });
-            await payableAccount.save();
-        }
-
-        if (!purchaseReturnAccount) {
-            purchaseReturnAccount = new Account({
-                accountName: 'Purchase Return',
-                accountNumber: `PRT-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`,
-                accountType: 'Revenue',
-                unit,
-                balance: 0
-            });
-            await purchaseReturnAccount.save();
-        }
+        // The company's own accounts (A1: by company; these were made with
+        // no company and found by unit name).
+        const payableAccount = await getBookAccount('accounts_payable', { companyId, unit });
+        const purchaseReturnAccount = await getBookAccount('purchase_return', { companyId, unit });
 
         if (payableAccount && purchaseReturnAccount) {
             const txn = new Transaction({
@@ -589,7 +571,7 @@ export const createPurchaseReturn = async (req, res) => {
             await txn.save();
 
             if (bankAccountId && bankAccountId !== 'none') {
-                const bankAccount = await Account.findById(bankAccountId);
+                const bankAccount = await findMyAccount(req.user, bankAccountId, { isBankOrCash: true });
                 if (bankAccount) {
                     const refundTxn = new Transaction({
                         transactionNumber: `TXN-REF-${Date.now()}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
@@ -1076,32 +1058,9 @@ export const createQCRejectedPurchaseReturn = async (qcJob, user, qty) => {
         console.log(`✅ [QC Rejection Return] Recorded Purchase Return successfully for ${qcJob.itemName}`);
 
         // 6. Ledger Posting
-        let payableAccount = await Account.findOne({ accountName: 'Accounts Payable', unit });
-        let purchaseReturnAccount = await Account.findOne({ accountName: 'Purchase Return', unit });
-
-        if (!payableAccount) {
-            payableAccount = new Account({
-                accountName: 'Accounts Payable',
-                accountNumber: `PAY-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`,
-                accountType: 'Liability',
-                unit,
-                companyId,
-                balance: 0
-            });
-            await payableAccount.save();
-        }
-
-        if (!purchaseReturnAccount) {
-            purchaseReturnAccount = new Account({
-                accountName: 'Purchase Return',
-                accountNumber: `PRT-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`,
-                accountType: 'Revenue',
-                unit,
-                companyId,
-                balance: 0
-            });
-            await purchaseReturnAccount.save();
-        }
+        // The company's own accounts (A1: by company, not unit name).
+        const payableAccount = await getBookAccount('accounts_payable', { companyId, unit });
+        const purchaseReturnAccount = await getBookAccount('purchase_return', { companyId, unit });
 
         if (payableAccount && purchaseReturnAccount) {
             const txn = new Transaction({

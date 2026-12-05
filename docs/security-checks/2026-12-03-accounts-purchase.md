@@ -68,7 +68,20 @@
 - **`sec-recheck-fixes` 40:** two M1 checks (27 Nov) said an Account Employee and the Accounts Head reach `/expense-requests/all` **by role**. They now say: with the "expenses" switch → allowed; an Accounts Head without it → refused (A4).
 - **`hrperms` 36:** the kit's bundled `_roleModules.mjs` was rebuilt with the new switch.
 
-**Still open:** **A1** (the books by unit name): a logic doc first.
+**A1 FIXED 4 Dec** (the user chose decisions A–E as recommended): **one set of books per company.**
+- Every account and transaction carries the company, and every list, total, ledger and lookup filters on it.
+- Another company's account / transaction by id → 404.
+- The software's own accounts are one per company, by key, with a unique index.
+- Dev backfill: 20 accounts + 228 transactions got their company. Production had no books.
+- Suite `sec-a1-books` **32/32** (49/49 with A8 + A9); regression 12 suites green, then sec-s9 35, sec-sales-fixes 55, warranty 39, sec-accounts-fixes 40 after A8 + A9.
+- Docs: [logic](2026-12-04-a1-books-by-company-logic.md) · [plan](2026-12-04-a1-books-by-company-plan.md) · [changes](2026-12-04-a1-books-by-company-changes.md) · [browser test](2026-12-04-a1-books-by-company-test-roadmap.md)
+
+**Found 4 Dec while testing A1; A8 + A9 FIXED the same day (the user: "fix A8 and A9"):**
+
+| # | How serious | What |
+|---|---|---|
+| A8 | **Medium** | **A lead payment's status changes across companies.** `PUT /api/lead-payments/:id/status` (`updateLeadPaymentStatus`) finds the payment by id alone, so another company's Accounts user could mark it Verified or Rejected. Since A1 no money moves across (the posting goes to the payment's own company, and another company's bank is refused), but the status still does. **FIXED:** found within the caller's company (404 otherwise); an unknown status → 400; the lead is looked up in the payment's company. |
+| A9 | Not security: **a broken page** | **Bank & Cash "receipt / payment" and the salesman daily settlement can never save.** Both open a MongoDB multi-document transaction, and **dev and production are standalone MongoDB** (no replica set). Every call fails with "Transaction numbers are only allowed on a replica set member" before writing. **FIXED:** no transaction. Everything is checked first, then written; a payment's "enough money" check and deduction are one atomic update (two at once can't overdraw); a failed later write takes the earlier ones back. The settlement refuses a bank not in the company's books (it skipped silently) and answers 400 on a bad form. **No MongoDB transactions in this project** (standalone databases). |
 
 ## Proposed fixes (when the user says)
 - **A1:** every account, transaction, ledger and Bank & Cash query also filters on the **company**.

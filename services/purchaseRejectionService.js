@@ -19,6 +19,7 @@ import PurchaseRejection from '../models/PurchaseRejection.js';
 import VendorMoneyBack from '../models/VendorMoneyBack.js';
 import PurchaseInvoice from '../models/PurchaseInvoice.js';
 import { Account } from '../models/Account.js';
+import { findMyAccount } from '../utils/booksScope.js';
 import { postEntry } from './purchaseLedgerService.js';
 import { advanceAmountOf, poPaymentStatus } from './purchaseBillService.js';
 import { jobContext, partMoney, jobTotalQty, settleIfFullyAccepted, prIdsOfLine } from './purchaseAcceptanceService.js';
@@ -378,7 +379,8 @@ export async function recordRefundReceived({ id, body, user, req = null }) {
   const mb = await VendorMoneyBack.findOne({ _id: id, companyId: user.companyId });
   if (!mb) return { status: 404, message: 'Not found.' };
   if (mb.status !== 'Refund due') return { status: 409, message: `This isn't waiting for a refund (${mb.status}).` };
-  const account = await Account.findOne({ _id: body?.accountId, isBankOrCash: true });
+  // From the company's own books (security A1, 2026-12-04).
+  const account = await findMyAccount(user, body?.accountId, { isBankOrCash: true });
   if (!account) return { status: 400, message: 'Choose the bank or cash account the refund came into.' };
   const receivedAt = body?.receivedAt ? new Date(body.receivedAt) : new Date();
   if (Number.isNaN(receivedAt.getTime()) || receivedAt > new Date(Date.now() + 86400000)) return { status: 400, message: 'Enter a valid date, not in the future.' };

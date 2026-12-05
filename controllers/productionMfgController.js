@@ -2194,8 +2194,9 @@ export const downloadMaterialListPDF = async (req, res) => {
   try {
     const { id } = req.params;
 
-    // Find production order profile records
-    const order = await ProductionOrder.findById(id);
+    // Security P2 (4 Dec 2026): within the caller's company, like every other order route (it found any
+    // company's order by id alone).
+    const order = mongoose.isValidObjectId(id) && await ProductionOrder.findOne({ _id: id, company: req.user.companyId });
     if (!order) {
       return res.status(404).json({ message: "Production order document not found." });
     }

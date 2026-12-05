@@ -995,9 +995,10 @@ export const updatePaymentCheckStatus = async (req, res) => {
       await pendingPayment.save();
 
       try {
-        const { Account } = await import('../models/Account.js');
         const { createLedgerTransaction } = await import('../utils/leadPaymentLedger.js');
-        const bankAccountObj = pendingPayment.bankAccount ? await Account.findById(pendingPayment.bankAccount) : null;
+        const { findMyAccount } = await import('../utils/booksScope.js');
+        // Within the verifier's company's books (security A1).
+        const bankAccountObj = pendingPayment.bankAccount ? await findMyAccount(req.user, pendingPayment.bankAccount) : null;
         await createLedgerTransaction(pendingPayment, bankAccountObj, req.user);
       } catch (ledgerError) {
         console.error('⚠️ Ledger transaction creation failed on payment-check verify (payment still saved):', ledgerError.message);

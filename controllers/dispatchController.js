@@ -8,6 +8,7 @@ import User from '../models/User.js';
 import { Item } from '../models/Inventory.js';
 import Sale from '../models/Sale.js';
 import { Transaction, Account } from '../models/Account.js';
+import { getBookAccount } from '../utils/booksScope.js';
 import { convertNumberToWords, generateStandardizedInvoicePDF } from '../utils/invoicePdf.js';
 
 
@@ -73,10 +74,13 @@ const ensureSaleRecordForDC = async (dcNo, dispatches, user, companyId) => {
     });
 
     // 4. Auto Journal Posting (Ledger)
+    // The company's own accounts (security A1, 2026-12-04: by company, not
+    // unit name). Not made here: if one is missing the posting skips, as before.
     const unit = sale.unit;
-    const receivableAccount = await Account.findOne({ accountName: 'Accounts Receivable', unit });
-    const salesAccount = await Account.findOne({ accountName: 'Sales Account', unit });
-    const gstAccount = await Account.findOne({ accountName: 'Output GST', unit });
+    const book = (key) => getBookAccount(key, { companyId: sale.companyId, unit, create: false });
+    const receivableAccount = await book('accounts_receivable');
+    const salesAccount = await book('sales_account');
+    const gstAccount = await book('output_gst');
 
     if (receivableAccount && salesAccount && gstAccount) {
       const entries = [
@@ -91,6 +95,7 @@ const ensureSaleRecordForDC = async (dcNo, dispatches, user, companyId) => {
         reference: sale.invoiceNumber,
         totalAmount: totalAmount,
         unit,
+        companyId: sale.companyId,
         relatedDocument: 'Sale',
         relatedDocumentId: sale._id,
         createdBy: user.id || user._id,
@@ -2851,10 +2856,13 @@ export const createDeliveryChallan = async (req, res) => {
         console.log(`💰 Created Sale record for DC ${dcNo}, Net Receivable: ${netReceivable} (GST: ${gstType}, TDS: ${tdsAmount})`);
 
         // 2. Ledger Posting
-        const receivableAccount = await LedgerAccount.findOne({ accountName: 'Accounts Receivable', unit });
-        const salesAccount = await LedgerAccount.findOne({ accountName: 'Sales Account', unit });
-        const gstAccount = await LedgerAccount.findOne({ accountName: 'Output GST', unit });
-        const tdsReceivableAccount = await LedgerAccount.findOne({ accountName: 'TDS Receivable', unit });
+        // The company's own accounts (A1: by company, not unit name). Not
+        // made here: if one is missing the posting skips, as before.
+        const book = (key) => getBookAccount(key, { companyId, unit, create: false });
+        const receivableAccount = await book('accounts_receivable');
+        const salesAccount = await book('sales_account');
+        const gstAccount = await book('output_gst');
+        const tdsReceivableAccount = await book('tds_receivable');
 
         if (receivableAccount && salesAccount && gstAccount) {
           const entries = [
@@ -2873,6 +2881,7 @@ export const createDeliveryChallan = async (req, res) => {
             reference: dcNo,
             totalAmount: totalChallanAmount, // Total transaction value
             unit,
+            companyId,
             relatedDocument: 'Sale',
             relatedDocumentId: sale._id,
             createdBy: req.user.id,

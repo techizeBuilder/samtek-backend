@@ -103,6 +103,9 @@ export async function board(companyId, { search = '', kind = '', team = '' } = {
           const hasPlan = !!std || p.plannedHours > 0;
           planned.push({ ...row, canStart: !block && hasPlan, block: block ? { key: block.key, reason: block.message } : null, needsPlannedHours: !hasPlan });
         } else if (i === nextIdx) {
+          // Feature 44 (5 Dec 2026): how long it has stood here: since the step before it finished on this unit,
+          // else since the order came in. The Production Dashboard ages its cards and lists by it.
+          row.since = (i > 0 && procs[i - 1]?.completedAt) || o.createdAt || null;
           const hold = holdOf(p);
           if (hold) { waiting.push({ ...row, reasonKey: hold.key, reason: hold.detail }); continue; }
           if (p.type !== 'In-House' || p.status !== 'Pending') continue;

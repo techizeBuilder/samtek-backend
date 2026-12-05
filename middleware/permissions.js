@@ -505,3 +505,16 @@ export const hrRoleSwitch = (feature, action) => (req, res, next) => {
   if (['HR-Admin', 'Hr Admin'].includes(u.role) && userHasPermission(u, 'hrms', feature, action)) return next();
   return res.status(403).json({ message: `Access denied - No ${action} permission for ${feature}`, success: false });
 };
+
+// Production access (security P3, 4 Dec 2026; moved here for feature 44, 5 Dec): the rule the menu uses for the
+// Production Dashboard item, which has no feature of its own: the Production module with at least one View tick,
+// or a Unit Head given Production, or Super Admin (userHasPermission). Used by the Production Dashboard.
+const PRODUCTION_FEATURES = ['productionDashboard', 'orders', 'repairProduction', 'workPlanning', 'processQc', 'manpower', 'expenses'];
+export const hasProductionAccess = (u) => {
+  if (!u) return false;
+  const unitHeadHasIt = u.role === 'Unit Head' && (u.permissions?.modules || [])
+    .some((m) => ['unitHead', 'unitManager'].includes(m.name) && (m.features || []).some((f) => f.key === 'production' && f.view));
+  return unitHeadHasIt || PRODUCTION_FEATURES.some((f) => userHasPermission(u, 'production', f, 'view'));
+};
+export const productionAccess = (req, res, next) => (hasProductionAccess(req.user)
+  ? next() : res.status(403).json({ success: false, message: 'Access denied' }));

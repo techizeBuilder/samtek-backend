@@ -16,51 +16,20 @@
 // Balances move with the same sign rule as accountsController.createTransaction
 // and the ledger page: Asset / Expense + debit − credit, others + credit − debit.
 import { Account, Transaction } from '../models/Account.js';
+import { SYSTEM_ACCOUNTS, getBookAccount } from '../utils/booksScope.js';
 
-export const SYSTEM_ACCOUNTS = {
-  purchase: { name: 'Purchase', type: 'Expense', description: 'Material bought — posted when it passes QC' },
-  // Outsource Orders (outsource-v2 slice 3, 2026-10-20, OQ5) — job work told
-  // apart from material purchases.
-  job_work: { name: 'Job Work Charges', type: 'Expense', description: 'Outsourced job work — posted when the work passes QC' },
-  input_cgst: { name: 'Input CGST', type: 'Asset', description: 'CGST paid on purchases (same-state vendors)' },
-  input_sgst: { name: 'Input SGST', type: 'Asset', description: 'SGST paid on purchases (same-state vendors)' },
-  input_igst: { name: 'Input IGST', type: 'Asset', description: 'IGST paid on purchases (other-state vendors)' },
-  accounts_payable: { name: 'Accounts Payable', type: 'Liability', description: 'What we owe vendors for accepted material' },
-  advance_to_vendors: { name: 'Advance to Vendors', type: 'Asset', description: 'Money paid to vendors before the material was accepted (advances, vendor credit)' },
-  vendor_refund_due: { name: 'Vendor Refund Due', type: 'Asset', description: 'Refunds vendors have agreed to pay back' },
-  purchase_loss: { name: 'Purchase Loss', type: 'Expense', description: 'Money paid for rejected material the vendor would not replace or refund' },
-};
+// The list of the software's own accounts now lives in utils/booksScope.js
+// (security A1, 2026-12-04), shared with the sales side.
+export { SYSTEM_ACCOUNTS };
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const slug = (s) => String(s || 'unit').trim().replace(/[^A-Za-z0-9]+/g, '-').toUpperCase();
 
-// The company + unit's own account for `key`, made the first time it's needed.
+// The company's own account for `key`, made the first time it's needed.
+// One per company (A1): it was one per company + unit name.
 export async function getSystemAccount(key, { companyId, unit }) {
-  const def = SYSTEM_ACCOUNTS[key];
-  if (!def) throw new Error(`Unknown system account "${key}"`);
-  if (!companyId || !unit) throw new Error('A company and unit are needed to post to the ledger.');
-  const found = await Account.findOne({ systemKey: key, companyId, unit });
-  if (found) return found;
-  try {
-    return await Account.create({
-      accountNumber: `SYS-${key.toUpperCase()}-${String(companyId).slice(-6)}-${slug(unit)}`,
-      accountName: def.name,
-      accountType: def.type,
-      balance: 0,
-      unit,
-      companyId,
-      systemKey: key,
-      description: def.description,
-    });
-  } catch (err) {
-    // Two posts racing to create the same account: the unique accountNumber
-    // stops the second — use the one that won.
-    if (err?.code === 11000) {
-      const again = await Account.findOne({ systemKey: key, companyId, unit });
-      if (again) return again;
-    }
-    throw err;
-  }
+  if (!companyId) throw new Error('A company is needed to post to the ledger.');
+  return getBookAccount(key, { companyId, unit });
 }
 
 // The Input GST account(s) for a PO's GST type: same state → CGST + SGST
@@ -98,8 +67,10 @@ export async function postEntry({ companyId, unit, lines, description, reference
   for (const l of clean) {
     let acc = l.account;
     if (l.key) acc = await getSystemAccount(l.key, { companyId, unit });
-    else if (acc && !acc.accountType) acc = await Account.findById(acc);
+    // An account id (the bank) must be this company's own (A1).
+    else if (acc && !acc.accountType) acc = await Account.findOne({ _id: acc, companyId });
     if (!acc) throw new Error('Ledger account not found.');
+    if (acc.companyId && String(acc.companyId) !== String(companyId)) throw new Error('Ledger account not found.');
     resolved.push({ acc, debit: l.debit, credit: l.credit });
   }
   const txn = await Transaction.create({
@@ -110,6 +81,7 @@ export async function postEntry({ companyId, unit, lines, description, reference
     entries: resolved.map(r => ({ account: r.acc._id, debit: r.debit, credit: r.credit })),
     totalAmount: total,
     unit,
+    companyId,
     relatedDocument,
     relatedDocumentId,
     mode,

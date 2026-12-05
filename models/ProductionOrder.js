@@ -657,6 +657,20 @@ ProductionOrderSchema.index({ company: 1, priority: 1 });
 ProductionOrderSchema.index({ company: 1, createdAt: -1 });
 // The scorecard's open-steps check reads orders still open, or changed since a period began (17 Nov 2026).
 ProductionOrderSchema.index({ company: 1, updatedAt: -1 });
+// Feature 44 (5 Dec 2026): the Production Dashboard counts orders completed in a period.
+ProductionOrderSchema.index({ company: 1, completedAt: -1 });
+
+// Feature 44 (decision G): when the order was completed. Schema-level, like the reservation release below, so
+// every path that sets status 'Completed' and saves (productionMfg, qc, outsourceWork, subChildPartJobWork) records
+// it. A QC rejection that reopens a completed order clears it; the next completion sets it again.
+ProductionOrderSchema.pre('save', function () {
+  if (!this.isModified('status')) return;
+  if (this.status === 'Completed') {
+    if (!this.completedAt) this.completedAt = new Date();
+  } else if (this.completedAt) {
+    this.completedAt = null;
+  }
+});
 
 // Releases any MaterialReservation this order holds once it's genuinely
 // done — schema-level so every current AND future path that flips

@@ -198,7 +198,8 @@ export async function requestCancellation(po, body, user, req = null) {
 // switched on (ledger timing is tomorrow's Accounts work).
 async function reverseInvoicePosting(invoice, cancelledAmount, { poNumber, user }) {
   if (!(cancelledAmount > 0)) return false;
-  const originals = await Transaction.find({ relatedDocument: 'Purchase', relatedDocumentId: invoice._id, description: { $not: /^Reversal/ } });
+  // Within the invoice's company's books (security A1, 2026-12-04).
+  const originals = await Transaction.find({ companyId: invoice.companyId ?? null, relatedDocument: 'Purchase', relatedDocumentId: invoice._id, description: { $not: /^Reversal/ } });
   let reversed = false;
   for (const txn of originals) {
     const posted = (txn.entries || []).reduce((s, e) => s + (Number(e.credit) || 0), 0); // = the invoice total posted

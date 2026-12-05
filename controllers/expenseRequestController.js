@@ -4,6 +4,7 @@ import Expense from "../models/ExpenseRequest.js";
 import User from "../models/User.js";
 import notificationService from "../services/notificationService.js";
 import { canApprove, isInMyCompany } from "../utils/companyScope.js";
+import { getBookAccount } from "../utils/booksScope.js";
 
 /* ================= EMPLOYEE: CREATE EXPENSE ================= */
 export const createExpense = async (req, res) => {
@@ -314,8 +315,11 @@ export const payExpenseRequest = async (req, res) => {
     // 2. Journal Entry Posting
     // Debit: Expense Account
     // Credit: Cash/Bank Account
-    const expenseAccount = await Account.findOne({ accountName: 'Indirect Expenses', unit });
-    const paymentAccount = await Account.findOne({ accountName: paymentMode === 'Bank Transfer' ? 'Bank Account' : 'Cash Account', unit });
+    // The company's own accounts (security A1, 2026-12-04: by company, not
+    // unit name). Not made here: if one is missing the posting skips, as
+    // before (a known books gap, docs/security-checks/2026-12-04-a1-…-logic.md).
+    const expenseAccount = await getBookAccount('indirect_expenses', { companyId, unit, create: false });
+    const paymentAccount = await getBookAccount(paymentMode === 'Bank Transfer' ? 'bank_account' : 'cash_account', { companyId, unit, create: false });
 
     if (expenseAccount && paymentAccount) {
       const txn = new Transaction({
@@ -324,6 +328,7 @@ export const payExpenseRequest = async (req, res) => {
         reference: realExpense._id.toString(),
         totalAmount: expenseRequest.amount,
         unit,
+        companyId,
         relatedDocument: 'Expense',
         relatedDocumentId: realExpense._id,
         createdBy: req.user._id,
