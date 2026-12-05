@@ -12,7 +12,6 @@ import { dimensionSignature } from '../services/fabricationDemandService.js';
 import { readRejectLines, shareLines } from '../services/qcLineAllocation.js';
 import { ensureFlatChecklist, ensurePartChecksStructure, attachPartReference, resolveItemForJob, waitsForProductionFinal as jobWaitsForProductionFinal } from '../services/qcChecklistPullService.js';
 import { resolveStepProcessRows, resolveStepFinalRows, markJobApproved, getQcStepIndices } from '../services/qcStepService.js';
-import { resolveMachineOrderProcesses } from '../services/machineReorderService.js';
 import SubChildPartJobWorkOrder from '../models/SubChildPartJobWorkOrder.js';
 import { allUnitsCompleted, completeMachineUnit } from './productionMfgController.js';
 import { recalculateChildPartCost } from './childPartBOMController.js';
@@ -1024,6 +1023,13 @@ export async function decideJob(job, body, user, req, { notify = true } = {}) {
     const isPartialReject = decision === 'Fail'
       && Number.isFinite(parsedRejectQty) && parsedRejectQty > 0
       && parsedRejectQty < job.quantity;
+    // Feature 44, decision L (5 Dec 2026): a job Production built (a Machine order on the legacy steps, a stock or
+    // re-made order) is rejected whole. A full reject reopens the SAME order for Production to fix and resubmit; a
+    // part-reject used to spin up a separate "QC rejected" order waiting for a Rework / Repair decision that no
+    // screen offers any more (retired 2026-09-02). Per-unit and per-step jobs are decided in their own panels above.
+    if (isPartialReject && !['Purchase', 'Store', 'SubChildPartJobWork'].includes(job.source)) {
+      return { status: 400, body: { success: false, message: `A built job is rejected whole: all ${job.quantity} go back to Production, who fix them on the same order and send them back to QC.` } };
+    }
 
     if (isPartialReject) {
       job.quantity -= parsedRejectQty;
@@ -1091,16 +1097,9 @@ export async function decideJob(job, body, user, req, { notify = true } = {}) {
         } catch (scErr) {
           console.error('❌ Error recording partial QC rejection on Sub Child Part Job Work order:', scErr);
         }
-      } else {
-        try {
-          await createRejectedProductionOrder(job, user, parsedRejectQty);
-          console.log(`✅ [QC Partial Rejection] Created production order for ${parsedRejectQty} of ${job.itemName}; ${job.quantity} remaining in QC`);
-        } catch (prodError) {
-          console.error('❌ Error creating production order for partially rejected item:', prodError);
-        }
-        // Unlike a full reject, the linked Sale item's storeQCStatus is left
-        // untouched here — the remaining quantity is still actively in QC.
       }
+      // (A built job's part-reject is refused above, feature 44 decision L: the old separate "QC rejected" order
+      // — createRejectedProductionOrder — is gone. A job-work job with no order link only records the rejection.)
 
       await job.save();
 
@@ -1538,10 +1537,8 @@ export async function decideJob(job, body, user, req, { notify = true } = {}) {
           // whole system is retired, 2026-09-02) — Production can already
           // see exactly which checklist item failed right on the same
           // order's Final Testing step, so it just reopens that same order
-          // for them to fix and resubmit. Partial rejects (job.quantity >
-          // job's rejected slice, handled earlier in this function) are a
-          // narrower, unaddressed case and still use the old
-          // createRejectedProductionOrder path below them for now.
+          // for them to fix and resubmit. A part-reject of such a job is refused
+          // (feature 44, decision L, 5 Dec 2026): it is always rejected whole.
           try {
             await reopenFinalTestingForRejection(job, user);
             console.log(`✅ [QC Rejection] Reopened Final Testing on the original order for: ${job.itemName}`);
@@ -1943,98 +1940,6 @@ async function reopenFinalTestingForRejection(qcJob, user) {
 
   if (order.status === 'Completed') order.status = 'In Progress';
   await order.save();
-}
-
-// Helper function to create production order for rejected QC items
-async function createRejectedProductionOrder(qcJob, user, qty) {
-  try {
-    // Generate unique order ID
-    const year = new Date().getFullYear();
-    const lastOrder = await ProductionOrder.findOne({
-      orderId: new RegExp(`^REJ-${year}-`)
-    }).sort({ orderId: -1 }).lean();
-
-    let nextNumber = 1;
-    if (lastOrder && lastOrder.orderId) {
-      const parts = lastOrder.orderId.split('-');
-      if (parts.length === 3) {
-        const lastNumber = parseInt(parts[2]);
-        if (!isNaN(lastNumber)) {
-          nextNumber = lastNumber + 1;
-        }
-      }
-    }
-
-    const rejectedOrderId = `REJ-${year}-${String(nextNumber).padStart(4, '0')}`;
-
-    // Resolve the real sales Order this rejected item traces back to, via the
-    // saleId carried forward from the original Production Order → QC Job chain.
-    let orderCode = null;
-    if (qcJob.saleId) {
-      try {
-        const sourceSale = await Sale.findById(qcJob.saleId).populate('order', 'orderCode');
-        orderCode = sourceSale?.order?.orderCode || null;
-      } catch (saleErr) {
-        console.error('Error resolving orderCode for rejected production order:', saleErr);
-      }
-    }
-
-    // If the failed job came from Production, recover the sale-item link from
-    // the originating Production Order (older Production QC jobs may not
-    // carry saleItemId themselves).
-    let saleItemId = qcJob.saleItemId || null;
-    if (!saleItemId && qcJob.sourceRefId) {
-      try {
-        const srcProd = await ProductionOrder.findOne({ orderId: qcJob.sourceRefId, company: qcJob.company })
-          .select('saleItemId').lean();
-        saleItemId = srcProd?.saleItemId || null;
-      } catch (_) { /* optional */ }
-    }
-
-    // Explicit, never the schema's own bare default — qcJob.itemCode is
-    // sometimes a real Item.code and sometimes the Item's own ObjectId
-    // string (see resolveMachineOrderProcesses's own comment); it already
-    // handles both shapes.
-    const rejectedMachineCode = qcJob.itemCode || `REJ-${qcJob.qcJobId}`;
-    const processes = await resolveMachineOrderProcesses(rejectedMachineCode, qcJob.company);
-
-    // Create production order for rejected item
-    const productionOrder = await ProductionOrder.create({
-      orderId: rejectedOrderId,
-      orderCode,
-      machineCode: rejectedMachineCode,
-      machineName: qcJob.itemName,
-      priority: 'Urgent', // Rejected items get urgent priority
-      source: 'QC_Rejected',
-      purpose: 'Order',   // Rejected items are always re-made for the original order
-      rejectionDetails: {
-        originalOrderId: qcJob.sourceRefId,
-        rejectionReason: qcJob.failReason,
-        rejectedDate: today(),
-        qcJobId: qcJob.qcJobId
-      },
-      status: 'Pending',
-      receivedDate: today(),
-      deliveryDate: getDeliveryDate(7), // 7 days from today for urgent rebuild
-      bomVerified: false,
-      designVerified: false,
-      rdRequestRaised: false,
-      materialIssued: false,
-      // Multi-item linkage: the rework stays tied to the exact order item and
-      // rebuilds the full rejected quantity
-      saleId: qcJob.saleId || null,
-      saleItemId,
-      orderQuantity: qty || qcJob.quantity || 1,
-      company: qcJob.company,
-      createdBy: user._id,
-      processes,
-    });
-
-    return productionOrder;
-  } catch (error) {
-    console.error('Error creating rejected production order:', error);
-    throw error;
-  }
 }
 
 // Restore `qty` units to inventory for a Store-sourced job (partial or full

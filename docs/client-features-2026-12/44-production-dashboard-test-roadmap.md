@@ -29,6 +29,7 @@
 7. [ ] **The ⓘ:** opens its explanation in place (a card doesn't open its page); English / Hinglish switch, and the choice is remembered on the Company Admin's dashboard too.
 8. [ ] **As the employee** (Orders view + add only on test-1): cards for pages they can't open show the count but aren't links; the shortcuts show only Orders (and the pages they have).
 9. [ ] **The Company Admin's dashboard** still looks and works the same (it now uses the shared parts).
+10. [ ] **Decision L:** the Production menu has no "Repair Production"; typing `/production/repair` opens the Dashboard. On a QC job Production built with 2 or more pieces (a machine on the legacy steps), choose **Fail**: there is no Reject Quantity box, the note says all go back to Production; submit → the order reopens on Process & QC with QC's reason. A Purchase or Store job still shows its reject breakdown / quantity as before.
 
 ## Log
 | Step | Result | Notes |

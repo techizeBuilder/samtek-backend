@@ -509,7 +509,7 @@ export const hrRoleSwitch = (feature, action) => (req, res, next) => {
 // Production access (security P3, 4 Dec 2026; moved here for feature 44, 5 Dec): the rule the menu uses for the
 // Production Dashboard item, which has no feature of its own: the Production module with at least one View tick,
 // or a Unit Head given Production, or Super Admin (userHasPermission). Used by the Production Dashboard.
-const PRODUCTION_FEATURES = ['productionDashboard', 'orders', 'repairProduction', 'workPlanning', 'processQc', 'manpower', 'expenses'];
+const PRODUCTION_FEATURES = ['productionDashboard', 'orders', 'workPlanning', 'processQc', 'manpower', 'expenses']; // repairProduction retired 5 Dec (decision L)
 export const hasProductionAccess = (u) => {
   if (!u) return false;
   const unitHeadHasIt = u.role === 'Unit Head' && (u.permissions?.modules || [])

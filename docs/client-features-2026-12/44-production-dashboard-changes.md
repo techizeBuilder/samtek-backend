@@ -64,3 +64,27 @@ Every figure has an **ⓘ** (English / Hinglish). Every number is the person's o
   - **Not shown by data:** a step actually over its planned hours (0 in the test); the list reads the board's own over-plan flag, which Work Planning's tests cover
 - Cleanup 0 left in both. ESM check on every changed server file; esbuild on the three client files.
 - **Regression, all green:** planboard 30 (the board's `since`), slice3 28, slice4-cost 30, jobwork-qc 23, alllost 50 (every order save goes through the new hook). Not run: cadash1 / cadash2 (their server code is unchanged; the Company Admin page change is client-only, checked in the browser test step 9).
+
+## Decision L: the old Rework / Repair flow removed (5 Dec, the same day)
+**Checked first:** could a QC rejection still create a separate "QC rejected" order (the old flow)? **Yes, one way.**
+- A job Production built and QC decides **whole-job** (a Machine order on the legacy fixed steps, i.e. its BOM has no Process Definition; or a stock / re-made order) with **2 or more pieces**: the QC screen showed a **Reject Quantity** box, and a part-reject (say 1 of 3) created a separate order waiting for a Rework / Repair decision that no screen offered. Nothing could act on it.
+- Per-unit jobs (Child Part, a Machine from a Process Definition) and per-step jobs (Sub Child Part batches) were already decided in their own panels and never reached it.
+
+**What changed:**
+| What | Where |
+|---|---|
+| **A built job is rejected whole.** The server refuses a part-reject of it (400: "A built job is rejected whole: all N go back to Production, who fix them on the same order and send them back to QC"). A whole reject already reopens the **same** order's last step on every unit (since 2 Sep); it doesn't record which unit failed, so a part-reject couldn't reopen the right one. Purchase, Store and job-work part-rejects are unchanged | `controllers/qcController.js` (`decideJob`) |
+| The QC screen no longer shows the Reject Quantity box for a built job; on Fail it says "All N go back to Production. Production fixes it on the same order and sends it back to QC." | client `pages/quality-control/QCInspection.jsx` |
+| The function that made the separate "QC rejected" order is deleted (`createRejectedProductionOrder`), with its now-unused import | `controllers/qcController.js` |
+| **Removed:** Repair Production (menu item, page, its 3 addresses `/repair-jobs`, `/orders/:id/repair/start`, `/repair/complete`) and the Rework / Repair decision (`/orders/:id/decide-rework`, `/decide-repair`, their handlers, the unused buttons in `ProductionContext`). `/production/repair` now opens the Dashboard | `routes/productionMfgRoutes.js`, `controllers/productionMfgController.js`; client `config/moduleRoutes.js`, `components/production/ProductionModule.jsx`, `contexts/ProductionContext.jsx`, `pages/production/RepairProduction.jsx` (deleted) |
+| The **"Repair Production" switch** is gone from the role editor and the profile's list, and no longer counts as Production access | client `lib/roleModulesConfig.js`, `pages/hrms/Profile.tsx`; server `middleware/permissions.js` |
+
+**Copies of everything removed:** `D:\cs\db-backups\f44-removed-code-2026-12-05\` (qcController, productionMfgController and productionMfgRoutes as they were before; RepairProduction.jsx). The order fields `reworkDecision` / `repair` stay in the model (old data only; dev and production have 0 such orders).
+
+**Tests:** suite **`decisionL` 14/14**, cleanup 0, through the real routes:
+- a part-reject (1 of 3) of a legacy machine job → 400 with the message; the job unchanged; no separate order
+- the whole reject → 200; Final Testing In Progress again on all 3 units, with a rework entry carrying QC's reason; no separate order
+- the 5 removed addresses → 404
+- a user whose only Production tick is the old Repair switch → the Dashboard refuses (403)
+- `proddash1` re-run 27/27 (the access list changed)
+- **Regression (the QC decision code is shared):** chk 15, rb2 21, jobwork-qc 23, scrap-replacement 7, alllost 50 all green. **`rb` 14/18 and `s2` 5/9: the same known old failures** (Purchase rejects written before the 30 Oct reject-lines rule; logged since Nov in `qc-store-purchase-final-checklist-2026-11.md` and the daily reports). Their built-job checks pass; my change doesn't touch the Purchase path.

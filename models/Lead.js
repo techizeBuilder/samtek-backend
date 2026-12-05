@@ -10,6 +10,8 @@ const leadHistorySchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'
   },
+  // Who, by name, when there is no user to point at (feature 45: a line brought from the old PHP system).
+  byName: String,
   timestamp: {
     type: Date,
     default: Date.now
@@ -60,6 +62,10 @@ const leadSchema = new mongoose.Schema({
   budget: String,
   purchaseTimeline: String, // e.g. "1-3 months"
   indiamartQueryId: { type: String, default: null }, // for dedup of IndiaMart leads
+  // Feature 45 (5 Dec 2026): a lead brought from the old PHP system — its old lead number, and the import run
+  // that brought it (scripts/importPhpLeads.mjs; the undo removes by it).
+  legacyLeadId: { type: Number, default: null },
+  importBatch: { type: String, default: null },
   googleAdsLeadId: { type: String, default: null }, // for dedup of Google Ads Lead Form leads
   facebookLeadId: { type: String, default: null }, // for dedup of Facebook/Meta Lead Ads leads
   source: {
@@ -214,6 +220,7 @@ leadSchema.index({ assignedTo: 1 });
 leadSchema.index({ mobile: 1 });
 leadSchema.index({ email: 1 });
 leadSchema.index({ companyId: 1, indiamartQueryId: 1 }, { sparse: true });
+leadSchema.index({ companyId: 1, legacyLeadId: 1 }, { sparse: true }); // feature 45
 leadSchema.index({ companyId: 1, googleAdsLeadId: 1 }, { sparse: true });
 // Supports the paginated getLeads query (status filter + sort by createdAt).
 leadSchema.index({ companyId: 1, status: 1, createdAt: -1 });
