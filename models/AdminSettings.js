@@ -50,6 +50,21 @@ const adminSettingsSchema = new mongoose.Schema({
     name: { type: String, required: true }
   }],
 
+  // Feature 47 slice 1 (8 Dec 2026): follow-up rules, set by the Company Admin.
+  leadDiscipline: {
+    firstContactHours: { type: Number, default: 4 },
+    staleDays: { type: Number, default: 7 },
+    officeStart: { type: String, default: '09:30' },
+    officeEnd: { type: String, default: '18:30' },
+    qualifiedStage: { type: String, default: 'Product Qualified' },
+    industries: { type: [String], default: undefined },
+    // Feature 47 slice 2 (9 Dec 2026): the funnel's "Contacted" and "Quotation" steps ('' = found by name) and the
+    // product groups of the report (undefined = DEFAULT_PRODUCT_GROUPS). services/leads/leadDiscipline.js
+    contactStage: { type: String, default: '' },
+    quotationStage: { type: String, default: '' },
+    productGroups: { type: [{ _id: false, name: String, keywords: [String] }], default: undefined },
+  },
+
   leadRejectReasons: [{
     label: { type: String, required: true },
     order: { type: Number, default: 0 }

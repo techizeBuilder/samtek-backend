@@ -489,12 +489,23 @@ export const createPackagingJob = async (req, res) => {
     let actualQcJobId = qcJobId;
 
     // Intelligent fallback check: if productionOrderId actually belongs to a QCJob
+    // Security row 10 (7 Dec 2026): the source must be a real id of this company's production order / QC job.
+    const isIdStr = (v) => /^[0-9a-f]{24}$/i.test(String(v ?? ''));
+    if ((productionOrderId && !isIdStr(productionOrderId)) || (qcJobId && !isIdStr(qcJobId))) {
+      return res.status(400).json({ success: false, message: 'Invalid production order or QC job id' });
+    }
     if (productionOrderId && !qcJobId) {
-      const isQC = await QCJob.exists({ _id: productionOrderId });
+      const isQC = await QCJob.exists({ _id: productionOrderId, company: req.user.companyId });
       if (isQC) {
         actualQcJobId = productionOrderId;
         actualProdOrderId = undefined;
       }
+    }
+    if (actualProdOrderId && !(await ProductionOrder.exists({ _id: actualProdOrderId, company: req.user.companyId }))) {
+      return res.status(404).json({ success: false, message: 'Production order not found' });
+    }
+    if (actualQcJobId && !(await QCJob.exists({ _id: actualQcJobId, company: req.user.companyId }))) {
+      return res.status(404).json({ success: false, message: 'QC job not found' });
     }
 
     // ── Multi-item: work out how many physical units this source packs ──

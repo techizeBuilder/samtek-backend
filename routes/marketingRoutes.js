@@ -6,7 +6,7 @@ import { eventFlyerUpload } from '../middleware/eventFlyerUpload.js';
 import {
   getDashboard, getAssets, getAsset, createAsset, updateAsset, deleteAsset, shareAsset,
   getCategories, createCategory, updateCategory, deleteCategory,
-  getReports, getLeadReports, getAuditLogs, getNotifications,
+  getReports, getAuditLogs, getNotifications,
   getItemFilters, getMarketingItemFacets, getMarketingItems, uploadItemMedia,
 } from '../controllers/marketingController.js';
 import {
@@ -105,7 +105,7 @@ router.post('/requests/:id/reject', marketingSalesRequestsEdit, rejectRequest);
 
 // Reports, Audit, Notifications
 router.get('/reports', marketingReportsView, getReports);
-router.get('/reports/leads', marketingReportsView, getLeadReports);
+// /reports/leads removed 9 Dec 2026 (feature 47 slice 2): it summed the deal value (cash included). See /api/sales-funnel.
 router.get('/audit-logs', marketingAuditLogsView, getAuditLogs);
 router.get('/notifications', marketingNotificationsView, getNotifications);
 

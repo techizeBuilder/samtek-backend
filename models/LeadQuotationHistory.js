@@ -45,5 +45,7 @@ const leadQuotationHistorySchema = new mongoose.Schema({
 }, { timestamps: true });
 
 leadQuotationHistorySchema.index({ leadId: 1, sentAt: -1 });
+// Feature 47 slice 2 (9 Dec 2026): quotations sent since a date (the Sales Funnel).
+leadQuotationHistorySchema.index({ companyId: 1, sentAt: -1 });
 
 export default mongoose.model('LeadQuotationHistory', leadQuotationHistorySchema);

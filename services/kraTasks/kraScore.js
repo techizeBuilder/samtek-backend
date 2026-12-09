@@ -29,9 +29,12 @@ export function taskFacts(task, { from, until, settings = {} }) {
   const reviews = task.reviews || [];
   if (task.type === 'routine') {
     // The caller passes routine items whose day is in the period.
-    if (task.status === 'Accepted' && (task.doneAt || task.firstDoneAt)) {
+    // Feature 46: done and waiting for review counts as done (on time by the first tick); whether it was right
+    // first time is not judged (error null) until someone has looked at it. An earlier send-back still counts.
+    if (['Accepted', 'Submitted'].includes(task.status) && (task.doneAt || task.firstDoneAt)) {
       const first = t(task.firstDoneAt || task.doneAt);
-      return { state: 'finished', hours, onTime: first <= t(task.dueAt), error: errorOf(reviews[0]), rating: null };
+      const error = task.status === 'Submitted' && !reviews.length ? null : errorOf(reviews[0]);
+      return { state: 'finished', hours, onTime: first <= t(task.dueAt), error, rating: null };
     }
     if (task.status === 'Missed') return { state: 'open', hours };
     return { state: 'none', hours }; // not yet done (its day not over), or sent back and waiting for the redo
@@ -76,10 +79,11 @@ export function itemResults(tasks = [], { from, until, settings = {} }) {
     const fh = sum(g.F, () => 1), oh = sum(g.O, () => 1);
     const rated = g.F.filter((x) => x.rating != null);
     const rh = sum(rated, () => 1);
+    const judged = g.F.filter((x) => x.error != null), jh = sum(judged, () => 1);
     out.set(k, {
       itemId: k, name: g.name, finished: g.F.length, open: g.O.length,
       noDelay: fh > 0 ? sum(g.F, (x) => (x.onTime ? 1 : 0)) / fh : null,
-      accuracy: fh > 0 ? sum(g.F, (x) => 1 - x.error) / fh : null,
+      accuracy: jh > 0 ? sum(judged, (x) => 1 - x.error) / jh : null,
       quality: rh > 0 ? sum(rated, (x) => x.rating) / rh / 100 : null,
       completion: fh + oh > 0 ? fh / (fh + oh) : null,
     });

@@ -115,6 +115,28 @@ const DELIVERY_CHALLAN_ORDER = [
 ];
 
 // Helper function to check inventory permissions
+// Security row 11 T2/T4 (7 Dec 2026): an item belongs to the company in `store` (string or id) or `companyId`.
+// Every by-id item action finds the item WITHIN the caller's company, whatever the role (it used to depend on the
+// role name, and stock audit / adjust / edit / delete / bulk delete didn't check at all).
+const companyItemMatch = (user) => {
+  if (!user?.companyId) return null; // a platform login with no company (Super Admin): as before
+  const cid = String(user.companyId);
+  const asId = mongoose.isValidObjectId(cid) ? new mongoose.Types.ObjectId(cid) : cid;
+  return { $or: [{ store: cid }, { store: asId }, { companyId: cid }, { companyId: asId }] };
+};
+const ownItemFilter = (user, id) => {
+  const m = companyItemMatch(user);
+  return m ? { _id: id, ...m } : { _id: id };
+};
+// true when the item exists in the caller's company; sends 404 and returns false otherwise.
+const ensureOwnItem = async (req, res, id = req.params.id) => {
+  if (!mongoose.isValidObjectId(id) || !(await Item.exists(ownItemFilter(req.user, id)))) {
+    res.status(404).json({ success: false, message: 'Item not found' });
+    return false;
+  }
+  return true;
+};
+
 const checkInventoryPermission = (user, action) => {
   // Research & Development Head and Unit Head have all permissions (Super Admin removed)
   if (user.role === 'Research & Development Head' || user.role === 'Unit Head' || user.role === "Sales Head" || user.role === "Sales Employee") {
@@ -1024,6 +1046,7 @@ export const updateItem = async (req, res) => {
 
     const { id } = req.params;
     const itemData = req.body;
+    if (!(await ensureOwnItem(req, res, id))) return; // T2: only the caller's company's item
 
     // Enhanced validation
     const validation = validateItemData(itemData, true);
@@ -1514,24 +1537,9 @@ export const getItemById = async (req, res) => {
 
     const { id } = req.params;
 
-    // Handle special routes like 'export'
-    if (id === 'export') {
-      return exportItemsToExcel(req, res);
-    }
-
-    // Build query with company filtering for Unit Head and Store roles
-    let query = { _id: id };
-    if (req.user.role === 'Unit Head' && req.user.companyId) {
-      query.store = req.user.companyId;
-    } else if ((req.user.role === 'Store Head' || req.user.role === 'Store Employee') && req.user.companyId) {
-      const storeCompanyIdStr = req.user.companyId.toString();
-      query.$or = [
-        { store: storeCompanyIdStr },
-        { store: req.user.companyId },
-        { companyId: storeCompanyIdStr },
-        { companyId: req.user.companyId }
-      ];
-    }
+    // T2 (security row 11): the caller's company, for every role (it used to be only Unit Head / Store; Sales, QC and
+    // Production could read another company's item). The old 'export' special case went with the export route.
+    const query = ownItemFilter(req.user, id);
 
     const item = await Item.findOne(query);
 
@@ -1629,13 +1637,13 @@ export const deleteItem = async (req, res) => {
 
     const { id } = req.params;
 
-    const item = await Item.findById(id);
+    const item = await Item.findOne(ownItemFilter(req.user, id)); // T2: the caller's company only
     if (!item) {
       return res.status(404).json({ message: 'Item not found' });
     }
 
     // Delete the item
-    await Item.findByIdAndDelete(id);
+    await Item.deleteOne({ _id: item._id });
 
     // Clean up the item's uploaded media so it doesn't sit orphaned on disk
     deleteUploadedItemFile(item.image);
@@ -1691,7 +1699,9 @@ export const bulkDeleteItems = async (req, res) => {
     console.log(`🗑️ Bulk delete request for ${itemIds.length} items by ${req.user.username} (${req.user.role})`);
 
     // Check which items exist before deletion
-    const existingItems = await Item.find({ _id: { $in: itemIds } });
+    // T2 (security row 11): only the caller's company's items; another company's id counts as not found.
+    const ownMatch = companyItemMatch(req.user);
+    const existingItems = await Item.find({ _id: { $in: itemIds }, ...(ownMatch || {}) });
     const existingIds = existingItems.map(item => item._id.toString());
     const notFoundIds = itemIds.filter(id => !existingIds.includes(id));
 
@@ -1770,7 +1780,7 @@ export const adjustStock = async (req, res) => {
       return res.status(400).json({ message: 'Adjustment must be a number' });
     }
 
-    const item = await Item.findById(id);
+    const item = await Item.findOne(ownItemFilter(req.user, id)); // T2 (security row 11): the caller's company only
     if (!item) {
       return res.status(404).json({ message: 'Item not found' });
     }
@@ -1832,7 +1842,7 @@ export const auditStock = async (req, res) => {
       return res.status(400).json({ message: 'A reason is required for a stock audit adjustment' });
     }
 
-    const item = await Item.findById(id);
+    const item = await Item.findOne(ownItemFilter(req.user, id)); // T2 (security row 11): the caller's company only
     if (!item) {
       return res.status(404).json({ message: 'Item not found' });
     }
@@ -3126,9 +3136,10 @@ export const getLowStockItems = async (req, res) => {
     // Build query with company filtering for Unit Head. Exclude Product
     // Master machines / Motor Master motors — this is Inventory's own view.
     let query = { $expr: { $lte: ['$qty', '$minStock'] }, productKind: null };
-    if (req.user.role === 'Unit Head' && req.user.companyId) {
-      query.store = req.user.companyId;
-    }
+    // T4 (security row 11): the caller's company for every role (it was Unit Head only, so Store / Sales / QC /
+    // Production saw every company's low items).
+    const ownMatch = companyItemMatch(req.user);
+    if (ownMatch) Object.assign(query, ownMatch);
 
     const lowStockItems = await Item.find(query).sort({ qty: 1 });
 
@@ -4722,12 +4733,19 @@ export const confirmReturn = async (req, res) => {
     const { logId, action } = req.body;
     const companyId = req.user.companyId;
 
-    const log = await MaterialReturnLog.findById(logId);
+    // T3/T7 (security row 11): the return and its order within the caller's company (they were found by id alone).
+    if (!mongoose.isValidObjectId(logId)) {
+      return res.status(400).json({ success: false, message: 'Invalid return id.' });
+    }
+    const log = await MaterialReturnLog.findOne({ _id: logId, company: companyId });
     if (!log || log.status !== 'Pending') {
       return res.status(400).json({ success: false, message: 'Invalid or already processed return.' });
     }
 
-    const order = await ProductionOrder.findById(log.productionOrderId);
+    const order = await ProductionOrder.findOne({ _id: log.productionOrderId, company: companyId });
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Production order not found.' });
+    }
     const demand = order.materialDemands.find(m => m.materialCode === log.materialCode);
 
     if (!demand) {

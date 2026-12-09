@@ -1,6 +1,7 @@
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
 import { checkAnyPermission } from '../middleware/permissions.js';
+import { validIds } from '../middleware/validIds.js';
 // Purchase separated from Accounts (2026-11-16): docs/purchase-separation/01-logic.md.
 import { purchaseGate, buyOrPayView, purchaseOrStorePairs, purchaseSettingsGate, purchaseAuditGate } from '../middleware/purchaseGates.js';
 import { getSerialNumbers, getQcJobSerials, getStockPicks, getIssuedPicks, getInsidePicks, getDefectivePicks, getScpPiecePicks, getSerialSkips } from '../controllers/purchasedUnitController.js';
@@ -19,7 +20,7 @@ const canView = (req, res, next) => (ADMIN_ROLES.includes(req.user?.role) ? next
 
 router.get('/', canView, getSerialNumbers);
 router.get('/skips', canView, getSerialSkips);
-router.get('/qc-job/:id', canView, getQcJobSerials);
+router.get('/qc-job/:id', canView, validIds, getQcJobSerials);
 
 // Serial number work step 2 (2026-10-31): the pickers — Store (transfer,
 // Dispatch handover), Production (return), QC (a from-stock sale), Dispatch,

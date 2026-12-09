@@ -19,6 +19,7 @@ import {
 import { getQuotesForPR, createQuote, getEligibleVendorsForPR } from '../controllers/purchaseQuoteController.js';
 import { authenticateToken as authenticateUser } from '../middleware/auth.js';
 import { warrantyUpload } from '../middleware/warrantyUpload.js';
+import { validIds } from '../middleware/validIds.js'; // security row 11 T7: bad ids → 400
 import { receiveUpload } from '../middleware/receiveUpload.js';
 import { checkAnyPermission } from '../middleware/permissions.js';
 // Purchase separated from Accounts (2026-11-16): docs/purchase-separation/01-logic.md.
@@ -54,8 +55,8 @@ router.get('/orders', purchasesView, getPurchaseOrdersForStore);
 // the legacy per-PR routes below only for readability; the literal `orders`
 // prefix makes these unambiguous from `/:id/...` regardless of order.
 // receiveUpload: the warranty card + (2026-10-12) an optional scan of the vendor's invoice.
-router.patch('/orders/:purchaseId/lines/:lineId/receive', purchasesEdit, receiveUpload, receiveLineItems);
-router.patch('/orders/:purchaseId/lines/:lineId/receive-fabrication', purchasesEdit, receiveUpload, receiveLineFabrication);
+router.patch('/orders/:purchaseId/lines/:lineId/receive', purchasesEdit, validIds, receiveUpload, receiveLineItems);
+router.patch('/orders/:purchaseId/lines/:lineId/receive-fabrication', purchasesEdit, validIds, receiveUpload, receiveLineFabrication);
 
 // Per-PR receive — superseded by the per-line routes above for Store's own
 // UI (2026-10), left registered (not deleted) since applyReceiveSideEffects/
@@ -64,29 +65,29 @@ router.patch('/orders/:purchaseId/lines/:lineId/receive-fabrication', purchasesE
 // RFQ Management/Vendor Bids' own removal once their replacement was
 // verified. Receive endpoint uses multipart/form-data so file (warrantyCard)
 // can be uploaded.
-router.patch('/:id/status', purchasesEdit, warrantyUpload.single('warrantyCard'), updatePurchaseRequestStatus);
-router.patch('/:id/receive-fabrication', purchasesEdit, receiveFabricationPurchase);
+router.patch('/:id/status', purchasesEdit, validIds, warrantyUpload.single('warrantyCard'), updatePurchaseRequestStatus);
+router.patch('/:id/receive-fabrication', purchasesEdit, validIds, receiveFabricationPurchase);
 
 // Purchase-dept-only: re-target which catalog dimensions/quantities make up
 // a still-Pending fabrication request before it's sent as an RFQ.
-router.patch('/:id/fabrication-lines', purchasesEdit, editFabricationLines);
+router.patch('/:id/fabrication-lines', purchasesEdit, validIds, editFabricationLines);
 
 // Store approves a Production-raised demand → forwards it to Purchase dept
-router.patch('/:id/store-approve', purchasesEdit, storeApproveRequest);
+router.patch('/:id/store-approve', purchasesEdit, validIds, storeApproveRequest);
 
 // Store rejects a Production-raised demand
-router.patch('/:id/store-reject', purchasesEdit, storeRejectRequest);
+router.patch('/:id/store-reject', purchasesEdit, validIds, storeRejectRequest);
 
 // Check inventory availability for a purchase request item
-router.get('/:id/check-inventory', purchasesView, checkInventoryForPR);
+router.get('/:id/check-inventory', purchasesView, validIds, checkInventoryForPR);
 
 // Read-only batch context for the receive modal — see getBatchSiblings.
-router.get('/:id/batch-siblings', purchasesView, getBatchSiblings);
+router.get('/:id/batch-siblings', purchasesView, validIds, getBatchSiblings);
 
 // Quote history + creation (Purchase redesign) — Email or Manual, see
 // purchaseQuoteController.js.
-router.get('/:id/quotes', purchasesView, getQuotesForPR);
-router.post('/:id/quotes', purchasesAdd, createQuote);
-router.get('/:id/eligible-vendors', purchasesView, getEligibleVendorsForPR);
+router.get('/:id/quotes', purchasesView, validIds, getQuotesForPR);
+router.post('/:id/quotes', purchasesAdd, validIds, createQuote);
+router.get('/:id/eligible-vendors', purchasesView, validIds, getEligibleVendorsForPR);
 
 export default router;

@@ -1,4 +1,5 @@
 import express from "express";
+import { validIds } from '../middleware/validIds.js'; // security row 14 C1 (7 Dec 2026): bad ids → 400, after the role / tick checks
 import { authenticateToken, authorizeRoles } from "../middleware/auth.js";
 import {
     assignTicket,
@@ -84,8 +85,8 @@ router.post('/feedback/:token', submitFeedbackByToken);
 
 // --- 1. SHARED ROUTES (Both Dispatchers and Technicians can access) ---
 // Both roles need to view the specific details of a ticket and download invoices
-router.get('/tickets/:id', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), supportView, getTicketDetails);
-router.get('/tickets/:id/invoice', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), supportView, generateServiceInvoice);
+router.get('/tickets/:id', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), supportView, validIds, getTicketDetails);
+router.get('/tickets/:id/invoice', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), supportView, validIds, generateServiceInvoice);
 
 // --- 2. HEAD / DISPATCHER ROUTES (Web Dashboard) ---
 // Only the Head can create, assign, view the global list, cancel, and verify tickets
@@ -93,21 +94,21 @@ router.get('/purchase-history/:mobileNumber', authenticateToken, authorizeRoles(
 router.get('/servicemen', authenticateToken, authorizeRoles('Complaint Management Head'), techniciansView, getServicemen);
 router.post('/create-ticket', authenticateToken, authorizeRoles('Complaint Management Head'), supportAdd, createSupportTicket);
 router.get('/tickets', authenticateToken, authorizeRoles('Complaint Management Head'), supportView, getSupportTickets);
-router.put('/tickets/:id/assign', authenticateToken, authorizeRoles('Complaint Management Head'), techniciansEdit, assignTicket);
-router.put('/tickets/:id/cancel', authenticateToken, authorizeRoles('Complaint Management Head'), supportEdit, cancelTicket);
-router.post('/tickets/:id/send-verification', authenticateToken, authorizeRoles('Complaint Management Head'), dealVerificationsEdit, sendVerificationEmail);
-router.put('/servicemen/:id', authenticateToken, authorizeRoles('Complaint Management Head'), techniciansEdit, updateTechnicianProfile);
+router.put('/tickets/:id/assign', authenticateToken, authorizeRoles('Complaint Management Head'), techniciansEdit, validIds, assignTicket);
+router.put('/tickets/:id/cancel', authenticateToken, authorizeRoles('Complaint Management Head'), supportEdit, validIds, cancelTicket);
+router.post('/tickets/:id/send-verification', authenticateToken, authorizeRoles('Complaint Management Head'), dealVerificationsEdit, validIds, sendVerificationEmail);
+router.put('/servicemen/:id', authenticateToken, authorizeRoles('Complaint Management Head'), techniciansEdit, validIds, updateTechnicianProfile);
 
 // --- 3. EMPLOYEE / TECHNICIAN ROUTES (Mobile App) ---
 // Only the Employee can view their specific task list and execute visits
 router.get('/technician/tickets', authenticateToken, authorizeRoles('Complaint Management Employee'), supportView, getMyTickets);
-router.put('/technician/start-visit/:id', authenticateToken, authorizeRoles('Complaint Management Employee'), supportEdit, startVisit);
+router.put('/technician/start-visit/:id', authenticateToken, authorizeRoles('Complaint Management Employee'), supportEdit, validIds, startVisit);
 router.put(
     '/technician/complete-visit/:id',
     authenticateToken,
     authorizeRoles('Complaint Management Employee'), // Protected by role
     supportEdit,
-    serviceUpload.array('media', 5),
+    serviceUpload.array('media', 5), validIds,
     completeVisit
 );
 
@@ -124,16 +125,16 @@ router.put('/dispatched-orders/bulk/customer-confirmation', authenticateToken, a
 router.put('/dispatched-orders/bulk/installation-schedule', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), installationScheduleEdit, bulkUpdateInstallationSchedule);
 router.put('/dispatched-orders/bulk/feedback', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), feedbackRatingsEdit, bulkUpdateFeedbackAndRatings);
 
-router.put('/dispatched-orders/:id/customer-confirmation', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), deliveryConfirmationEdit, updateCustomerConfirmation);
-router.put('/dispatched-orders/:id/installation-schedule', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), installationScheduleEdit, updateInstallationSchedule);
-router.put('/dispatched-orders/:id/feedback', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), feedbackRatingsEdit, updateFeedbackAndRatings);
+router.put('/dispatched-orders/:id/customer-confirmation', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), deliveryConfirmationEdit, validIds, updateCustomerConfirmation);
+router.put('/dispatched-orders/:id/installation-schedule', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), installationScheduleEdit, validIds, updateInstallationSchedule);
+router.put('/dispatched-orders/:id/feedback', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), feedbackRatingsEdit, validIds, updateFeedbackAndRatings);
 
 // --- 5. SERVICE & COMPLAINT EXPENSES (installation, traveling) ---
 router.get('/expenses/categories', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), expensesView, getComplaintExpenseCategories);
 router.get('/expenses/summary', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), expensesView, getComplaintExpenseSummary);
 router.get('/expenses', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), expensesView, getComplaintExpenses);
 router.post('/expenses', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), expensesAdd, createComplaintExpense);
-router.put('/expenses/:id', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), expensesEdit, updateComplaintExpense);
-router.delete('/expenses/:id', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), expensesDelete, deleteComplaintExpense);
+router.put('/expenses/:id', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), expensesEdit, validIds, updateComplaintExpense);
+router.delete('/expenses/:id', authenticateToken, authorizeRoles('Complaint Management Head', 'Complaint Management Employee'), expensesDelete, validIds, deleteComplaintExpense);
 
 export default router;

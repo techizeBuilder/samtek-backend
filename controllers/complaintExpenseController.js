@@ -48,6 +48,9 @@ export const createComplaintExpense = async (req, res) => {
 export const getComplaintExpenses = async (req, res) => {
   try {
     const { category, month, from, to, page = 1, limit = 20 } = req.query;
+    if ((month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month))) || (from && Number.isNaN(new Date(from).getTime())) || (to && Number.isNaN(new Date(to).getTime()))) {
+      return res.status(400).json({ success: false, message: 'Invalid month or date' }); // security row 14 C1
+    }
     const query = { companyId: cid(req) };
 
     if (category) query.category = category;
@@ -101,6 +104,9 @@ export const getComplaintExpenses = async (req, res) => {
 export const getComplaintExpenseSummary = async (req, res) => {
   try {
     const { month, year } = req.query;
+    if ((month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month))) || (year && !/^\d{4}$/.test(String(year)))) {
+      return res.status(400).json({ success: false, message: 'Invalid month or year' }); // security row 14 C1
+    }
     const query = { companyId: cid(req) };
 
     if (month) {

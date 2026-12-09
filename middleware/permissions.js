@@ -518,3 +518,10 @@ export const hasProductionAccess = (u) => {
 };
 export const productionAccess = (req, res, next) => (hasProductionAccess(req.user)
   ? next() : res.status(403).json({ success: false, message: 'Access denied' }));
+
+// Feature 47 slice 2 (9 Dec 2026): the Sales Funnel page (decision H). The Company Admin by role; anyone else with the
+// "Sales Funnel" View tick in Sales or in Marketing (given once to the Sales Head and the Marketing Head); Super Admin.
+export const hasSalesFunnelAccess = (u) => !!u && (u.role === 'Company Admin'
+  || userHasPermission(u, 'sales', 'salesFunnel', 'view') || userHasPermission(u, 'marketing', 'salesFunnel', 'view'));
+export const salesFunnelAccess = (req, res, next) => (hasSalesFunnelAccess(req.user)
+  ? next() : res.status(403).json({ success: false, message: 'Access denied' }));

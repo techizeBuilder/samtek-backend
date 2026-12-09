@@ -656,19 +656,7 @@ export const createQCJob = async (req, res) => {
     res.status(500).json({ success: false, message: err.message });
   }
 };
-export const updateQCJob = async (req, res) => {
-  try {
-    const job = await QCJob.findOneAndUpdate(
-      { _id: req.params.id, company: req.user.companyId },
-      { ...req.body },
-      { new: true }
-    );
-    if (!job) return res.status(404).json({ success: false, message: 'QC job not found' });
-    res.json({ success: true, data: job });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-};
+// Security row 12 Q1 (7 Dec 2026): updateQCJob removed with its route (it saved { ...req.body } onto the job; unused).
 
 // ── Inspection Workflow ───────────────────────────────────────────────────────
 // Assigns the inspector on a job, transitioning Pending -> In Progress the
@@ -962,7 +950,7 @@ export async function decideJob(job, body, user, req, { notify = true } = {}) {
       const { stockTracked, pickRule, pickProblem, checkPicked, unlabelledInStock, unlabelledProblem, untrackedCount, noSerialCheck } = await import('../services/serialTrailService.js');
       const tracked = await stockTracked(job.company, job.itemCode);
       const given = body.salePick || {};
-      const stockItem = await Item.findById(job.itemCode).select('qty name').lean();
+      const stockItem = await Item.findOne({ _id: job.itemCode, $or: [{ store: String(job.company) }, { companyId: job.company }] }).select('qty name').lean();
       const stockForJob = (stockItem?.qty || 0) + (Number(job.quantity) || 0);
       const waitingSticker = await unlabelledInStock(job.company, job.itemCode);
       const stickerBlock = unlabelledProblem({ qty: job.quantity, stock: stockForJob, unlabelled: waitingSticker, name: stockItem?.name });
@@ -1243,7 +1231,7 @@ export async function decideJob(job, body, user, req, { notify = true } = {}) {
 
           // Attempt 1: Search by ObjectId
           if (!inventoryItem && job.itemCode && /^[0-9a-fA-F]{24}$/.test(job.itemCode)) {
-            inventoryItem = await Item.findById(job.itemCode);
+            inventoryItem = await Item.findOne({ _id: job.itemCode, $or: [{ store: String(job.company) }, { companyId: job.company }] });
           }
 
           // Attempt 2: Search by Code and Store
@@ -2006,7 +1994,7 @@ async function restoreStoreInventoryQty(job, qty) {
     let inventoryItem = null;
     if (job.item) inventoryItem = await Item.findOne({ _id: job.item, companyId: job.company }); // 2026-10-30
     if (!inventoryItem && job.itemCode && /^[0-9a-fA-F]{24}$/.test(job.itemCode)) {
-      inventoryItem = await Item.findById(job.itemCode);
+      inventoryItem = await Item.findOne({ _id: job.itemCode, $or: [{ store: String(job.company) }, { companyId: job.company }] });
     }
     if (!inventoryItem && job.itemCode) {
       inventoryItem = await Item.findOne({ code: job.itemCode, store: job.company.toString() });

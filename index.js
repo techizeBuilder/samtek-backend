@@ -364,6 +364,7 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             console.log('Production Mfg routes registered at /api/production-mfg');
             // Feature 44 (5 Dec 2026): the Production Dashboard, rebuilt on today's Production
             app.use('/api/production-dashboard', (await import('./routes/productionDashboard.routes.js')).default);
+            app.use('/api/sales-funnel', (await import('./routes/salesFunnel.routes.js')).default); // feature 47 slice 2
             // R&D routes
             const rdRoutes = (await import('./routes/rdRoutes.js')).default;
             app.use('/api/rd', rdRoutes);
@@ -800,6 +801,22 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             }
             catch (cronError) {
                 console.warn('⚠️ KRA routine cron setup warning:', cronError.message);
+            }
+            // ─── Feature 47 slice 1 (8 Dec 2026): lead follow-up bells (India time) ──
+            try {
+                const cron = (await import('node-cron')).default;
+                const { runLeadMorning, runLeadSweep } = await import('./services/leads/leadReminders.js');
+                const { withCronLock } = await import('./services/cronLockService.js');
+                const guarded = (name, fn) => async () => {
+                    try { await withCronLock(name, 20 * 60 * 1000, fn); }
+                    catch (e) { console.error(`[CRON] ${name} failed:`, e.message); }
+                };
+                cron.schedule('32 9 * * *', guarded('leadMorning', () => runLeadMorning()), { timezone: 'Asia/Kolkata' });
+                cron.schedule('*/30 * * * *', guarded('leadSweep', () => runLeadSweep()), { timezone: 'Asia/Kolkata' });
+                console.log('✅ Lead follow-up bells scheduled (09:32, and every 30 minutes in office hours)');
+            }
+            catch (cronError) {
+                console.warn('⚠️ Lead follow-up cron setup warning:', cronError.message);
             }
             // ─── Feature 40 (2 Dec 2026): the nightly Platform Backup (02:00 India time unless the Super Admin changes it) ──
             try {

@@ -1,6 +1,7 @@
 import Meeting from '../models/Meeting.js';
 import Lead from '../models/Lead.js';
 import User from '../models/User.js';
+import { markContact } from '../services/leads/leadDiscipline.js'; // feature 47
 import { DEPARTMENTS, getDeptMailer, mailboxWarning } from '../config/mailAccounts.js';
 
 /**
@@ -149,6 +150,7 @@ export const scheduleMeeting = async (req, res) => {
       timestamp: new Date()
     });
     await lead.save();
+    await markContact(lead._id, req.user); // feature 47: a meeting is contact
 
     // Send email if requested. No Sales mailbox → the meeting is saved and
     // the reply says the invite didn't go (2026-10-29).
@@ -268,6 +270,7 @@ export const completeMeeting = async (req, res) => {
           timestamp: new Date()
         });
         await lead.save();
+        await markContact(lead._id, req.user); // feature 47
       }
     } catch (e) {
       console.error('Meeting-done lead history update failed (non-fatal):', e.message);

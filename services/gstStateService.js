@@ -23,7 +23,9 @@ const byCode = new Map(GST_STATES.map(s => [s.code, s]));
 const norm = (s) => String(s || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z]/g, '');
 const byName = new Map(GST_STATES.map(s => [norm(s.name), s]));
 // A few spellings people type.
-for (const [alias, code] of [['orissa', '21'], ['pondicherry', '34'], ['jandk', '01'], ['up', '09'], ['mp', '23'], ['newdelhi', '07'], ['nctofdelhi', '07'], ['uttaranchal', '05'], ['andamannicobar', '35']]) byName.set(alias, byCode.get(code));
+for (const [alias, code] of [['orissa', '21'], ['pondicherry', '34'], ['jandk', '01'], ['up', '09'], ['mp', '23'], ['newdelhi', '07'], ['nctofdelhi', '07'], ['uttaranchal', '05'], ['andamannicobar', '35'],
+  // Feature 47 slice 2 (9 Dec 2026): spellings found on leads (the funnel report's regions).
+  ['delhinct', '07'], ['uttarkhand', '05'], ['utttakhand', '05'], ['uttrakhand', '05']]) byName.set(alias, byCode.get(code));
 
 export const cleanGstin = (v) => String(v || '').trim().toUpperCase();
 export const isValidGstin = (v) => GSTIN_PATTERN.test(cleanGstin(v)) && byCode.has(cleanGstin(v).slice(0, 2));

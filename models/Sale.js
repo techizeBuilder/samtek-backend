@@ -307,6 +307,8 @@ const saleSchema = new mongoose.Schema({
 // on this model before.
 saleSchema.index({ companyId: 1, createdAt: -1 });
 saleSchema.index({ companyId: 1, paymentStatus: 1 });
+// Feature 47 slice 2 (9 Dec 2026): the bills of given orders (the Sales Funnel's Billed).
+saleSchema.index({ order: 1 });
 
 // ── Multi-item helpers ───────────────────────────────────────────────────────
 

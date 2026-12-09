@@ -858,11 +858,15 @@ export const sendVerificationEmail = async (req, res) => {
         });
         // -----------------------------------------
 
+        // Security row 15 G1: the new code goes to the customer only, not back to the screen.
+        const sent = ticket.toObject();
+        delete sent.closure.customerToken;
+
         res.status(200).json({
             success: true,
             emailWarning: await mailboxWarning(DEPARTMENTS.INFO, req.user.companyId),
             message: 'Verification link sent successfully to the customer.',
-            data: ticket
+            data: sent
         });
 
     } catch (error) {
@@ -968,6 +972,11 @@ export const generateServiceInvoice = async (req, res) => {
 
         if (!ticket) {
             return res.status(404).json({ success: false, message: 'Ticket not found' });
+        }
+
+        // Security row 15 G3: a technician gets the invoice of their own ticket only (as on the ticket page).
+        if (req.user.role === 'Complaint Management Employee' && String(ticket.assignment?.technicianId) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'Access denied. You are not assigned to this ticket.' });
         }
 
         const partsMap = {};
@@ -1209,6 +1218,12 @@ export const completeVisit = async (req, res) => {
                 console.error("Failed to parse partsUsed JSON:", e);
                 partsUsed = [];
             }
+        }
+
+        // Security row 15 G4: a given quantity must be at least 1 (the ticket refuses less, which was a 500).
+        const badQty = (q) => q !== undefined && q !== null && q !== '' && !(Number(q) >= 1);
+        if (Array.isArray(partsUsed) && partsUsed.some(part => badQty(part?.quantity))) {
+            return res.status(400).json({ success: false, message: 'Each part quantity must be at least 1.' });
         }
 
         const rawParts = Array.isArray(partsUsed) ? partsUsed.map(part => ({

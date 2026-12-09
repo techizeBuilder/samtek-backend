@@ -3,6 +3,18 @@ import ProductionGroup from '../models/ProductionGroup.js';
 import ProductDetailsDailySummary from '../models/ProductDetailsDailySummary.js';
 import ProductionBatch from '../models/ProductionBatch.js';
 import { Item } from '../models/Inventory.js';
+import mongoose from 'mongoose';
+
+// Security row 9 (7 Dec 2026), K1–K4.
+// K1: a sheet becomes "approved" only through Approve (its checks, approver, dispatch entry), never from a body.
+const BODY_STATUSES = ['pending', 'in_progress', 'completed', 'paused'];
+const badStatus = (s) => s !== undefined && s !== null && !BODY_STATUSES.includes(s);
+const STATUS_MSG = `Status can only be ${BODY_STATUSES.join(', ')}. A sheet is approved with the Approve button.`;
+// K4: bad dates / ids answer 400, not 500.
+const isBadDate = (v) => v !== undefined && v !== null && v !== '' && Number.isNaN(new Date(v).getTime());
+const isId = (v) => typeof v === 'string' || v instanceof mongoose.Types.ObjectId ? mongoose.isValidObjectId(v) && /^[0-9a-f]{24}$/i.test(String(v)) : false;
+// K2: a batch named in a request must be one of the caller's own company's batches.
+const ownBatchExists = async (req, batchId) => isId(batchId) && Boolean(await ProductionBatch.exists({ _id: batchId, companyId: req.user.companyId }));
 
 // Get all production groups with item details for packing sheet
 export const getProductionGroupsForPacking = async (req, res) => {
@@ -14,6 +26,9 @@ export const getProductionGroupsForPacking = async (req, res) => {
       companyId: req.user?.companyId
     });
 
+    if (isBadDate(req.query.date)) {
+      return res.status(400).json({ success: false, message: 'Invalid date' });
+    }
     // Set date for filtering - allow query parameter to override
     const targetDate = req.query.date ? new Date(req.query.date) : new Date();
     targetDate.setUTCHours(0, 0, 0, 0);
@@ -582,6 +597,9 @@ export const getPackingSheets = async (req, res) => {
     const { date, status } = req.query;
     console.log('📋 Getting FRESH packing sheets', { date, status });
 
+    if (isBadDate(date)) {
+      return res.status(400).json({ success: false, message: 'Invalid date' });
+    }
     let query = { company: req.user.companyId, isActive: true };
 
     // Filter by date (default to today)
@@ -688,6 +706,19 @@ export const createPackingSheet = async (req, res) => {
     const { productionGroupId, items, shift } = req.body;
     console.log('📋 Create/Update packing sheet for group:', productionGroupId);
 
+    // K3: a sheet needs at least one item (the page always sends them).
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, message: 'A packing sheet needs at least one item' });
+    }
+    // K1: never "approved" from the body.
+    if (badStatus(req.body.status)) {
+      return res.status(400).json({ success: false, message: STATUS_MSG });
+    }
+    // K4
+    if (isBadDate(req.body.packingDate) || isBadDate(req.body.packingStartTime)) {
+      return res.status(400).json({ success: false, message: 'Invalid date' });
+    }
+
     // Set production date - use from request if available, otherwise default to today
     let packingDate;
     if (req.body.packingDate) {
@@ -749,7 +780,12 @@ export const createPackingSheet = async (req, res) => {
       batchNo = items[0].batchNo;
       console.log('📦 Extracted batchId/batchNo from first item:', { batchId, batchNo });
     }
-    
+
+    // K2: the batch must be the caller's own company's.
+    if (batchId && !(await ownBatchExists(req, batchId))) {
+      return res.status(400).json({ success: false, message: 'Batch not found in your company' });
+    }
+
     // Process items (batchId and batchNo are now at root level, not item level)
     const processedItems = (items || []).map(item => ({
       productId: item.productId,
@@ -779,9 +815,13 @@ export const createPackingSheet = async (req, res) => {
     const existingSheet = await PackingSheet.findOne(existingQuery);
 
     if (existingSheet) {
+      // K1: an approved sheet is final (this used to rewrite its items and could set it back to in progress).
+      if (existingSheet.status === 'approved') {
+        return res.status(400).json({ success: false, message: 'This packing sheet is already approved' });
+      }
       // Update existing packing sheet
       console.log(`🔄 Updating existing packing sheet: ${existingSheet._id}`);
-      
+
       existingSheet.items = processedItems;
       existingSheet.batchId = batchId || existingSheet.batchId;
       existingSheet.batchNo = batchNo || existingSheet.batchNo;
@@ -892,6 +932,18 @@ export const updatePackingSheet = async (req, res) => {
     }
 
     console.log('✅ Found packing sheet:', packingSheet._id);
+
+    // K1: never "approved" from the body; an approved sheet is final.
+    if (badStatus(updateData.status)) {
+      return res.status(400).json({ success: false, message: STATUS_MSG });
+    }
+    if (packingSheet.status === 'approved') {
+      return res.status(400).json({ success: false, message: 'This packing sheet is already approved' });
+    }
+    // K4
+    if (isBadDate(updateData.packingStartTime) || isBadDate(updateData.packingEndTime)) {
+      return res.status(400).json({ success: false, message: 'Invalid date' });
+    }
 
     // Update basic fields if provided
     if (updateData.productionGroupName !== undefined) {
@@ -1238,6 +1290,9 @@ export const getPackingSheetById = async (req, res) => {
 export const getPackingStats = async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
+    if (isBadDate(startDate) || isBadDate(endDate)) {
+      return res.status(400).json({ success: false, message: 'Invalid date' }); // K4
+    }
     console.log('📊 Getting packing statistics');
 
     let dateQuery = { company: req.user.companyId, isActive: true };
@@ -1334,9 +1389,13 @@ export const updatePackingItem = async (req, res) => {
     const round2 = (num) => Math.round((Number(num) || 0) * 100) / 100;
 
     // STEP 1: ALWAYS get fresh totalPackedQty from batch
-    const ProductionBatch = (await import('../models/ProductionBatch.js')).default;
-    const batch = await ProductionBatch.findById(batchId || packingSheet.batchId).lean();
-    
+    // K2: only the caller's own company's batch (a batch id from the body used to be read by id alone).
+    if (batchId && !(await ownBatchExists(req, batchId))) {
+      return res.status(400).json({ success: false, message: 'Batch not found in your company' });
+    }
+    const ownBatchId = batchId || packingSheet.batchId;
+    const batch = ownBatchId ? await ProductionBatch.findOne({ _id: ownBatchId, companyId: req.user.companyId }).lean() : null;
+
     if (batch) {
       packingSheet.totalPackedQty = round2(batch.qtyAchieved || 0);
       console.log(`✅ Updated totalPackedQty from batch: ${packingSheet.totalPackedQty}`);
@@ -1734,7 +1793,7 @@ export const approvePackingSheet = async (req, res) => {
       let batch = null;
       
       if (packingSheet.batchId) {
-        batch = await ProductionBatch.findById(packingSheet.batchId).lean();
+        batch = await ProductionBatch.findOne({ _id: packingSheet.batchId, companyId: req.user.companyId }).lean(); // K2
         
         // Check if batch has groupId - this indicates it's a GROUP sheet
         if (batch && batch.groupId) {
@@ -2019,7 +2078,7 @@ export const approvePackingSheet = async (req, res) => {
           let dailyProductionId = null;
           
           if (packingSheet.batchId) {
-            const productionBatch = await ProductionBatch.findById(packingSheet.batchId);
+            const productionBatch = await ProductionBatch.findOne({ _id: packingSheet.batchId, companyId: req.user.companyId }); // K2
             
             if (productionBatch) {
               dailyProductionId = productionBatch.DailyProductionId;
@@ -2398,6 +2457,9 @@ export const approvePackingSheet = async (req, res) => {
 export const getPackingHistory = async (req, res) => {
   try {
     const { page = 1, limit = 20, startDate, endDate, status, groupId } = req.query;
+    if (isBadDate(startDate) || isBadDate(endDate) || (groupId && groupId !== 'all' && !isId(groupId))) {
+      return res.status(400).json({ success: false, message: 'Invalid date or group' }); // K4
+    }
     const userCompanyId = req.user.companyId;
 
     console.log('📊 Fetching packing history with params:', { page, limit, startDate, endDate, status, groupId, userCompanyId });

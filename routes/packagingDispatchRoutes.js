@@ -1,5 +1,6 @@
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
+import { validIds } from '../middleware/validIds.js';
 import { checkPermission, checkAnyPermission } from '../middleware/permissions.js';
 import { deliveryDocsMiddleware } from '../middleware/deliveryDocUpload.js';
 import {
@@ -64,20 +65,20 @@ router.get('/ready-for-packaging', packagingQueueView, getReadyForPackaging);
 router.get('/jobs', packagingJobsView, getPackagingJobs);
 router.get('/jobs/active', packagingJobsView, getActivePackagingJobs);
 router.post('/jobs', packagingJobsAdd, createPackagingJob);
-router.put('/jobs/:id/packing-type', packagingJobsEdit, updatePackingType);
-router.put('/jobs/:id/start', packagingJobsEdit, startPacking);
-router.put('/jobs/:id/checklist', packagingJobsEdit, updateChecklist);
-router.put('/jobs/:id/complete', packagingJobsEdit, completePacking);
+router.put('/jobs/:id/packing-type', packagingJobsEdit, validIds, updatePackingType);
+router.put('/jobs/:id/start', packagingJobsEdit, validIds, startPacking);
+router.put('/jobs/:id/checklist', packagingJobsEdit, validIds, updateChecklist);
+router.put('/jobs/:id/complete', packagingJobsEdit, validIds, completePacking);
 
 // ── Dispatch Orders ───────────────────────────────────────────────────────────
 router.get('/dispatch-orders', dispatchOrdersListView, getDispatchOrders);
 router.get('/dispatch-orders/active', activeDispatchesView, getActiveDispatchOrders);
 router.post('/dispatch-orders', dispatchPlanningAdd, createDispatchOrder);
-router.put('/dispatch-orders/:id', dispatchPlanningEdit, updateDispatchOrder);
-router.put('/dispatch-orders/:id/execute', activeDispatchesEdit, deliveryDocsMiddleware, executeDispatch);
-router.put('/dispatch-orders/:id/in-transit', activeDispatchesEdit, markInTransit);
-router.put('/dispatch-orders/:id/deliver', activeDispatchesEdit, confirmDelivery);
-router.put('/dispatch-orders/:id/close', dispatchHistoryEdit, closeDispatch);
+router.put('/dispatch-orders/:id', dispatchPlanningEdit, validIds, updateDispatchOrder);
+router.put('/dispatch-orders/:id/execute', activeDispatchesEdit, validIds, deliveryDocsMiddleware, executeDispatch);
+router.put('/dispatch-orders/:id/in-transit', activeDispatchesEdit, validIds, markInTransit);
+router.put('/dispatch-orders/:id/deliver', activeDispatchesEdit, validIds, confirmDelivery);
+router.put('/dispatch-orders/:id/close', dispatchHistoryEdit, validIds, closeDispatch);
 
 // ── Packing & Dispatch Expenses (shared by Packing + Dispatch roles) ────────
 const expensesPairs = [['dispatches', 'expenses'], ['packing', 'expenses']];
@@ -89,7 +90,7 @@ router.get('/expenses/categories', expensesView, getPackagingDispatchExpenseCate
 router.get('/expenses/summary', expensesView, getPackagingDispatchExpenseSummary);
 router.get('/expenses', expensesView, getPackagingDispatchExpenses);
 router.post('/expenses', expensesAdd, createPackagingDispatchExpense);
-router.put('/expenses/:id', expensesEdit, updatePackagingDispatchExpense);
-router.delete('/expenses/:id', expensesDelete, deletePackagingDispatchExpense);
+router.put('/expenses/:id', expensesEdit, validIds, updatePackagingDispatchExpense);
+router.delete('/expenses/:id', expensesDelete, validIds, deletePackagingDispatchExpense);
 
 export default router;

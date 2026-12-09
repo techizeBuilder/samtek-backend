@@ -12,14 +12,14 @@ import { kraOf, canEditKra } from '../kra/kraService.js';
 import { companyDepartments, departmentOf, departmentNameForRole, departmentPeopleQuery } from '../departmentSeedService.js';
 import Leave from '../../models/Leave.js';
 import { calendarFor, todayIndia, addDays, dayStart, dayEnd } from './kraCalendar.js';
+// Feature 46 (8 Dec 2026): who reviews and who is told.
+import { TOP_ADMINS, HEAD_ROLES, isTopAdmin, isHead, isHrRole, isCompanyBoss, membersOf, reporteeIds, reviewersFor } from './reviewers.js';
+export { TOP_ADMINS, isTopAdmin, isHead };
 
 export class TaskError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-export const TOP_ADMINS = ['HR-Admin', 'MIS Admin', 'Company Admin', 'Super Admin', 'Admin'];
-// Heads by role (as the old module), plus any "… Head" role that names a department.
-const HEAD_ROLES = ['Manager', 'Finance Manager', 'Unit Head', 'Unit Manager'];
 const RATINGS = { Excellent: 100, Good: 80, Average: 60, Poor: 30 }; // decision J
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const companyMatch = (companyId) => ({ $in: [oid(companyId), String(companyId)] });
@@ -31,8 +31,6 @@ async function whoIs(user) {
 }
 
 // ── Who's who ──
-export const isTopAdmin = (user) => TOP_ADMINS.includes(user?.role);
-export const isHead = (user) => HEAD_ROLES.includes(user?.role) || (/Head$/.test(String(user?.role || '')) && !!departmentNameForRole(user.role));
 /** The giver's own department ({ _id, name }) or null; heads only. */
 async function headDepartment(user, depts) {
   if (!isHead(user)) return null;
@@ -82,17 +80,24 @@ export async function givablePeople(user, { search = '', page = 1, limit = 20 } 
     ]);
     return { people: rows.map((u) => ({ _id: u._id, name: u.fullName || u.username, role: u.role, department: departmentOf(u, depts)?.name || '' })), total, page: pg, limit: lim };
   }
-  // A head: their department's people (worked out per person: a set department, else the role's).
+  // A head: their department's people (worked out per person: a set department, else the role's),
+  // and (feature 46) whoever reports to them, in any department.
   const dept = await headDepartment(user, depts);
-  if (!dept) return { people: [], total: 0, page: pg, limit: lim };
   // Feature 39 (1 Dec 2026): the shared query (Roles & Permissions' Department filter uses it too).
-  const dq = { ...q, ...departmentPeopleQuery(dept, await User.distinct('role', q)) };
+  const mine = [{ reportingManager: oid(user._id) }, ...(dept ? [departmentPeopleQuery(dept, await User.distinct('role', q))] : [])];
+  const dq = { ...q, $or: mine };
   const [rows, total] = await Promise.all([
     User.find(dq).select('fullName username role departmentId').sort({ fullName: 1 }).skip((pg - 1) * lim).limit(lim).lean(),
     User.countDocuments(dq),
   ]);
-  return { people: rows.map((u) => ({ _id: u._id, name: u.fullName || u.username, role: u.role, department: dept.name })), total, page: pg, limit: lim };
+  return { people: rows.map((u) => ({ _id: u._id, name: u.fullName || u.username, role: u.role, department: departmentOf(u, depts)?.name || '' })), total, page: pg, limit: lim };
 }
+
+/** Feature 46: how many people report to this user (the board offers "My team" when there are any). */
+export async function myTeam(user) {
+  return { reports: (await reporteeIds(user.companyId, user._id)).length };
+}
+const reportsTo = (person, user) => String(person?.reportingManager || '') === String(user._id);
 
 // ── Steps ──
 // members (feature 36): Map(personId → name) on a shared task; a step may then be given to one of them.
@@ -160,11 +165,11 @@ export async function createTasks(user, body = {}, brief = null) {
   for (const a of assignments) {
     if (!mongoose.isValidObjectId(a?.person)) throw new TaskError(404, 'Person not found.');
     if (String(a.person) === String(user._id)) throw new TaskError(400, "You can't give yourself a task.");
-    const person = await User.findOne({ _id: a.person, companyId: companyMatch(user.companyId), isActive: { $ne: false } }).select('fullName username role departmentId canLogin').lean();
+    const person = await User.findOne({ _id: a.person, companyId: companyMatch(user.companyId), isActive: { $ne: false } }).select('fullName username role departmentId canLogin reportingManager').lean();
     if (!person) throw new TaskError(404, 'Person not found.');
     const who = person.fullName || person.username;
     if (person.canLogin === false) throw new TaskError(400, `${who} has no login: tasks are for people who can open My tasks.`);
-    if (!isTopAdmin(user) && !sameDept(person, myDept, depts)) throw new TaskError(403, `${who} isn't in your department.`);
+    if (!isTopAdmin(user) && !sameDept(person, myDept, depts) && !reportsTo(person, user)) throw new TaskError(403, `${who} isn't in your department.`);
     // The rule: the task falls under one of their KRA items in force today.
     const kra = await kraOf(user.companyId, person);
     if (!kra || !kra.items.length) throw new TaskError(400, `${who} has no KRA yet: ask HR to set one first.`);
@@ -273,13 +278,18 @@ async function rewriteShare(company, shareId, hours = null) {
 async function roleOf(user, task, depts = null) {
   const r = { person: String(task.person) === String(user._id), giver: String(task.assignedBy) === String(user._id), admin: isTopAdmin(user), head: false };
   r.member = r.person ? false : isMember(task, user._id); // another member of a shared task (they work on it too)
-  if (!r.person && !r.member && !r.giver && !r.admin && isHead(user)) {
+  const members = await membersOf(task);
+  r.manager = members.some((m) => reportsTo(m, user)); // feature 46: the reporting manager
+  if (!r.person && !r.member && isHead(user)) {
     const d = await headDepartment(user, depts || await companyDepartments(user.companyId));
     r.head = !!d && String(task.department?._id || '') === String(d._id);
   }
   r.worker = r.person || r.member; // starts, ticks steps, submits, says it's blocked
-  r.see = r.worker || r.giver || r.admin || r.head;
-  r.review = !r.worker && !isMember(task, user._id) && (r.giver || r.admin || r.head); // never a member (decision B)
+  r.see = r.worker || r.giver || r.admin || r.head || r.manager;
+  // Feature 46: HR's work is the Company Admin's to review; a department head reviews employees, not other heads.
+  const own = members.find((m) => String(m._id) === String(task.person));
+  r.review = !r.worker && !isMember(task, user._id) // never a member (decision B)
+    && (members.some((m) => isHrRole(m.role)) ? isCompanyBoss(user) : r.giver || r.admin || r.manager || (r.head && !isHead(own)));
   r.manage = !r.worker && !isMember(task, user._id) && task.type !== 'routine' && (r.giver || r.admin); // edit, due date, cancel, members (not routine items)
   return r;
 }
@@ -329,10 +339,10 @@ const view = (t, r, ctx = null) => {
       work: r.worker && !routine && OPEN.includes(o.status),
       update: r.person && !routine && UPDATE_SIZES.includes(o.size) && OPEN.includes(o.status),
       block: r.worker && OPEN.includes(o.status) && !o.blocker?.open,
-      unblock: !!o.blocker?.open && (r.worker || r.giver || r.admin || r.head),
+      unblock: !!o.blocker?.open && (r.worker || r.giver || r.admin || r.head || r.manager),
       members: !!o.share?.id && r.manage && OPEN.includes(o.status), // feature 36: add / remove / change hours
       tick: r.person && tickable,
-      sendBack: r.review && routine && o.status === 'Accepted' && !!o.doneAt && Date.now() - new Date(o.doneAt).getTime() <= SEND_BACK_DAYS * 86400000,
+      sendBack: r.review && routine && ['Accepted', 'Submitted'].includes(o.status) && !!o.doneAt && Date.now() - new Date(o.doneAt).getTime() <= SEND_BACK_DAYS * 86400000,
     } : undefined,
   };
 };
@@ -346,7 +356,7 @@ export async function getTask(user, id) {
   return v;
 }
 
-/** scope: mine | given | team | all. tab: open | review | overdue | noUpdate | blocked | routine (day) | done | all. */
+/** scope: mine | given | team | reports (who reports to me) | all. tab: open | review | overdue | noUpdate | blocked | routine (day) | done | all. */
 /** department (30 Nov 2026): Everyone narrowed to one department (top admins); the departments come back with the list. */
 export async function listTasks(user, { scope = 'mine', tab = 'open', type = '', kraItemId = '', person = '', search = '', day = '', page = 1, limit = 20, department = '' } = {}) {
   const C = oid(user.companyId);
@@ -357,6 +367,8 @@ export async function listTasks(user, { scope = 'mine', tab = 'open', type = '',
     const d = await headDepartment(user, await companyDepartments(user.companyId));
     if (!d && !isTopAdmin(user)) throw new TaskError(403, 'You have no department to see.');
     if (d) base['department._id'] = oid(d._id);
+  } else if (scope === 'reports') {
+    base.person = { $in: await reporteeIds(user.companyId, user._id) };
   } else if (scope === 'all') {
     if (!isTopAdmin(user)) throw new TaskError(403, 'Only HR and the top admins see every task.');
     if (department && mongoose.isValidObjectId(department)) base['department._id'] = oid(department);
@@ -364,24 +376,30 @@ export async function listTasks(user, { scope = 'mine', tab = 'open', type = '',
   const byDept = scope === 'team' || !!base['department._id']; // a shared task: one row per department it reaches
   // Feature 36: a shared task is one row (and counts once): its primary record in Given by me / Everyone,
   // one record per department in My department. My tasks shows each member their own record.
-  if (scope !== 'mine') {
+  // Feature 46: "reporting to me" lists people, so each of them shows their own record (as My tasks does).
+  if (scope === 'reports') base['share.removed'] = { $ne: true };
+  else if (scope !== 'mine') {
     base['share.removed'] = { $ne: true };
     base.$and = [{ $or: [{ 'share.id': null }, { [byDept ? 'share.deptPrimary' : 'share.primary']: true }] }];
   }
   if (kraItemId && mongoose.isValidObjectId(kraItemId)) base['kra.itemId'] = oid(kraItemId);
-  if (person && mongoose.isValidObjectId(person)) base.person = scope === 'mine' ? base.person : oid(person);
+  if (person && mongoose.isValidObjectId(person) && scope !== 'mine') {
+    if (scope !== 'reports') base.person = oid(person);
+    else base.person = { $in: base.person.$in.filter((p) => String(p) === String(person)) };
+  }
   if (String(search || '').trim()) { const re = new RegExp(esc(String(search).trim()), 'i'); base.$or = [{ title: re }, { personName: re }, { 'share.members.name': re }]; } // a shared row is found by any member
   // Routine items (slice 3) are many and daily: kept out of the other tabs unless picked by type.
   const typed = ['oneTime', 'surprise', 'routine'].includes(type) ? type : null;
   const ctx = await dayCtx(user.companyId);
   const routineDay = /^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) ? String(day) : ctx.today;
   if (tab === 'routine') base.type = 'routine';
+  else if (tab === 'review' && !typed) delete base.type; // feature 46: daily duties wait for review too
   else base.type = typed || { $ne: 'routine' };
   const now = new Date();
   // A daily update is due on this task today (slice 3): open medium / long work given before today,
   // nothing written today, not on a day off, the person not on leave.
   const noUpdate = ctx.working
-    ? { status: { $in: OPEN }, size: { $in: UPDATE_SIZES }, givenDay: { $lt: ctx.today }, lastUpdateDay: { $ne: ctx.today }, person: base.person ? base.person : { $nin: ctx.leaveIds } }
+    ? { status: { $in: OPEN }, size: { $in: UPDATE_SIZES }, givenDay: { $lt: ctx.today }, lastUpdateDay: { $ne: ctx.today }, person: !base.person ? { $nin: ctx.leaveIds } : base.person.$in ? { ...base.person, $nin: ctx.leaveIds } : base.person }
     : { _id: null };
   if (base.person && ctx.leave.has(String(base.person))) Object.assign(noUpdate, { _id: null });
   const tabs = {
@@ -395,6 +413,9 @@ export async function listTasks(user, { scope = 'mine', tab = 'open', type = '',
     all: {},
   };
   const q = { ...base, ...(tabs[tab] || tabs.open) };
+  // Feature 46: "To review" never lists the viewer's own work.
+  const me = oid(user._id);
+  if (tab === 'review' && scope !== 'mine') q.$and = [...(base.$and || []), { person: { $ne: me } }, { 'share.members.person': { $ne: me } }];
   const lim = Math.min(tab === 'routine' ? 100 : 50, Math.max(1, parseInt(limit, 10) || 20));
   const pg = Math.max(1, parseInt(page, 10) || 1);
   const sort = tab === 'routine' ? { personName: 1, dueAt: 1 } : tab === 'done' || tab === 'all' ? { dueAt: -1 } : { dueAt: 1 };
@@ -405,7 +426,7 @@ export async function listTasks(user, { scope = 'mine', tab = 'open', type = '',
     KraTask.countDocuments(q),
     KraTask.aggregate([{ $match: { ...countBase, status: { $in: [...OPEN, 'Submitted'] } } }, { $group: {
       _id: null, open: { $sum: 1 },
-      review: { $sum: { $cond: [{ $eq: ['$status', 'Submitted'] }, 1, 0] } },
+      review: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'Submitted'] }, ...(scope === 'mine' ? [] : [{ $ne: ['$person', me] }, { $not: [{ $in: [me, { $ifNull: ['$share.members.person', []] }] }] }])] }, 1, 0] } },
       overdue: { $sum: { $cond: [{ $and: [{ $in: ['$status', OPEN] }, { $lt: ['$dueAt', now] }] }, 1, 0] } },
       blocked: { $sum: { $cond: [{ $and: [{ $in: ['$status', OPEN] }, { $eq: ['$blocker.open', true] }] }, 1, 0] } },
       noUpdate: { $sum: { $cond: [{ $and: [
@@ -415,6 +436,11 @@ export async function listTasks(user, { scope = 'mine', tab = 'open', type = '',
     } }]),
   ]);
   const c = counts[0] || {};
+  // Feature 46: the "To review" number includes daily duties waiting (the other numbers stay without routine items).
+  if (!typed || typed === 'routine') {
+    c.review = (c.review || 0) + await KraTask.countDocuments({ ...base, type: 'routine', status: 'Submitted',
+      ...(scope === 'mine' ? {} : { $and: [...(base.$and || []), { person: { $ne: me } }] }) });
+  }
   return {
     items: rows.map((t) => view(t, null, ctx)), total, page: pg, limit: lim, day: routineDay,
     ...(scope === 'all' ? { departments: (await companyDepartments(user.companyId)).map((d) => ({ _id: d._id, name: d.name })) } : {}),
@@ -427,6 +453,8 @@ const log = (t, byName, text) => { t.activity.push({ at: new Date(), byName, tex
 // data.view (30 Nov 2026): the bell opens My Task for the person, Task Management for the giver / head.
 const tell = (t, userId, title, message) => (!userId ? null : notify(() => notificationService.createNotification({ title, message, type: 'hrms', icon: 'clipboard', priority: 'medium', targetUserId: userId, targetCompanyId: t.company, data: { kraTaskId: t._id, view: String(userId) === String(t.person) ? 'mine' : 'board' } })));
 
+/** Feature 46: everyone to tell that this task waits for review. */
+const toReview = async (t) => (await reviewersFor(t.company, [t])).get(String(t._id)) || [];
 const reload = async (t, r, ctx = null) => view(await KraTask.findById(t._id), r, ctx);
 const stateWord = (t) => (t.status === 'Submitted' ? 'waiting for review' : t.status.toLowerCase());
 
@@ -476,7 +504,7 @@ export async function submitTask(user, id, { note = '' } = {}, file = null) {
   }, { status: { $in: OPEN }, steps: { $not: { $elemMatch: { done: false } } } });
   if (!res.modifiedCount) throw new TaskError(400, 'It changed meanwhile: open it again.');
   const who = isShared(t) ? `${by} (shared task)` : t.personName;
-  await tell(t, t.assignedBy, `Task to review — ${t.title}`, `${who} submitted "${t.title}" (${t.kra.name})${now > t.dueAt ? ', after its due date' : ''}.`);
+  for (const to of await toReview(t)) await tell(t, to, `Task to review — ${t.title}`, `${who} submitted "${t.title}" (${t.kra.name})${now > t.dueAt ? ', after its due date' : ''}.`);
   return reload(t, r);
 }
 
@@ -488,6 +516,15 @@ export async function reviewTask(user, id, body = {}) {
   const by = await whoIs(user);
   const note = String(body.note || '').trim().slice(0, 2000);
   const now = new Date();
+  // Feature 46: a daily duty is accepted without a rating (kept quick), or sent back as before.
+  if (t.type === 'routine') {
+    if (body.decision === 'Rework') return sendBackRoutine(user, id, body);
+    if (body.decision !== 'Accepted') throw new TaskError(400, 'Accept it or send it back.');
+    const res = await KraTask.updateOne({ _id: t._id, status: 'Submitted' }, { $set: { status: 'Accepted', acceptedAt: now }, $push: { reviews: { at: now, byName: by, decision: 'Accepted', rating: '', severity: '', note }, activity: logPush(by, 'Accepted') } });
+    if (!res.modifiedCount) throw new TaskError(400, 'It is not waiting for review.');
+    await tellMembers(t, `Accepted — ${t.title}`, `${by} accepted "${t.title}" (${t.routine.day})${note ? `. ${note}` : ''}`);
+    return reload(t, r);
+  }
   if (body.decision === 'Accepted') {
     if (!RATINGS[body.rating]) throw new TaskError(400, 'Rate it: Excellent, Good, Average or Poor.');
     const res = await applyAll(t, { $set: { status: 'Accepted', acceptedAt: now }, $push: { reviews: { at: now, byName: by, decision: 'Accepted', rating: body.rating, severity: '', note }, activity: logPush(by, `Accepted (${body.rating})`) } }, { status: 'Submitted' });
@@ -594,11 +631,11 @@ export async function addMember(user, id, body = {}) {
   if (String(body.person) === String(user._id)) throw new TaskError(400, "You can't give yourself a task.");
   if (t.share.members.some((m) => String(m.person) === String(body.person))) throw new TaskError(400, 'They are already on this task.');
   const depts = await companyDepartments(user.companyId);
-  const person = await User.findOne({ _id: body.person, companyId: companyMatch(user.companyId), isActive: { $ne: false } }).select('fullName username role departmentId canLogin').lean();
+  const person = await User.findOne({ _id: body.person, companyId: companyMatch(user.companyId), isActive: { $ne: false } }).select('fullName username role departmentId canLogin reportingManager').lean();
   if (!person) throw new TaskError(404, 'Person not found.');
   const who = person.fullName || person.username;
   if (person.canLogin === false) throw new TaskError(400, `${who} has no login: tasks are for people who can open My tasks.`);
-  if (!isTopAdmin(user) && !sameDept(person, await headDepartment(user, depts), depts)) throw new TaskError(403, `${who} isn't in your department.`);
+  if (!isTopAdmin(user) && !sameDept(person, await headDepartment(user, depts), depts) && !reportsTo(person, user)) throw new TaskError(403, `${who} isn't in your department.`);
   const kra = await kraOf(user.companyId, person);
   if (!kra || !kra.items.length) throw new TaskError(400, `${who} has no KRA yet: ask HR to set one first.`);
   const item = kra.items.find((i) => String(i.itemId) === String(body.kraItemId));
@@ -723,7 +760,7 @@ export async function raiseBlocker(user, id, body = {}) {
 export async function clearBlocker(user, id, body = {}) {
   const { t, r } = await load(user, id);
   if (!t.blocker?.open) throw new TaskError(400, 'It is not blocked.');
-  if (!(r.worker || r.giver || r.admin || r.head)) throw new TaskError(403, "You can't clear this blocker.");
+  if (!(r.worker || r.giver || r.admin || r.head || r.manager)) throw new TaskError(403, "You can't clear this blocker.");
   const by = await whoIs(user);
   const note = String(body.note || '').trim().slice(0, 1000);
   await applyAll(t, {
@@ -748,10 +785,13 @@ export async function tickRoutine(user, id, file = null) {
   const by = await whoIs(user);
   const now = new Date();
   const again = t.status === 'Rework';
-  t.status = 'Accepted'; t.doneAt = now; if (!t.firstDoneAt) t.firstDoneAt = now; if (!t.startedAt) t.startedAt = now;
+  const wait = !!t.routine?.needsReview; // feature 46: it counts as done now, and waits to be accepted
+  t.status = wait ? 'Submitted' : 'Accepted'; t.doneAt = now; if (!t.firstDoneAt) t.firstDoneAt = now; if (!t.startedAt) t.startedAt = now;
+  if (wait) { t.submittedAt = now; if (!t.firstSubmittedAt) t.firstSubmittedAt = now; }
   if (file) t.doneFile = { ...file, at: now, byName: by };
   log(t, by, `${again ? 'Done again after it was sent back' : 'Done'}${now > t.dueAt ? ' (late)' : ''}`);
   await t.save();
+  if (wait) for (const to of await toReview(t)) await tell(t, to, `Task to review — ${t.title}`, `${t.personName} did "${t.title}" (${t.routine.day})${now > t.dueAt ? ', late' : ''}.`);
   return view(t, r, await dayCtx(user.companyId));
 }
 
@@ -760,7 +800,7 @@ export async function sendBackRoutine(user, id, body = {}) {
   const { t, r } = await load(user, id);
   if (t.type !== 'routine') throw new TaskError(400, 'Only routine items are sent back this way.');
   if (!r.review) throw new TaskError(403, r.person ? "You can't send back your own item." : "You can't send this back.");
-  if (t.status !== 'Accepted' || !t.doneAt) throw new TaskError(400, 'Only a done item can be sent back.');
+  if (!['Accepted', 'Submitted'].includes(t.status) || !t.doneAt) throw new TaskError(400, 'Only a done item can be sent back.');
   if (Date.now() - t.doneAt.getTime() > SEND_BACK_DAYS * 86400000) throw new TaskError(400, `It can be sent back within ${SEND_BACK_DAYS} days of being done.`);
   if (!['Minor', 'Major'].includes(body.severity)) throw new TaskError(400, 'Say how much rework: Minor or Major.');
   const note = String(body.note || '').trim();

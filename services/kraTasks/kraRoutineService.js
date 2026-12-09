@@ -16,6 +16,7 @@ import KraSet from '../../models/KraSet.js';
 import User from '../../models/User.js';
 import notificationService from '../notificationService.js';
 import { kraOfMany } from '../kra/kraService.js';
+import { reviewersFor } from './reviewers.js';
 import { companyDepartments, departmentOf } from '../departmentSeedService.js';
 import { calendarFor, previousWorkingDay, onLeave, todayIndia, addDays, weekdayOf, atTime, dayStart, dayEnd } from './kraCalendar.js';
 
@@ -61,6 +62,14 @@ async function markMissed(C, day) {
   return r.modifiedCount || 0;
 }
 
+/** Feature 46: a duty nobody reviewed for 7 days is accepted by itself (decision D). */
+async function acceptUnreviewed(C, day) {
+  await KraTask.updateMany(
+    { company: C, type: 'routine', status: 'Submitted', doneAt: { $lt: new Date(dayStart(day).getTime() - 7 * 86400000) } },
+    { $set: { status: 'Accepted' }, $push: { activity: { at: new Date(), byName: 'System', text: 'Accepted automatically: not reviewed in 7 days' } } },
+  );
+}
+
 /**
  * The day's run. { companyId } limits it to one company (tests); { force } ignores the run record.
  * Returns [{ company, skipped } | { company, working, created, missed }].
@@ -68,13 +77,14 @@ async function markMissed(C, day) {
 export async function runRoutineDay(day = todayIndia(), { companyId = null, force = false } = {}) {
   const companies = companyId ? [oid(companyId)] : [...new Map([
     ...(await KraSet.distinct('company', { 'items.routine.track': true })),
-    ...(await KraTask.distinct('company', { type: 'routine', status: { $in: ['Assigned', 'Rework'] } })),
+    ...(await KraTask.distinct('company', { type: 'routine', status: { $in: ['Assigned', 'Rework', 'Submitted'] } })),
   ].map((c) => [String(c), oid(c)])).values()];
   const out = [];
   for (const C of companies) {
     const key = `${day}:${C}`;
     if (!force && await runs().findOne({ _id: key })) { out.push({ company: C, skipped: true }); continue; }
     const missed = await markMissed(C, day);
+    await acceptUnreviewed(C, day);
     const cal = await calendarFor(C, day, 35);
     const working = cal.isWorking(day);
     let created = 0;
@@ -97,7 +107,7 @@ export async function runRoutineDay(day = todayIndia(), { companyId = null, forc
               kra: { setId: k.set._id, version: k.set.version, itemId: item.itemId, name: item.name },
               type: 'routine', title: duty.title, description: `Routine duty, ${scheduleText(duty)}.`, priority: 'Medium',
               effortHours: ROUTINE_HOURS, size: 'short', startDate: dayStart(day), dueAt: atTime(day, duty.dueTime), givenDay: day,
-              routine: { dutyId: duty.dutyId, day, needsFile: !!duty.needsFile, redoBy: null },
+              routine: { dutyId: duty.dutyId, day, needsFile: !!duty.needsFile, needsReview: !!duty.needsReview, redoBy: null },
               activity: [{ at: new Date(), byName: 'System', text: `Made from the KRA duty (${scheduleText(duty)})` }],
             });
           }
@@ -154,7 +164,6 @@ export async function runReminders(kind, day = todayIndia(), { companyId = null,
           { $match: { company: C, assignedBy: { $ne: null }, type: { $ne: 'routine' }, status: { $in: [...OPEN, 'Submitted'] }, 'share.removed': { $ne: true }, $or: [{ 'share.id': null }, { 'share.primary': true }] } }, // feature 36: a shared task once
           { $group: {
             _id: '$assignedBy',
-            review: { $sum: { $cond: [{ $eq: ['$status', 'Submitted'] }, 1, 0] } },
             overdue: { $sum: { $cond: [{ $and: [{ $in: ['$status', OPEN] }, { $lt: ['$dueAt', start] }] }, 1, 0] } },
             blocked: { $sum: { $cond: [{ $and: [{ $in: ['$status', OPEN] }, { $eq: ['$blocker.open', true] }] }, 1, 0] } },
           } },
@@ -164,10 +173,16 @@ export async function runReminders(kind, day = todayIndia(), { companyId = null,
         const p = [m.due && `${m.due} due today`, m.overdue && `${m.overdue} overdue`, m.routine && plural(m.routine, 'routine item')].filter(Boolean);
         if (p.length) add(m._id, `Today: ${p.join(', ')}.`);
       }
+      // Feature 46: "waiting for your review" goes to everyone who can review it, not only who gave it.
+      const waiting = await KraTask.find({ company: C, status: 'Submitted', 'share.removed': { $ne: true }, $or: [{ 'share.id': null }, { 'share.primary': true }] })
+        .select('person assignedBy share').lean();
+      const toReview = new Map(); // userId → how many
+      for (const ids of (await reviewersFor(C, waiting)).values()) for (const u of ids) toReview.set(u, (toReview.get(u) || 0) + 1);
       for (const g of given) {
-        const p = [g.review && `Waiting for your review: ${g.review}`, g.overdue && `Overdue: ${g.overdue}`, g.blocked && `Blocked: ${g.blocked}`].filter(Boolean);
+        const p = [g.overdue && `Overdue: ${g.overdue}`, g.blocked && `Blocked: ${g.blocked}`].filter(Boolean);
         if (p.length) add(g._id, `Tasks you gave — ${p.join(' · ')}.`);
       }
+      for (const [u, n] of toReview) add(u, `Waiting for your review: ${n}.`);
     } else {
       const [upd, rout] = await Promise.all([
         KraTask.aggregate([

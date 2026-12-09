@@ -68,8 +68,8 @@ const ensureSaleRecordForDC = async (dcNo, dispatches, user, companyId) => {
 
     await sale.save();
 
-    // Update Customer Outstanding Amount
-    await Customer.findByIdAndUpdate(sale.customer, {
+    // Update Customer Outstanding Amount (D2: only the company's own customer)
+    await Customer.updateOne({ _id: sale.customer, companyId }, {
       $inc: { outstandingAmount: totalAmount }
     });
 
@@ -124,279 +124,13 @@ const ensureSaleRecordForDC = async (dcNo, dispatches, user, companyId) => {
   }
 };
 
-
-export const getDispatches = async (req, res) => {
-  try {
-    const { page = 1, limit = 10, status, unit, search } = req.query;
-    const skip = (page - 1) * limit;
-
-    let query = {};
-
-    if (req.user.role !== USER_ROLES.SUPER_USER) {
-      query.unit = req.user.unit;
-    } else if (unit) {
-      query.unit = unit;
-    }
-
-    if (status) {
-      query.status = status;
-    }
-
-    if (search) {
-      query.$or = [
-        { productName: { $regex: search, $options: 'i' } },
-        { productGroup: { $regex: search, $options: 'i' } },
-        { batchNo: { $regex: search, $options: 'i' } }
-      ];
-    }
-
-    const dispatches = await Dispatch.find(query)
-      .populate('packingSheetId', 'slNo productionGroupName status')
-      .populate('productId', 'name code category unit')
-      .populate('lastUpdatedBy', 'username fullName')
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(parseInt(limit));
-
-    const total = await Dispatch.countDocuments(query);
-
-    res.json({
-      dispatches,
-      pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
-        total,
-        pages: Math.ceil(total / limit)
-      }
-    });
-  } catch (error) {
-    console.error('Get dispatches error:', error);
-    res.status(500).json({ message: 'Internal server error' });
-  }
-};
-
-export const getDispatchById = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    if (!mongoose.isValidObjectId(id)) {
-      return res.status(400).json({ message: 'Invalid dispatch id' });
-    }
-
-    const dispatch = await Dispatch.findById(id)
-      .populate('packingSheetId', 'slNo productionGroupName status totalPackedQty')
-      .populate('productId', 'name code category unit')
-      .populate('lastUpdatedBy', 'username fullName')
-      .populate('verifiedBy', 'username fullName');
-
-    if (!dispatch) {
-      return res.status(404).json({ message: 'Dispatch not found' });
-    }
-
-    if (req.user.role !== USER_ROLES.SUPER_USER && dispatch.unit !== req.user.unit) {
-      return res.status(403).json({ message: 'Access denied' });
-    }
-
-    res.json({ dispatch });
-  } catch (error) {
-    console.error('Get dispatch by ID error:', error);
-    res.status(500).json({ message: 'Internal server error' });
-  }
-};
-
-export const createDispatch = async (req, res) => {
-  try {
-    const {
-      order,
-      customer,
-      items,
-      expectedDeliveryDate,
-      transporterName,
-      vehicleNumber,
-      driverName,
-      driverContact,
-      shippingAddress,
-      notes
-    } = req.body;
-
-    if (!order || !customer || !items || !Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ message: 'Order, customer, and items are required' });
-    }
-
-    // Validate order and customer exist
-    const [orderDoc, customerDoc] = await Promise.all([
-      Order.findById(order),
-      Customer.findById(customer)
-    ]);
-
-    if (!orderDoc) {
-      return res.status(400).json({ message: 'Order not found' });
-    }
-
-    if (!customerDoc) {
-      return res.status(400).json({ message: 'Customer not found' });
-    }
-
-    const dispatchData = {
-      order,
-      customer,
-      items,
-      expectedDeliveryDate: expectedDeliveryDate ? new Date(expectedDeliveryDate) : new Date(),
-      transporterName,
-      vehicleNumber,
-      driverName,
-      driverContact,
-      shippingAddress: shippingAddress || customerDoc.address,
-      unit: req.user.role === USER_ROLES.SUPER_USER ? req.body.unit : req.user.unit,
-      notes
-    };
-
-    const dispatch = await Dispatch.create(dispatchData);
-    await dispatch.populate([
-      { path: 'packingSheetId', select: 'slNo productionGroupName status' },
-      { path: 'productId', select: 'name code category unit' },
-      { path: 'lastUpdatedBy', select: 'username fullName' }
-    ]);
-
-    res.status(201).json({
-      message: 'Dispatch created successfully',
-      dispatch
-    });
-  } catch (error) {
-    console.error('Create dispatch error:', error);
-    res.status(500).json({ message: 'Internal server error' });
-  }
-};
-
-export const updateDispatch = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const {
-      status,
-      actualDeliveryDate,
-      transporterName,
-      vehicleNumber,
-      driverName,
-      driverContact,
-      trackingNumber,
-      assignedTo,
-      shippingAddress,
-      notes
-    } = req.body;
-
-    const dispatch = await Dispatch.findById(id);
-
-    if (!dispatch) {
-      return res.status(404).json({ message: 'Dispatch not found' });
-    }
-
-    if (req.user.role !== USER_ROLES.SUPER_USER && dispatch.unit !== req.user.unit) {
-      return res.status(403).json({ message: 'Access denied' });
-    }
-
-    const updateData = {};
-
-    if (status) {
-      updateData.status = status;
-      if (status === 'Delivered') {
-        updateData.actualDeliveryDate = actualDeliveryDate ? new Date(actualDeliveryDate) : new Date();
-      }
-    }
-
-    if (transporterName) updateData.transporterName = transporterName;
-    if (vehicleNumber) updateData.vehicleNumber = vehicleNumber;
-    if (driverName) updateData.driverName = driverName;
-    if (driverContact) updateData.driverContact = driverContact;
-    if (trackingNumber) updateData.trackingNumber = trackingNumber;
-    if (assignedTo) updateData.assignedTo = assignedTo;
-    if (shippingAddress) updateData.shippingAddress = shippingAddress;
-    if (notes) updateData.notes = notes;
-
-    const updatedDispatch = await Dispatch.findByIdAndUpdate(
-      id,
-      updateData,
-      { new: true }
-    ).populate([
-      { path: 'packingSheetId', select: 'slNo productionGroupName status' },
-      { path: 'productId', select: 'name code category unit' },
-      { path: 'lastUpdatedBy', select: 'username fullName' }
-    ]);
-
-    res.json({
-      message: 'Dispatch updated successfully',
-      dispatch: updatedDispatch
-    });
-  } catch (error) {
-    console.error('Update dispatch error:', error);
-    res.status(500).json({ message: 'Internal server error' });
-  }
-};
-
-export const deleteDispatch = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const dispatch = await Dispatch.findById(id);
-
-    if (!dispatch) {
-      return res.status(404).json({ message: 'Dispatch not found' });
-    }
-
-    if (req.user.role !== USER_ROLES.SUPER_USER && dispatch.unit !== req.user.unit) {
-      return res.status(403).json({ message: 'Access denied' });
-    }
-
-    if (['In Transit', 'Delivered'].includes(dispatch.status)) {
-      return res.status(400).json({ message: 'Cannot delete dispatch that is in transit or delivered' });
-    }
-
-    await Dispatch.findByIdAndDelete(id);
-
-    res.json({ message: 'Dispatch deleted successfully' });
-  } catch (error) {
-    console.error('Delete dispatch error:', error);
-    res.status(500).json({ message: 'Internal server error' });
-  }
-};
-
-export const getDispatchStats = async (req, res) => {
-  try {
-    const { unit } = req.query;
-    let query = {};
-
-    if (req.user.role !== USER_ROLES.SUPER_USER) {
-      query.unit = req.user.unit;
-    } else if (unit) {
-      query.unit = unit;
-    }
-
-    const stats = await Dispatch.aggregate([
-      { $match: query },
-      {
-        $group: {
-          _id: '$status',
-          count: { $sum: 1 }
-        }
-      }
-    ]);
-
-    const totalDispatches = await Dispatch.countDocuments(query);
-    const onTimeDeliveries = await Dispatch.countDocuments({
-      ...query,
-      status: 'Delivered',
-      $expr: { $lte: ['$actualDeliveryDate', '$expectedDeliveryDate'] }
-    });
-
-    res.json({
-      stats,
-      totalDispatches,
-      onTimeDeliveryRate: totalDispatches > 0 ? (onTimeDeliveries / totalDispatches) * 100 : 0
-    });
-  } catch (error) {
-    console.error('Get dispatch stats error:', error);
-    res.status(500).json({ message: 'Internal server error' });
-  }
-};
+// Security row 10 (7 Dec 2026): getDispatches / getDispatchById / createDispatch / updateDispatch / deleteDispatch /
+// getDispatchStats / checkExistingDispatch / createDispatchFromPacking / createDispatchOrder were removed with their
+// routes (unused, crossed companies). Copies: D:\cs\db-backups\sec-d-dispatch-2026-12-07\.
+// D2/D4: every DC, dispatch entry, customer, salesman and item below is looked up WITHIN the caller's company.
+const ownCo = (req) => req.user.companyId;
+const isIdStr = (v) => /^[0-9a-f]{24}$/i.test(String(v ?? ''));
+const isBadDate = (v) => v !== undefined && v !== null && v !== '' && Number.isNaN(new Date(v).getTime());
 
 // Get dispatch dashboard data for console view
 export const getDispatchDashboardData = async (req, res) => {
@@ -1023,6 +757,9 @@ export const getDispatchHistory = async (req, res) => {
   try {
     const { page = 1, limit = 20, startDate, endDate, status, vehicleId, customerId } = req.query;
     const userCompanyId = req.user.companyId;
+    if (isBadDate(startDate) || isBadDate(endDate) || (vehicleId && vehicleId !== 'all' && !isIdStr(vehicleId)) || (customerId && customerId !== 'all' && !isIdStr(customerId))) {
+      return res.status(400).json({ success: false, message: 'Invalid date, vehicle or customer' }); // D6
+    }
 
     console.log('📊 Fetching dispatch history with params:', { page, limit, startDate, endDate, status, vehicleId, customerId, userCompanyId });
 
@@ -1311,157 +1048,7 @@ export const updateDispatchDelivery = async (req, res) => {
   }
 };
 
-// Check if dispatch entry already exists for a packing sheet
-export const checkExistingDispatch = async (req, res) => {
-  try {
-    const { packingSheetId } = req.body;
 
-    if (!packingSheetId) {
-      return res.status(400).json({ message: 'Packing sheet ID is required' });
-    }
-
-    // Check by packing sheet ID in notes field
-    const existingDispatch = await Dispatch.findOne({
-      notes: { $regex: packingSheetId, $options: 'i' }
-    }).select('_id dispatchNumber status createdAt');
-
-    return res.status(200).json({
-      success: true,
-      exists: !!existingDispatch,
-      dispatch: existingDispatch
-    });
-
-  } catch (error) {
-    console.error('Error checking existing dispatch:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to check existing dispatch',
-      error: error.message
-    });
-  }
-};
-
-// Create dispatch entry from approved packing sheet
-export const createDispatchFromPacking = async (req, res) => {
-  try {
-    const { packingSheetId } = req.body;
-
-    if (!packingSheetId) {
-      return res.status(400).json({ message: 'Packing sheet ID is required' });
-    }
-
-    // Get the approved packing sheet with full details
-    const PackingSheet = (await import('../models/Packing.js')).default;
-
-    const packingSheet = await PackingSheet.findById(packingSheetId)
-      .populate({
-        path: 'productionGroup',
-        select: 'name description items',
-        populate: {
-          path: 'items',
-          select: 'name code category unit'
-        }
-      })
-      .populate('company', 'name')
-      .lean();
-
-    if (!packingSheet) {
-      return res.status(404).json({ message: 'Packing sheet not found' });
-    }
-
-    if (packingSheet.status !== 'approved') {
-      return res.status(400).json({ message: 'Packing sheet must be approved first' });
-    }
-
-    // Check if dispatch already exists for this packing sheet
-    const existingDispatch = await Dispatch.findOne({
-      notes: { $regex: packingSheetId, $options: 'i' }
-    });
-
-    if (existingDispatch) {
-      return res.status(400).json({
-        message: 'Dispatch already exists for this packing sheet',
-        existingDispatch: existingDispatch.dispatchNumber
-      });
-    }
-
-    // Prepare dispatch items from packed quantities (only items with packedQty > 0)
-    const dispatchItems = packingSheet.items
-      .filter(item => item.packedQty > 0)
-      .map(item => ({
-        productName: item.productName,
-        quantity: item.packedQty, // Use actual packed quantity
-        batchNumber: `BATCH-${packingSheet.productionGroupName}-${Date.now()}`
-      }));
-
-    if (dispatchItems.length === 0) {
-      return res.status(400).json({ message: 'No items with packed quantities to dispatch' });
-    }
-
-    // Create dispatch entry with proper structure matching dashboard
-    const dispatchData = {
-      // Auto-generate dispatch number
-      dispatchNumber: `DISP-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`,
-
-      // Company info
-      company: packingSheet.company._id,
-      unit: req.user?.unit || 'default',
-
-      // Items to dispatch
-      items: dispatchItems,
-
-      // Dates
-      dispatchDate: new Date(),
-      expectedDeliveryDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days from now
-
-      // Status
-      status: 'PENDING',
-
-      // Tracking info
-      assignedTo: req.user?._id,
-
-      // Reference to source packing sheet
-      notes: `Auto-created from approved packing sheet: ${packingSheet.productionGroupName} (ID: ${packingSheetId})`,
-
-      // Additional metadata for tracking
-      sourcePackingSheetId: packingSheetId,
-      sourceProductionGroup: packingSheet.productionGroupName
-    };
-
-    // Create the dispatch record
-    const newDispatch = new Dispatch(dispatchData);
-    const savedDispatch = await newDispatch.save();
-
-    console.log('✅ Successfully created dispatch from packing sheet:', {
-      dispatchNumber: savedDispatch.dispatchNumber,
-      packingSheetId: packingSheetId,
-      itemsCount: dispatchItems.length,
-      totalQuantity: dispatchItems.reduce((sum, item) => sum + item.quantity, 0)
-    });
-
-    return res.status(201).json({
-      success: true,
-      message: 'Dispatch entry created successfully from approved packing sheet',
-      data: {
-        dispatch: savedDispatch,
-        packingSheet: {
-          id: packingSheet._id,
-          productionGroup: packingSheet.productionGroupName,
-          totalPackedQty: packingSheet.totalPackedQty,
-          packingLoss: packingSheet.packingLoss
-        }
-      }
-    });
-
-  } catch (error) {
-    console.error('Error creating dispatch from packing sheet:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to create dispatch from packing sheet',
-      error: error.message
-    });
-  }
-};
 
 // Get delivery challan data - simplified API for Product/Product Group and Indent Qty only
 export const getDeliveryChallanData = async (req, res) => {
@@ -1562,11 +1149,12 @@ export const updateQtyIssued = async (req, res) => {
 
     let dispatch;
 
-    // Find dispatch by ID or DC No
+    // Find dispatch by ID or DC No, within the caller's company (D2)
     if (dispatchId) {
-      dispatch = await Dispatch.findById(dispatchId);
+      if (!isIdStr(dispatchId)) return res.status(400).json({ success: false, message: 'Invalid dispatch id' });
+      dispatch = await Dispatch.findOne({ _id: dispatchId, company: ownCo(req) });
     } else if (dcNo) {
-      dispatch = await Dispatch.findOne({ dcno: dcNo });
+      dispatch = await Dispatch.findOne({ dcno: String(dcNo), company: ownCo(req) });
     }
 
     if (!dispatch) {
@@ -1680,7 +1268,7 @@ export const approveProduct = async (req, res) => {
     }
 
     // Find the dispatch record by DC No (note: field name is 'dcno' in DB)
-    const dispatch = await Dispatch.findOne({ dcno: dcNo });
+    const dispatch = await Dispatch.findOne({ dcno: String(dcNo), company: ownCo(req) }); // D2: own company
 
     if (!dispatch) {
       return res.status(404).json({
@@ -1698,7 +1286,7 @@ export const approveProduct = async (req, res) => {
 
     // Populate related data
     await updatedDispatch.populate('productId', 'name code category unit');
-    await updatedDispatch.populate('customerId', 'name address phone email');
+    await updatedDispatch.populate('customer', 'name address phone email'); // was 'customerId' (not a field: the approve saved, then answered 500)
 
     res.status(200).json({
       success: true,
@@ -1726,8 +1314,8 @@ export const generateInvoice = async (req, res) => {
 
     const { Company } = await import('../models/Company.js');
 
-    // Get all dispatches for this DC number
-    const dispatches = await Dispatch.find({ dcno: dcNo })
+    // Get all dispatches for this DC number (D2: own company only)
+    const dispatches = await Dispatch.find({ dcno: String(dcNo), company: ownCo(req) })
       .populate('productId', 'name code unit salePrice gst hsn')
       .populate('customer', 'name address1 mobile email gstin city state pin customerCode')
       .populate('company', 'name unitName address mobile email gst city state locationPin');
@@ -1767,7 +1355,7 @@ export const generateInvoice = async (req, res) => {
     });
 
     // Mark invoice as generated
-    await Dispatch.updateMany({ dcno: dcNo }, { invoiceGenerated: true, invoiceGeneratedAt: new Date() });
+    await Dispatch.updateMany({ dcno: String(dcNo), company: ownCo(req) }, { invoiceGenerated: true, invoiceGeneratedAt: new Date() });
 
     // ─── AUTO-CREATE FORMAL SALE RECORD ─────────────────────────────────────
     await ensureSaleRecordForDC(dcNo, dispatches, req.user, req.user.companyId);
@@ -1801,121 +1389,6 @@ export const getNextDCNumber = async (req, res) => {
   }
 };
 
-// Create Dispatch Order from Delivery Challan
-export const createDispatchOrder = async (req, res) => {
-  try {
-    const { dcNo, salesmanId, customerId, by, to } = req.body;
-
-    // Validate required fields
-    if (!salesmanId || !customerId) {
-      return res.status(400).json({
-        success: false,
-        message: 'Salesman and customer are required'
-      });
-    }
-
-    // Import required models
-    const User = (await import('../models/User.js')).default;
-    const Company = (await import('../models/Company.js')).default;
-
-    // Verify salesman exists
-    const salesman = await User.findById(salesmanId);
-    if (!salesman) {
-      return res.status(404).json({
-        success: false,
-        message: 'Salesman not found'
-      });
-    }
-
-    // Verify customer exists
-    const customer = await Customer.findById(customerId);
-    if (!customer) {
-      return res.status(404).json({
-        success: false,
-        message: 'Customer not found'
-      });
-    }
-
-    // Get today's date range
-    const today = new Date();
-    const startOfDay = new Date(today.setHours(0, 0, 0, 0));
-    const endOfDay = new Date(today.setHours(23, 59, 59, 999));
-
-    // Find today's orders for this customer
-    const orders = await Order.find({
-      customer: customerId,
-      orderDate: { $gte: startOfDay, $lte: endOfDay }
-    })
-      .populate('products.product', 'name code category productGroup')
-      .populate('companyId', 'name');
-
-    if (!orders || orders.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'No orders found for this customer today'
-      });
-    }
-
-    // Generate DC number if not provided
-    const finalDCNo = dcNo || await Dispatch.generateNextDCno();
-
-    // Create dispatch entries for each product in the orders
-    const dispatchEntries = [];
-    for (const order of orders) {
-      for (const productItem of order.products) {
-        const existingDispatch = await Dispatch.findOne({
-          dcno: finalDCNo,
-          productId: productItem.product._id,
-          company: order.companyId
-        });
-
-        if (!existingDispatch) {
-          const dispatchEntry = new Dispatch({
-            dcno: finalDCNo,
-            dcNo: finalDCNo,
-            orderId: order._id,
-            productId: productItem.product._id,
-            productName: productItem.product.name,
-            productGroup: productItem.product.productGroup || productItem.product.category,
-            company: order.companyId,
-            indentQty: 0,
-            totalIndentQuantityOrdersForTheDay: productItem.quantity,
-            qtyIssued: productItem.quantity,
-            status: 'pending',
-            date: new Date(),
-            salesPerson: salesmanId,
-            customer: customerId,
-            by: by || salesman.fullName || salesman.username,
-            to: to || customer.name,
-            createdBy: req.user.id,
-            lastUpdatedBy: req.user.id,
-            createdAt: new Date(),
-            updatedAt: new Date()
-          });
-
-          await dispatchEntry.save();
-          dispatchEntries.push(dispatchEntry);
-        }
-      }
-    }
-
-    res.status(201).json({
-      success: true,
-      message: `Dispatch order created successfully with DC No: ${finalDCNo}`,
-      dcNo: finalDCNo,
-      dispatchCount: dispatchEntries.length,
-      dispatches: dispatchEntries
-    });
-
-  } catch (error) {
-    console.error('Error creating dispatch order:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to create dispatch order',
-      error: error.message
-    });
-  }
-};
 
 // Get today's products for a specific salesman and customer
 export const getTodaysProducts = async (req, res) => {
@@ -2584,8 +2057,19 @@ export const createDeliveryChallan = async (req, res) => {
     const User = (await import('../models/User.js')).default;
     const Customer = (await import('../models/Customer.js')).default;
 
-    const salesman = await User.findById(salesmanId).select('fullName username email');
-    const customer = await Customer.findById(customerId).select('name customerCode category outstandingAmount state tdsSection entityType');
+    // D4/D6 (security row 10): ids must be ids, and the salesman, the customer and every item must be this company's.
+    const badLine = items.find((it) => !it || typeof it !== 'object'
+      || [it.dispatchId, it._id, it.id, it.productId].some((v) => v !== undefined && v !== null && v !== '' && !isIdStr(v)));
+    if (!isIdStr(salesmanId) || !isIdStr(customerId) || badLine) {
+      return res.status(400).json({ success: false, message: 'Invalid salesman, customer or item id' });
+    }
+    const lineItemIds = items.map((it) => it.productId).filter(Boolean);
+    if (lineItemIds.length && await Item.exists({ _id: { $in: lineItemIds }, store: { $ne: String(ownCo(req)) } })) {
+      return res.status(400).json({ success: false, message: 'An item on this challan belongs to another company' });
+    }
+
+    const salesman = await User.findOne({ _id: salesmanId, companyId: ownCo(req) }).select('fullName username email');
+    const customer = await Customer.findOne({ _id: customerId, companyId: ownCo(req) }).select('name customerCode category outstandingAmount state tdsSection entityType');
 
     console.log('👤 Salesman lookup:', { salesmanId, found: !!salesman });
     console.log('🏢 Customer lookup:', { customerId, found: !!customer });
@@ -2681,7 +2165,7 @@ export const createDeliveryChallan = async (req, res) => {
         // Reduce item stock/batch quantity
         if (item.productId && item.qtyIssued > 0) {
           try {
-            const itemToUpdate = await Item.findById(item.productId);
+            const itemToUpdate = await Item.findOne({ _id: item.productId, store: String(ownCo(req)) }); // D4: own item only
             if (itemToUpdate) {
               // Reduce stock quantity
               const previousStock = itemToUpdate.stock || itemToUpdate.qty || 0;
@@ -2751,7 +2235,7 @@ export const createDeliveryChallan = async (req, res) => {
         // Reduce item stock/batch quantity
         if (item.productId && item.qtyIssued > 0) {
           try {
-            const itemToUpdate = await Item.findById(item.productId);
+            const itemToUpdate = await Item.findOne({ _id: item.productId, store: String(ownCo(req)) }); // D4: own item only
             if (itemToUpdate) {
               // Reduce stock quantity
               const previousStock = itemToUpdate.stock || itemToUpdate.qty || 0;
@@ -2905,7 +2389,7 @@ export const createDeliveryChallan = async (req, res) => {
         }
 
         // 3. Update Customer Outstanding Amount (Net Receivable)
-        await Customer.findByIdAndUpdate(customerId, {
+        await Customer.updateOne({ _id: customerId, companyId: ownCo(req) }, { // D4: own customer only
           $inc: { outstandingAmount: netReceivable }
         });
         console.log(`✅ Updated Customer ${customer.name} outstanding by ${netReceivable}`);
@@ -2975,7 +2459,7 @@ export const generateInvoiceForDC = async (req, res) => {
 
     const { Company } = await import('../models/Company.js');
 
-    const dispatch = await Dispatch.findById(dcId)
+    const dispatch = await Dispatch.findOne({ _id: dcId, company: ownCo(req) }) // D2: own company
       .populate('productId', 'name code unit salePrice gst hsn')
       .populate('customer', 'name address1 mobile email gstin city state pin customerCode')
       .populate('salesPerson', 'fullName username')
@@ -3044,7 +2528,7 @@ export const generateInvoiceByDC = async (req, res) => {
 
     const { Company } = await import('../models/Company.js');
 
-    const dispatches = await Dispatch.find({ dcno: dcNo })
+    const dispatches = await Dispatch.find({ dcno: String(dcNo), company: ownCo(req) }) // D2: own company
       .populate('productId', 'name code unit salePrice gst hsn')
       .populate('customer', 'name address1 mobile email gstin city state pin customerCode')
       .populate('salesPerson', 'fullName username')
@@ -3058,12 +2542,12 @@ export const generateInvoiceByDC = async (req, res) => {
     const firstDispatch = dispatches[0];
 
     // ─── AUTO-CREATE FORMAL SALE RECORD ─────────────────────────────────────
-    await ensureSaleRecordForDC(dcNo, dispatches, req.user, (req.user.companyId || firstDispatch.company));
+    await ensureSaleRecordForDC(dcNo, dispatches, req.user, ownCo(req));
 
     // Override salesperson if provided
     let salesPersonName = firstDispatch.salesPerson?.fullName || firstDispatch.salesPerson?.username || '';
     if (salesPersonId) {
-      const sp = await User.findById(salesPersonId);
+      const sp = isIdStr(salesPersonId) ? await User.findOne({ _id: salesPersonId, companyId: ownCo(req) }) : null;
       if (sp) salesPersonName = sp.fullName || sp.username || salesPersonName;
     }
 
@@ -3106,17 +2590,23 @@ export const createDirectOrder = async (req, res) => {
     // Validation
     const errors = {};
 
+    // D4/D6 (security row 10): the customer, the sales person and the products must be this company's.
     if (!customerId) {
       errors.customerId = 'Customer ID is required';
-    } else {
-      const customerExists = await Customer.findById(customerId);
-      if (!customerExists) {
-        errors.customerId = 'Customer not found';
-      }
+    } else if (!isIdStr(customerId) || !(await Customer.exists({ _id: customerId, companyId: ownCo(req) }))) {
+      errors.customerId = 'Customer not found';
     }
 
     if (!salesPersonId) {
       errors.salesPersonId = 'Sales person ID is required';
+    } else if (!isIdStr(salesPersonId) || !(await User.exists({ _id: salesPersonId, companyId: ownCo(req) }))) {
+      errors.salesPersonId = 'Sales person not found';
+    }
+
+    if (Array.isArray(products)) {
+      const pids = products.map((p) => p?.productId).filter(Boolean);
+      if (pids.some((v) => !isIdStr(v))) errors.products = 'Invalid product id';
+      else if (pids.length && await Item.exists({ _id: { $in: pids }, store: { $ne: String(ownCo(req)) } })) errors.products = 'A product belongs to another company';
     }
 
     if (!orderDate) {
@@ -3331,7 +2821,7 @@ export const createDirectOrder = async (req, res) => {
         console.log(`✨ Creating new dispatch entry for product ${productName}...`);
 
         // Get product details for additional info
-        const productDetails = await Item.findById(productId).select('category unit');
+        const productDetails = await Item.findOne({ _id: productId, store: String(ownCo(req)) }).select('category unit'); // D4
 
         newDispatchData = {
           productId: productId,
@@ -3654,8 +3144,12 @@ export const getTodayOrderItems = async (req, res) => {
     console.log('📅 Today:', todayString);
     console.log('📅 Date range (UTC):', { from: todayStart, to: todayEnd });
 
-    // Find today's orders for this sales person + customer
+    if (!isIdStr(salesPersonId) || !isIdStr(customerId)) {
+      return res.status(400).json({ success: false, message: 'Invalid sales person or customer id' }); // D6
+    }
+    // Find today's orders for this sales person + customer (D4: this company's orders only)
     const orders = await Order.find({
+      companyId: ownCo(req),
       salesPerson: salesPersonId,
       customer: customerId,
       orderDate: {

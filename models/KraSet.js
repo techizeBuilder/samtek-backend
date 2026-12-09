@@ -18,6 +18,7 @@ const RoutineDutySchema = new mongoose.Schema({
   // off = it's only written on the KRA as part of the job.
   track: { type: Boolean, default: false },
   needsFile: { type: Boolean, default: false },
+  needsReview: { type: Boolean, default: false }, // feature 46: a tick waits for someone to accept it
 }, { _id: false });
 
 const KraItemSchema = new mongoose.Schema({
@@ -43,9 +44,20 @@ const KraSetSchema = new mongoose.Schema({
   note: { type: String, default: '' }, // why it changed
   savedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   savedByName: { type: String, default: '' },
+  // Feature 46 (8 Dec 2026): a change by anyone but the Company Admin waits for approval. Only 'approved' versions
+  // are in force; versions saved before this have no field and count as approved (LIVE in kraService).
+  approval: {
+    status: { type: String, enum: ['approved', 'pending', 'rejected', 'withdrawn'], default: 'approved' },
+    decidedByName: { type: String, default: '' },
+    decidedAt: { type: Date, default: null },
+    reason: { type: String, default: '' },
+  },
+  follow: { type: [mongoose.Schema.Types.ObjectId], default: undefined }, // a waiting role change: who moves back to the role on approval
 }, { timestamps: true });
 
 KraSetSchema.index({ company: 1, scope: 1, role: 1, effectiveFrom: -1, version: -1 });
 KraSetSchema.index({ company: 1, scope: 1, person: 1, effectiveFrom: -1, version: -1 });
+
+KraSetSchema.index({ company: 1, 'approval.status': 1 }); // the waiting ones
 
 export default mongoose.models.KraSet || mongoose.model('KraSet', KraSetSchema);

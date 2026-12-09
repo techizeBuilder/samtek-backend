@@ -1757,11 +1757,22 @@ export const createDocument = async (req, res) => {
       if (req.file) fs.unlinkSync(req.file.path);
       return res.status(400).json({ success: false, message: 'machineId and type are required' });
     }
+    // Security row 13 (7 Dec 2026): R1 a bad id → 400; R2 the machine is looked up within the caller's company (it was
+    // found by id alone, so another company's machine code / name could be copied onto this company's document).
+    if (!/^[0-9a-f]{24}$/i.test(String(machineId))) {
+      if (req.file) fs.unlinkSync(req.file.path);
+      return res.status(400).json({ success: false, message: 'Invalid machine id' });
+    }
+    const cid = String(req.user.companyId);
+    const machine = await Item.findOne({ _id: machineId, $or: [{ store: cid }, { companyId: req.user.companyId }] }).select('code name');
+    if (!machine) {
+      if (req.file) fs.unlinkSync(req.file.path);
+      return res.status(404).json({ success: false, message: 'Machine not found' });
+    }
     let mCode = machineCode, mName = machineName;
     if (!mCode || !mName) {
-      const machine = await Item.findById(machineId).select('code name');
-      mCode = machine?.code || '';
-      mName = machine?.name || '';
+      mCode = machine.code || '';
+      mName = machine.name || '';
     }
     const originalName = req.file ? req.file.originalname : (name || '');
     const docName = name || originalName;

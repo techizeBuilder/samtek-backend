@@ -101,6 +101,12 @@ export async function grantModuleFeatureOnce(key, stampField, grants, { companyI
   return { updated: pending.length };
 }
 
+// Feature 47 slice 2 (9 Dec 2026): the Sales Funnel page, View, to the two heads (decision H). Others by a tick.
+export const SALES_FUNNEL_GRANTS = [
+  { roles: ['Sales Head'], module: 'sales', actions: { view: true } },
+  { roles: ['Marketing Head'], module: 'marketing', actions: { view: true } },
+];
+
 // Feature 12's grant, kept here so the suite can call exactly what the server runs.
 export const ORDER_TRACKING_GRANTS = [
   { roles: ['Complaint Management Head'], module: 'complaints', actions: { view: true, add: true, edit: true, delete: true } },
@@ -218,7 +224,29 @@ export async function syncPermissionRoleOnce() {
 // Every module with that page gets a 'taskManagement' entry; so nobody loses access, each person who
 // has one of those modules saved but no entry gets it fully on, once (stamp taskMgmtGrantedAt). An
 // entry already saved (on or off) stays as it is.
-export const TASK_MODULES = ['hrms', 'production', 'packing', 'dispatches', 'sales', 'accounts', 'rnd', 'store', 'quality-control'];
+export const TASK_MODULES = ['hrms', 'production', 'packing', 'dispatches', 'sales', 'accounts', 'rnd', 'store', 'quality-control', 'complaints', 'marketing'];
+
+// Feature 46 (8 Dec 2026): Complaint and Marketing had no Task Management page. Their heads get its switch once
+// (stamp taskMgmtHeadsGrantedAt); an entry already saved stays as it is.
+const NEW_TASK_HEADS = { 'Complaint Management Head': 'complaints', 'Marketing Head': 'marketing' };
+export async function grantTaskManagementToNewHeadsOnce() {
+  const users = mongoose.connection.collection('users');
+  const pending = await users.find({ role: { $in: Object.keys(NEW_TASK_HEADS) }, taskMgmtHeadsGrantedAt: { $exists: false } }).project({ role: 1, permissions: 1 }).toArray();
+  let filled = 0;
+  for (const user of pending) {
+    const modules = [...(user.permissions?.modules || [])].map((m) => ({ ...m, features: [...(m.features || [])] }));
+    const m = modules.find((x) => String(x.name || '').toLowerCase() === NEW_TASK_HEADS[user.role]);
+    const set = { taskMgmtHeadsGrantedAt: new Date() };
+    if (m && !m.features.some((f) => f.key === 'taskManagement')) {
+      m.features.push(granted('taskManagement'));
+      set['permissions.modules'] = modules;
+      filled++;
+    }
+    await users.updateOne({ _id: user._id }, { $set: set });
+  }
+  if (filled) console.log(`[Permissions] Task Management switch given to ${filled} Complaint / Marketing head(s).`);
+  return { checked: pending.length, filled };
+}
 export async function grantTaskManagementOnce() {
   const users = mongoose.connection.collection('users');
   const pending = await users.find({ taskMgmtGrantedAt: { $exists: false } }).project({ permissions: 1 }).toArray();

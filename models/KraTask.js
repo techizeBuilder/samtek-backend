@@ -59,7 +59,7 @@ const KraTaskSchema = new mongoose.Schema({
   status: { type: String, enum: ['Assigned', 'InProgress', 'Submitted', 'Rework', 'Accepted', 'Cancelled', 'Missed'], default: 'Assigned' }, // Missed: a routine item not done by its day's end
   givenDay: { type: String, default: '' }, // 'YYYY-MM-DD' India: no daily update is due on this day
   // Slice 3: a routine item made from a KRA duty HR tracks (one per person, duty and day).
-  routine: { dutyId: { type: mongoose.Schema.Types.ObjectId, default: null }, day: { type: String, default: null }, needsFile: { type: Boolean, default: false }, redoBy: { type: String, default: null } }, // redoBy: a sent-back item is ticked again by this day
+  routine: { dutyId: { type: mongoose.Schema.Types.ObjectId, default: null }, day: { type: String, default: null }, needsFile: { type: Boolean, default: false }, needsReview: { type: Boolean, default: false }, redoBy: { type: String, default: null } }, // redoBy: a sent-back item is ticked again by this day
   doneAt: { type: Date, default: null }, // routine: ticked done (late when after dueAt)
   firstDoneAt: { type: Date, default: null }, // routine: the first tick (No delay counts this one)
   doneFile: { type: FileSchema, default: null },

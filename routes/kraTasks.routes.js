@@ -9,7 +9,7 @@ import { authenticateToken } from '../middleware/auth.js';
 import {
   TaskError, givablePeople, getSettings, saveSettings, createTasks, listTasks, getTask, startTask, toggleStep,
   submitTask, reviewTask, changeDue, editTask, cancelTask, commentTask, addMember, removeMember, setShares,
-  writeUpdate, raiseBlocker, clearBlocker, tickRoutine, sendBackRoutine, todayFor,
+  writeUpdate, raiseBlocker, clearBlocker, tickRoutine, sendBackRoutine, todayFor, myTeam,
 } from '../services/kraTasks/kraTaskService.js';
 import { taskReport, personReport } from '../services/kraTasks/kraReportService.js';
 // Feature 33 (25 Nov 2026): the Task Management switch (view / add / edit / delete); own tasks stay open.
@@ -55,6 +55,7 @@ router.get('/people', requireTaskAccess('add'), handle((req) => givablePeople(re
 router.get('/settings', handle((req) => getSettings(req.user.companyId)));
 router.put('/settings', handle((req) => saveSettings(req.user, req.body || {})));
 router.get('/today', handle((req) => todayFor(req.user))); // slice 3: My tasks → Today
+router.get('/my-team', handle((req) => myTeam(req.user))); // feature 46: how many report to me
 // Slice 4: reports (heads: their department; HR and the top admins: everyone).
 router.get('/report', requireTaskAccess('view'), handle((req) => taskReport(req.user, req.query)));
 router.get('/report/person/:id', requireTaskAccess('view'), handle((req) => personReport(req.user, req.params.id, req.query)));

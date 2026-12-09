@@ -132,7 +132,9 @@ const ticketSchema = new mongoose.Schema({
 
     // --- 8. Customer Closure & Feedback ---
     closure: {
-        customerToken: { type: String, index: true }, 
+        // Security row 15 G1 (8 Dec 2026): the code in the customer's approval link. Never loaded unless asked for,
+        // so no staff screen can be sent it. Finding a ticket BY the code still works.
+        customerToken: { type: String, index: true, select: false },
         tokenExpiresAt: { type: Date },  
         verificationEmailSent: { type: Boolean, default: false }, 
         

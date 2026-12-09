@@ -32,6 +32,9 @@ const packingSheetEdit = checkPermission('packing', 'packingSheet', 'edit');
 const packingSheetDelete = checkPermission('packing', 'packingSheet', 'delete');
 const packingHistoryView = checkPermission('packing', 'packingHistory', 'view');
 
+// Security row 9 K4 (7 Dec 2026): a sheet id that isn't an id answers 400, not 500 (after the permission check).
+const validSheetId = (req, res, next) => (/^[0-9a-f]{24}$/i.test(req.params.packingSheetId) ? next() : res.status(400).json({ success: false, message: 'Invalid packing sheet id' }));
+
 // Dashboard Routes
 // GET /api/packing/dashboard - Get dashboard statistics
 router.get('/dashboard', packingDashboardView, getDashboardStats);
@@ -51,27 +54,27 @@ router.post('/sheets', packingSheetAdd, createPackingSheet);
 router.put('/sheets', packingSheetEdit, updatePackingSheet);
 
 // GET /api/packing/sheets/:packingSheetId - Get specific packing sheet by ID
-router.get('/sheets/:packingSheetId', packingSheetView, getPackingSheetById);
+router.get('/sheets/:packingSheetId', packingSheetView, validSheetId, getPackingSheetById);
 
 // Packing Timing Control Routes
 // POST /api/packing/sheets/:packingSheetId/start - Start packing timing (punch in)
-router.post('/sheets/:packingSheetId/start', packingSheetEdit, startPackingTiming);
+router.post('/sheets/:packingSheetId/start', packingSheetEdit, validSheetId, startPackingTiming);
 
 // POST /api/packing/sheets/:packingSheetId/stop - Stop packing timing (punch out)
-router.post('/sheets/:packingSheetId/stop', packingSheetEdit, stopPackingTiming);
+router.post('/sheets/:packingSheetId/stop', packingSheetEdit, validSheetId, stopPackingTiming);
 
 // Packing Data Update Routes
 // PUT /api/packing/sheets/:packingSheetId/loss - Update packing loss (manual entry)
-router.put('/sheets/:packingSheetId/loss', packingSheetEdit, updatePackingLoss);
+router.put('/sheets/:packingSheetId/loss', packingSheetEdit, validSheetId, updatePackingLoss);
 
 // PUT /api/packing/sheets/:packingSheetId/quantities - Update item quantities in packing sheet
-router.put('/sheets/:packingSheetId/quantities', packingSheetEdit, updatePackingQuantities);
+router.put('/sheets/:packingSheetId/quantities', packingSheetEdit, validSheetId, updatePackingQuantities);
 
 // PUT /api/packing/sheets/:packingSheetId/item - Update individual item fields (packingLoss, notes, batchId, batchNo)
-router.put('/sheets/:packingSheetId/item', packingSheetEdit, updatePackingItem);
+router.put('/sheets/:packingSheetId/item', packingSheetEdit, validSheetId, updatePackingItem);
 
 // POST /api/packing/sheets/:packingSheetId/approve - Approve a completed packing sheet
-router.post('/sheets/:packingSheetId/approve', packingSheetEdit, approvePackingSheet);
+router.post('/sheets/:packingSheetId/approve', packingSheetEdit, validSheetId, approvePackingSheet);
 
 // Packing Statistics Routes
 // GET /api/packing/stats - Get packing statistics and performance metrics

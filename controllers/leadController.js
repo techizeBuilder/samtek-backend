@@ -10,6 +10,9 @@ import CallLog from '../models/CallLog.js';
 import GlobalAdminSettings from '../models/GlobalAdminSettings.js';
 import AdminSettings from '../models/AdminSettings.js';
 import notificationService from '../services/notificationService.js';
+// Feature 47 slice 1 (8 Dec 2026): lead discipline.
+import { openLeadsByOwner } from '../services/salesFunnel/dashboard.js'; // feature 47 slice 2
+import { LeadRuleError, disciplineContext, applyLeadChange, setLeadResult, resultFilter, resultOf, rejectReasons, markContact, stampAssigned, DEFAULT_DISCIPLINE, DEFAULT_INDUSTRIES } from '../services/leads/leadDiscipline.js';
 // Using global fetch (Node 18+)
 
 // Kept in sync with adminSettingsController.js's DEFAULT_LEAD_REJECT_REASONS —
@@ -36,16 +39,8 @@ const DEFAULT_LEAD_REJECT_REASONS = [
 // Same source Leads.jsx reads via GET /api/admin-settings (settings.leadRejectReasons),
 // so a lead counted/filtered here as "Disqualified" always matches what the Leads page
 // shows as disqualified (a lead whose status is one of these reject-reason labels).
-async function getDisqualifyReasons(companyId = null) {
-  const globalSettings = await GlobalAdminSettings.findOne().select('leadRejectReasons').lean();
-  const reasons = globalSettings?.leadRejectReasons?.map(r => r.label);
-  const base = (reasons && reasons.length) ? reasons : DEFAULT_LEAD_REJECT_REASONS;
-  if (!companyId) return base;
-  // Feature 45 (5 Dec 2026): the company's own reasons too (the Leads page disqualifies with them), and the
-  // default list (old leads carry it word for word), so a disqualified lead is always recognised as one.
-  const own = (await AdminSettings.findOne({ companyId }).select('leadRejectReasons').lean())?.leadRejectReasons?.map(r => r.label) || [];
-  return [...new Set([...base, ...own, ...DEFAULT_LEAD_REJECT_REASONS].filter(Boolean))];
-}
+// Feature 47: one reader for leads and the discipline rules (services/leads/leadDiscipline.js).
+const getDisqualifyReasons = (companyId = null) => rejectReasons(companyId);
 
 // Generate a unique leadCode safely (avoids E11000 duplicate key errors) —
 // reads the real highest existing code for this company instead of a plain
@@ -336,8 +331,10 @@ export const getLeads = async (req, res) => {
         query.customerType = 'Dealer';
       } else if (status === "New Leads") {
         query.status = 'New';
-      } else if (status === "Disqualified") {
-        query.status = { $in: await getDisqualifyReasons(req.user.companyId) };
+      } else if (status === "Disqualified" || status === "Lost") {
+        andConditions.push(resultFilter('Lost', await getDisqualifyReasons(req.user.companyId))); // feature 47
+      } else if (status === "Nurture") {
+        andConditions.push(resultFilter('Nurture'));
       } else {
         query.status = status;
       }
@@ -365,8 +362,9 @@ export const getLeads = async (req, res) => {
     // Feature 45 (5 Dec 2026): the open-work tabs don't show disqualified leads (with the old system's 12,695 they
     // would be mostly dead leads). They stay in the Disqualified tab; a search still finds any lead.
     const OPEN_TABS = ['All Active Leads', 'Unassigned Leads', "Today's Follow-up", 'Pending Follow-up', 'Upcoming Follow-up'];
+    // Feature 47: "open" is the lead's result (Open), so Lost, Nurture and Won leads stay out of these tabs.
     if ((!status || OPEN_TABS.includes(status)) && query.status === undefined && !String(search || '').trim()) {
-      query.status = { $nin: await getDisqualifyReasons(req.user.companyId) };
+      andConditions.push(resultFilter('Open', await getDisqualifyReasons(req.user.companyId)));
     }
 
     // Date range filters — "Enquiry Date" in the UI maps to the Lead
@@ -550,13 +548,15 @@ export const getLeadDashboardStats = async (req, res) => {
 
     const disqualifyReasons = await getDisqualifyReasons(req.user.companyId);
     // Feature 45 (5 Dec 2026): like the tabs, the active and follow-up cards leave disqualified leads out.
-    const active = { ...query, status: { $nin: disqualifyReasons } };
+    // Feature 47: by the lead's result (Open); Lost and Nurture have their own counts.
+    const withResult = (r) => ({ ...query, $and: [...(query.$and || []), resultFilter(r, disqualifyReasons)] });
+    const active = withResult('Open');
 
     // 5 Dec 2026: also every Leads-page tab's count (the tab bar shows them), each with its tab's own rule.
     const [total, won, disqualified, todayFollowUp, pendingFollowUp, upcomingFollowUp, unassigned, newLeads, observer, customer, dealer] = await Promise.all([
       Lead.countDocuments(active),
       Lead.countDocuments({ ...query, status: 'Won' }),
-      Lead.countDocuments({ ...query, status: { $in: disqualifyReasons } }),
+      Lead.countDocuments(withResult('Lost')),
       Lead.countDocuments({ ...active, nextFollowUpDate: { $gte: today, $lt: tomorrow } }),
       Lead.countDocuments({ ...active, nextFollowUpDate: { $lt: today } }),
       Lead.countDocuments({ ...active, nextFollowUpDate: { $gte: tomorrow } }),
@@ -566,10 +566,11 @@ export const getLeadDashboardStats = async (req, res) => {
       Lead.countDocuments({ ...query, customerType: 'Customer' }),
       Lead.countDocuments({ ...query, customerType: 'Dealer' }),
     ]);
+    const nurture = await Lead.countDocuments(withResult('Nurture'));
 
     res.json({
       success: true,
-      stats: { total, won, disqualified, todayFollowUp, pendingFollowUp, upcomingFollowUp, unassigned, newLeads, observer, customer, dealer },
+      stats: { total, won, disqualified, lost: disqualified, nurture, todayFollowUp, pendingFollowUp, upcomingFollowUp, unassigned, newLeads, observer, customer, dealer },
     });
   } catch (error) {
     console.error('Error fetching lead dashboard stats:', error);
@@ -642,12 +643,24 @@ export const getLeadQuotationHistoryItem = async (req, res) => {
 };
 
 // Update lead
+// Feature 47 (8 Dec 2026): what a screen may change on a lead. Before, the whole body was copied onto the lead, so
+// a request could also set its company, code, payment check, documents or history.
+const LEAD_EDITABLE = [
+  'companyName', 'country', 'contactPerson', 'designation', 'mobile', 'alternateMobile', 'phone', 'alternatePhone',
+  'email', 'alternateEmail', 'address', 'state', 'city', 'pincode', 'customerType', 'gstNumber', 'pan', 'iec', 'tan',
+  'cin', 'website', 'profile', 'reference', 'productRequired', 'describeRequirements', 'industry', 'capacity', 'budget',
+  'purchaseTimeline', 'source', 'assignedTo', 'assignReason', 'observer', 'status', 'stage', 'nextFollowUpDate', 'notes',
+  'contacts', 'closureDate', 'dealValue', 'leadDate', 'qualification', 'quotationItems', 'quotationCharges',
+];
+const pickEditable = (body = {}) => Object.fromEntries(LEAD_EDITABLE.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+const ruleError = (res, e) => res.status(e.status).json({ success: false, message: e.message });
+
 export const updateLead = async (req, res) => {
   try {
     const lead = await Lead.findById(req.params.id);
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
 
-    const updates = req.body;
+    const updates = pickEditable(req.body);
 
     // Deal Won requires Accounts-verified payment (full or partial) — same rule as markLeadAsWon
     const wantsWon = (updates.status === 'Won' && lead.status !== 'Won') ||
@@ -687,6 +700,12 @@ export const updateLead = async (req, res) => {
     // Check if lead is being assigned to a new person
     const isNewAssignment = updates.assignedTo && String(updates.assignedTo) !== String(lead.assignedTo);
 
+    // Feature 47: result, owner, stage, follow-up date and qualification follow the discipline rules.
+    try {
+      await applyLeadChange(lead, updates, req.user, await disciplineContext(lead.companyId));
+    } catch (e) { if (e instanceof LeadRuleError) return ruleError(res, e); throw e; }
+    if (updates.status === 'Won' && lead.status !== 'Won') lead.result = 'Won';
+
     Object.assign(lead, updates);
     await lead.save();
 
@@ -695,7 +714,7 @@ export const updateLead = async (req, res) => {
       try {
         await notificationService.triggerSalesNotification({
           action: 'lead_assigned',
-          orderData: { _id: lead._id, leadCode: lead.leadCode, assignedTo: updates.assignedTo },
+          orderData: { _id: lead._id, leadCode: lead.leadCode, assignedTo: lead.assignedTo },
           targetCompanyId: req.user.companyId,
         });
       } catch (e) { console.error('Lead assign notification error:', e); }
@@ -706,6 +725,115 @@ export const updateLead = async (req, res) => {
   } catch (error) {
     console.error('Error updating lead:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+};
+
+// ── Feature 47 slice 1 (8 Dec 2026): Mark as Lost / Nurture / Reopen, the rules' settings, the team panel ──
+export const setLeadResultHandler = async (req, res) => {
+  try {
+    const lead = await Lead.findById(req.params.id);
+    if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
+    try {
+      await setLeadResult(lead, req.body || {}, req.user, await disciplineContext(lead.companyId));
+    } catch (e) { if (e instanceof LeadRuleError) return ruleError(res, e); throw e; }
+    await lead.save();
+    res.json({ success: true, lead });
+  } catch (error) {
+    console.error('Error setting lead result:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+const DISCIPLINE_EDITORS = ['Company Admin', 'Super Admin', 'Superadmin'];
+/** Feature 47 slice 2: product groups as saved, or null when not acceptable. Keywords: plain text, lower case. */
+function cleanProductGroups(list) {
+  if (!Array.isArray(list) || !list.length || list.length > 30) return null;
+  const out = [];
+  for (const g of list) {
+    const name = String(g?.name ?? '').trim();
+    const raw = Array.isArray(g?.keywords) ? g.keywords : String(g?.keywords ?? '').split(',');
+    const keywords = [...new Set(raw.map((k) => String(k ?? '').trim().toLowerCase()).filter(Boolean))];
+    if (!name || name.length > 40 || !keywords.length || keywords.length > 20 || keywords.some((k) => k.length > 40)) return null;
+    if (out.some((o) => o.name.toLowerCase() === name.toLowerCase()) || name.toLowerCase() === 'other') return null;
+    out.push({ name, keywords });
+  }
+  return out;
+}
+export const getLeadDiscipline = async (req, res) => {
+  try {
+    const { settings, reasons, stages } = await disciplineContext(req.user.companyId);
+    res.json({ success: true, settings, reasons, stages, canEdit: DISCIPLINE_EDITORS.includes(req.user.role) });
+  } catch (error) { res.status(500).json({ success: false, message: 'Server error' }); }
+};
+export const saveLeadDiscipline = async (req, res) => {
+  try {
+    if (!DISCIPLINE_EDITORS.includes(req.user.role)) return res.status(403).json({ success: false, message: 'Only the Company Admin changes these.' });
+    const b = req.body || {};
+    const num = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+    const time = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)) ? String(v) : null);
+    const set = {
+      firstContactHours: num(b.firstContactHours, 1, 72), staleDays: num(b.staleDays, 1, 90),
+      officeStart: time(b.officeStart), officeEnd: time(b.officeEnd), qualifiedStage: String(b.qualifiedStage || '').trim().slice(0, 80),
+    };
+    if (Object.values(set).some((v) => v === null || v === '')) return res.status(400).json({ success: false, message: 'First contact 1–72 hours, stale 1–90 days, office hours like 09:30, and a stage.' });
+    if (set.officeStart >= set.officeEnd) return res.status(400).json({ success: false, message: 'The office day must start before it ends.' });
+    const industries = Array.isArray(b.industries) ? [...new Set(b.industries.map((x) => String(x || '').trim()).filter(Boolean).map((x) => x.slice(0, 60)))].slice(0, 40) : undefined;
+    const $set = Object.fromEntries(Object.entries(set).map(([k, v]) => [`leadDiscipline.${k}`, v]));
+    if (industries) $set['leadDiscipline.industries'] = industries;
+    // Feature 47 slice 2 (9 Dec 2026): the funnel's contact / quotation stages ('' = found by name) and product groups
+    // (null = back to the defaults). Left out of the body = unchanged.
+    const { stages } = await disciplineContext(req.user.companyId);
+    for (const k of ['contactStage', 'quotationStage']) {
+      if (b[k] === undefined) continue;
+      const v = String(b[k] ?? '').trim();
+      if (v && !stages.includes(v)) return res.status(400).json({ success: false, message: "Pick one of the company's lead stages." });
+      $set[`leadDiscipline.${k}`] = v;
+    }
+    const $unset = {};
+    if (b.productGroups === null) $unset['leadDiscipline.productGroups'] = '';
+    else if (b.productGroups !== undefined) {
+      const groups = cleanProductGroups(b.productGroups);
+      if (!groups) return res.status(400).json({ success: false, message: 'Product groups: up to 30, each with a name (40 letters) and 1–20 keywords (40 letters each), names not repeated.' });
+      $set['leadDiscipline.productGroups'] = groups;
+    }
+    await AdminSettings.updateOne({ companyId: req.user.companyId }, Object.keys($unset).length ? { $set, $unset } : { $set }, { upsert: true });
+    const ctx = await disciplineContext(req.user.companyId);
+    res.json({ success: true, settings: ctx.settings });
+  } catch (error) {
+    console.error('Error saving lead discipline:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+const TEAM_VIEWERS = ['Sales Head', 'Manager', 'Company Admin', 'Super Admin', 'Superadmin'];
+/** Per salesperson: open leads, overdue, no follow-up date, not yet contacted, this month's average response. */
+export const getTeamFollowups = async (req, res) => {
+  try {
+    if (!TEAM_VIEWERS.includes(req.user.role)) return res.status(403).json({ success: false, message: 'Only the Sales Head sees the team panel.' });
+    const C = new mongoose.Types.ObjectId(String(req.user.companyId));
+    const reasons = await getDisqualifyReasons(req.user.companyId);
+    const monthStart = new Date(`${new Date(Date.now() + 19800000).toISOString().slice(0, 7)}-01T00:00:00+05:30`);
+    // Feature 47 slice 2: the open-lead figures are shared with the Sales Funnel dashboard (openLeadsByOwner).
+    const [allOpen, month] = await Promise.all([
+      openLeadsByOwner(C, reasons),
+      Lead.aggregate([
+        { $match: { companyId: C, firstContactAt: { $gte: monthStart }, responseMinutes: { $ne: null } } },
+        { $group: { _id: '$assignedTo', avg: { $avg: '$responseMinutes' }, n: { $sum: 1 } } },
+      ]),
+    ]);
+    const open = allOpen.filter((r) => r._id);
+    const ids = [...new Set([...open, ...month].map((r) => String(r._id)))];
+    const users = await User.find({ _id: { $in: ids }, companyId: req.user.companyId }).select('fullName username').lean();
+    const name = new Map(users.map((u) => [String(u._id), u.fullName || u.username]));
+    const avg = new Map(month.map((m) => [String(m._id), { avg: Math.round(m.avg), n: m.n }]));
+    const rows = ids.filter((id) => name.has(id)).map((id) => {
+      const o = open.find((r) => String(r._id) === id) || {};
+      return { person: id, name: name.get(id), open: o.open || 0, overdue: o.overdue || 0, noDate: o.noDate || 0, notContacted: o.notContacted || 0, avgResponseMinutes: avg.get(id)?.avg ?? null, contactedThisMonth: avg.get(id)?.n || 0 };
+    }).sort((a, b) => b.overdue - a.overdue || a.name.localeCompare(b.name));
+    res.json({ success: true, rows });
+  } catch (error) {
+    console.error('Error building team follow-ups:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
@@ -929,6 +1057,7 @@ export const markLeadAsWon = async (req, res) => {
     await newOrder.save();
 
     lead.status = 'Won';
+    lead.result = 'Won'; lead.resultAt = new Date(); lead.lostReason = ''; lead.nurtureUntil = null; // feature 47
     lead.history.push({
       action: 'Deal Won',
       notes: `Lead converted to customer and order created (${orderCode}). Advanced payment: ₹${lead.advancedPaymentAmount || 0}`,
@@ -2016,6 +2145,12 @@ export const clickToCall = async (req, res) => {
         source: 'IVR'
       });
 
+      // Feature 47: a call to an open lead's number by its owner counts as contact.
+      const digits = String(customerNumber).replace(/\D/g, '').slice(-10);
+      if (digits.length === 10) {
+        const called = await Lead.findOne({ companyId: req.user.companyId, assignedTo: req.user._id, mobile: new RegExp(`${digits}$`) }).select('_id').lean();
+        if (called) await markContact(called._id, req.user);
+      }
       return res.json({ success: true, message: 'Call initiated! Your phone will ring first, then connect to customer.', callId: acefoneRes.call_id });
     } else {
       return res.status(400).json({ success: false, message: acefoneRes.message || acefoneRes.error || 'Acefone call failed', raw: acefoneRes });

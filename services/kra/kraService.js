@@ -8,6 +8,7 @@ import KraSet from '../../models/KraSet.js';
 import User from '../../models/User.js';
 import { ROLE_DEPARTMENTS, departmentNameForRole, companyDepartments, departmentOf } from '../departmentSeedService.js';
 import { userHasPermission } from '../../middleware/permissions.js';
+import notificationService from '../notificationService.js';
 
 export class KraError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -38,17 +39,24 @@ const isHeadRole = (role) => /Head$/.test(String(role || '')) && !!departmentNam
 /** HR / the Company Admin, or the head of the person's department (view only), or the person. */
 async function mayViewPerson(user, person) {
   if (canViewKra(user) || String(user._id) === String(person._id)) return true;
+  // Feature 46: the reporting manager (they give and review that person's tasks, which sit under the KRA).
+  if (String(person.reportingManager || '') === String(user._id)) return true;
   if (!isHeadRole(user.role)) return false;
   const dept = departmentOf(person, await companyDepartments(user.companyId));
   return !!dept && dept.name.toLowerCase() === String(departmentNameForRole(user.role)).toLowerCase();
 }
 
 // ── Reading versions ──
-const latestQ = (q, date) => KraSet.findOne({ ...q, effectiveFrom: { $lte: date } }).sort({ effectiveFrom: -1, version: -1 }).lean();
-const upcomingQ = (q, date) => KraSet.findOne({ ...q, effectiveFrom: { $gt: date } }).sort({ effectiveFrom: 1, version: -1 }).lean();
+// Feature 46: what is in force = approved only. Every read that decides someone's KRA uses this.
+const LIVE = { 'approval.status': { $nin: ['pending', 'rejected', 'withdrawn'] } };
+const isLive = (s) => !['pending', 'rejected', 'withdrawn'].includes(s?.approval?.status);
+const statusOf = (s) => s?.approval?.status || 'approved';
+const latestQ = (q, date) => KraSet.findOne({ ...q, ...LIVE, effectiveFrom: { $lte: date } }).sort({ effectiveFrom: -1, version: -1 }).lean();
+const upcomingQ = (q, date) => KraSet.findOne({ ...q, ...LIVE, effectiveFrom: { $gt: date } }).sort({ effectiveFrom: 1, version: -1 }).lean();
+const pendingQ = (q) => KraSet.findOne({ ...q, 'approval.status': 'pending' }).lean();
 /** The items in force on a date: a temporary item whose end has passed is left out. */
 const activeItems = (set, date) => (set?.items || []).filter((i) => !i.endsOn || i.endsOn >= date);
-const summary = (s) => (s ? { _id: s._id, version: s.version, effectiveFrom: s.effectiveFrom, followsRole: !!s.followsRole, items: (s.items || []).length, note: s.note, savedByName: s.savedByName, savedAt: s.createdAt } : null);
+const summary = (s) => (s ? { _id: s._id, version: s.version, effectiveFrom: s.effectiveFrom, followsRole: !!s.followsRole, items: (s.items || []).length, note: s.note, savedByName: s.savedByName, savedAt: s.createdAt, status: statusOf(s), reason: s.approval?.reason || '' } : null);
 
 /**
  * The KRA a person has on a date (default today): { source: 'own' | 'role', set, items } or null.
@@ -72,7 +80,7 @@ export async function kraOfMany(companyId, people, date = todayIndia()) {
   const ids = people.map((p) => oid(p._id));
   const roles = [...new Set(people.map((p) => p.role).filter(Boolean))];
   const latest = (match, key) => KraSet.aggregate([
-    { $match: { company: C, effectiveFrom: { $lte: date }, ...match } },
+    { $match: { company: C, effectiveFrom: { $lte: date }, ...LIVE, ...match } },
     { $sort: { effectiveFrom: -1, version: -1 } },
     { $group: { _id: key, doc: { $first: '$$ROOT' } } },
   ]);
@@ -109,8 +117,8 @@ export async function rolesOverview(companyId) {
   const C = oid(companyId);
   const [byRole, roleSets, ownSets] = await Promise.all([
     User.aggregate([{ $match: { companyId: companyMatch(companyId), isActive: { $ne: false } } }, { $group: { _id: '$role', n: { $sum: 1 } } }]),
-    KraSet.find({ company: C, scope: 'role' }).select('role version effectiveFrom items.itemId items.builtIn').sort({ effectiveFrom: -1, version: -1 }).lean(),
-    KraSet.find({ company: C, scope: 'person', effectiveFrom: { $lte: today } }).select('person followsRole effectiveFrom version').sort({ effectiveFrom: -1, version: -1 }).lean(),
+    KraSet.find({ company: C, scope: 'role', ...LIVE }).select('role version effectiveFrom items.itemId items.builtIn').sort({ effectiveFrom: -1, version: -1 }).lean(),
+    KraSet.find({ company: C, scope: 'person', effectiveFrom: { $lte: today }, ...LIVE }).select('person followsRole effectiveFrom version').sort({ effectiveFrom: -1, version: -1 }).lean(),
   ]);
   // A person's latest own version in force: own KRA unless it follows the role.
   const seen = new Set(), ownPeople = [];
@@ -149,9 +157,9 @@ export async function roleKra(companyId, role, { page = 1, search = '', limit = 
   const today = todayIndia();
   const C = oid(companyId);
   const q = { company: C, scope: 'role', role };
-  const [current, upcoming, history] = await Promise.all([
-    latestQ(q, today), upcomingQ(q, today),
-    KraSet.find(q).select('version effectiveFrom note savedByName createdAt items.itemId').sort({ effectiveFrom: -1, version: -1 }).limit(50).lean(),
+  const [current, upcoming, pending, history] = await Promise.all([
+    latestQ(q, today), upcomingQ(q, today), pendingQ(q),
+    KraSet.find(q).select('approval version effectiveFrom note savedByName createdAt items.itemId').sort({ effectiveFrom: -1, version: -1 }).limit(50).lean(),
   ]);
   const lim = Math.min(50, Math.max(1, parseInt(limit, 10) || 20));
   const pg = Math.max(1, parseInt(page, 10) || 1);
@@ -164,8 +172,8 @@ export async function roleKra(companyId, role, { page = 1, search = '', limit = 
   ]);
   const own = await ownNow(companyId, allInRole.map((u) => u._id), today);
   return {
-    role, today, current, upcoming, stepWorkAllowed: stepWorkAllowed(role),
-    history: history.map((h) => ({ _id: h._id, version: h.version, effectiveFrom: h.effectiveFrom, note: h.note, savedByName: h.savedByName, savedAt: h.createdAt, items: h.items.length })),
+    role, today, current, upcoming, pending, stepWorkAllowed: stepWorkAllowed(role),
+    history: history.map((h) => ({ status: statusOf(h), reason: h.approval?.reason || '', _id: h._id, version: h.version, effectiveFrom: h.effectiveFrom, note: h.note, savedByName: h.savedByName, savedAt: h.createdAt, items: h.items.length })),
     people: people.map((u) => ({ _id: u._id, name: u.fullName || u.username, employeeId: u.employeeId || '', ownKra: own.has(String(u._id)) })),
     total, page: pg, limit: lim,
     // Everyone in the role with their own KRA (few), for "keep theirs / follow the role" on save.
@@ -176,7 +184,7 @@ export async function roleKra(companyId, role, { page = 1, search = '', limit = 
 /** The people (of a list) whose own KRA is in force today (not "follows the role"). */
 async function ownNow(companyId, ids, today) {
   if (!ids.length) return new Set();
-  const sets = await KraSet.find({ company: oid(companyId), scope: 'person', person: { $in: ids }, effectiveFrom: { $lte: today } })
+  const sets = await KraSet.find({ company: oid(companyId), scope: 'person', person: { $in: ids }, effectiveFrom: { $lte: today }, ...LIVE })
     .select('person followsRole effectiveFrom version').sort({ effectiveFrom: -1, version: -1 }).lean();
   const seen = new Set(), out = new Set();
   for (const s of sets) { const k = String(s.person); if (seen.has(k)) continue; seen.add(k); if (!s.followsRole) out.add(k); }
@@ -218,7 +226,7 @@ function cleanItems(items, effectiveFrom, knownIds) {
       const dueTime = String(d?.dueTime || '18:00');
       if (!TIME_RE.test(dueTime)) throw new KraError(400, `${where}: the due time must look like 18:00.`);
       const dutyId = d?.dutyId && knownIds.has(String(d.dutyId)) ? oid(d.dutyId) : new mongoose.Types.ObjectId();
-      return { dutyId, title: title.slice(0, 120), frequency: d.frequency, weekday, monthDay, dueTime, track: !!d.track, needsFile: !!d.needsFile };
+      return { dutyId, title: title.slice(0, 120), frequency: d.frequency, weekday, monthDay, dueTime, track: !!d.track, needsFile: !!d.needsFile, needsReview: !!d.needsReview };
     });
     const itemId = raw?.itemId && knownIds.has(String(raw.itemId)) ? oid(raw.itemId) : new mongoose.Types.ObjectId();
     return {
@@ -273,10 +281,10 @@ export const stepWorkAllowed = (role) => departmentNameForRole(role) === 'Produc
 const shapeOf = (items = []) => JSON.stringify(items.map((i) => ({
   builtIn: i.builtIn || null, name: i.name, weight: Number(i.weight), endsOn: i.endsOn || null,
   description: i.description || '', kpi: i.kpi || '',
-  routine: (i.routine || []).map((d) => ({ title: d.title, frequency: d.frequency, weekday: d.weekday ?? null, monthDay: d.monthDay ?? null, dueTime: d.dueTime, track: !!d.track, needsFile: !!d.needsFile })),
+  routine: (i.routine || []).map((d) => ({ title: d.title, frequency: d.frequency, weekday: d.weekday ?? null, monthDay: d.monthDay ?? null, dueTime: d.dueTime, track: !!d.track, needsFile: !!d.needsFile, needsReview: !!d.needsReview })),
 })));
 async function refuseNoChange(query, items, effectiveFrom) {
-  const latest = await KraSet.findOne(query).sort({ version: -1 }).select('version items effectiveFrom followsRole').lean();
+  const latest = await KraSet.findOne({ ...query, ...LIVE }).sort({ version: -1 }).select('version items effectiveFrom followsRole').lean();
   if (latest && !latest.followsRole && latest.effectiveFrom === effectiveFrom && shapeOf(latest.items) === shapeOf(items)) {
     throw new KraError(400, `Nothing changed: this is the same as version ${latest.version}.`);
   }
@@ -291,51 +299,86 @@ function refuseStepWork(role, items) {
   }
 }
 
+// ── Feature 46: approval by the Company Admin ──
+const APPROVERS = ['Company Admin', 'Super Admin', 'Superadmin'];
+export const canApproveKra = (user) => APPROVERS.includes(user?.role);
+const bell = (userId, companyId, title, message, link) => notificationService.createNotification({
+  title, message, type: 'hrms', icon: 'clipboard', priority: 'medium', targetUserId: userId, targetCompanyId: companyId, data: { link },
+}).catch((e) => console.error('[Kra] notify failed:', e.message));
+/** One waiting change per role or person. */
+async function refuseSecondPending(user, target) {
+  if (canApproveKra(user)) return;
+  if (await pendingQ(target)) throw new KraError(400, 'A change is already waiting for approval: withdraw it first.');
+}
+/** The Company Admin's own save makes an older waiting change pointless. */
+const dropPending = (target, byName) => KraSet.updateMany({ ...target, 'approval.status': 'pending' },
+  { $set: { 'approval.status': 'rejected', 'approval.decidedByName': byName, 'approval.decidedAt': new Date(), 'approval.reason': "Replaced by the Company Admin's own change" } });
+async function tellApprovers(user, what, byName) {
+  const admins = await User.find({ companyId: companyMatch(user.companyId), role: 'Company Admin', isActive: { $ne: false } }).select('_id').lean();
+  for (const a of admins) await bell(a._id, user.companyId, `KRA waiting for approval — ${what}`, `${byName} changed the ${what} KRA. It applies once you approve it.`, '/hrms/CompanyAdmin/kra');
+}
+/** The people in the role who should follow the role's KRA from this date. */
+async function followRole(companyId, role, personIds, { effectiveFrom, version, savedBy, savedByName }) {
+  const C = oid(companyId);
+  let n = 0;
+  for (const id of personIds) {
+    const person = await User.findOne({ _id: id, companyId: companyMatch(companyId), role }).select('_id').lean();
+    if (!person) continue;
+    await KraSet.create({
+      company: C, scope: 'person', person: person._id, version: await nextVersion({ company: C, scope: 'person', person: person._id }),
+      effectiveFrom, followsRole: true, items: [], note: `Follows the ${role} KRA (v${version})`, savedBy, savedByName,
+    });
+    n++;
+  }
+  return n;
+}
+
 export async function saveRoleKra(user, role, body = {}) {
   const r = await knownRole(user.companyId, role);
   const effectiveFrom = checkDate(body.effectiveFrom);
   const items = cleanItems(body.items, effectiveFrom, await knownIdsFor(user.companyId, { role: r }));
   refuseStepWork(r, items);
   const C = oid(user.companyId);
+  await refuseSecondPending(user, { company: C, scope: 'role', role: r });
   // The first version needs no reason; every change after it does, and must change something.
   const latest = await refuseNoChange({ company: C, scope: 'role', role: r }, items, effectiveFrom);
   if (latest) needReason(body.note);
   const by = await whoIs(user);
+  const pending = !canApproveKra(user);
+  const follow = (Array.isArray(body.people) ? body.people : []).filter((p) => p?.action === 'follow' && mongoose.isValidObjectId(p.person)).map((p) => p.person);
+  if (!pending) await dropPending({ company: C, scope: 'role', role: r }, by);
   const doc = await KraSet.create({
     company: C, scope: 'role', role: r, version: await nextVersion({ company: C, scope: 'role', role: r }),
     effectiveFrom, items, note: String(body.note || '').trim().slice(0, 300), savedBy: user._id, savedByName: by,
+    ...(pending ? { approval: { status: 'pending' }, follow } : {}),
   });
-  const follow = (Array.isArray(body.people) ? body.people : []).filter((p) => p?.action === 'follow' && mongoose.isValidObjectId(p.person));
-  let followed = 0;
-  for (const p of follow) {
-    const person = await User.findOne({ _id: p.person, companyId: companyMatch(user.companyId), role: r }).select('_id').lean();
-    if (!person) continue;
-    await KraSet.create({
-      company: C, scope: 'person', person: person._id, version: await nextVersion({ company: C, scope: 'person', person: person._id }),
-      effectiveFrom, followsRole: true, items: [], note: `Follows the ${r} KRA (v${doc.version})`, savedBy: user._id, savedByName: by,
-    });
-    followed++;
+  if (pending) {
+    await tellApprovers(user, r, by);
+    return { set: doc, followed: 0, pending: true };
   }
-  return { set: doc, followed };
+  const followed = await followRole(user.companyId, r, follow, { effectiveFrom, version: doc.version, savedBy: user._id, savedByName: by });
+  return { set: doc, followed, pending: false };
 }
 
 /** One person's KRA: in force now (and from where), the next change, their own history and their role's. */
 export async function personKra(user, personId) {
   if (!mongoose.isValidObjectId(personId)) throw new KraError(404, 'Person not found');
-  const p = await User.findOne({ _id: personId, companyId: companyMatch(user.companyId) }).select('fullName username role departmentId employeeId').lean();
+  const p = await User.findOne({ _id: personId, companyId: companyMatch(user.companyId) }).select('fullName username role departmentId employeeId reportingManager').lean();
   if (!p) throw new KraError(404, 'Person not found');
   if (!(await mayViewPerson(user, p))) throw new KraError(403, "You can't see this person's KRA.");
   const today = todayIndia();
   const C = oid(user.companyId);
-  const [now, upcoming, own, roleHistory] = await Promise.all([
+  const [now, upcoming, own, roleHistory, pending] = await Promise.all([
     kraOf(user.companyId, p, today), upcomingFor(user.companyId, p, today),
     KraSet.find({ company: C, scope: 'person', person: p._id }).sort({ effectiveFrom: -1, version: -1 }).limit(50).lean(),
-    p.role ? KraSet.find({ company: C, scope: 'role', role: p.role }).select('version effectiveFrom note savedByName createdAt items.itemId').sort({ effectiveFrom: -1, version: -1 }).limit(50).lean() : [],
+    p.role ? KraSet.find({ company: C, scope: 'role', role: p.role, ...LIVE }).select('version effectiveFrom note savedByName createdAt items.itemId').sort({ effectiveFrom: -1, version: -1 }).limit(50).lean() : [],
+    pendingQ({ company: C, scope: 'person', person: p._id }),
   ]);
   return {
     person: { _id: p._id, name: p.fullName || p.username, role: p.role, employeeId: p.employeeId || '' },
     today, now, upcoming,
-    ownHistory: own.map(summary),
+    pending: canViewKra(user) ? pending : null, // a waiting change is HR's and the Company Admin's business
+    ownHistory: own.filter((s) => canViewKra(user) || isLive(s)).map(summary),
     roleHistory: roleHistory.map((h) => ({ _id: h._id, version: h.version, effectiveFrom: h.effectiveFrom, note: h.note, savedByName: h.savedByName, savedAt: h.createdAt, items: h.items.length })),
     canEdit: canEditKra(user),
     stepWorkAllowed: stepWorkAllowed(p.role),
@@ -345,14 +388,23 @@ export async function personKra(user, personId) {
 /** HR gives a person their own KRA (a new version), or puts them back on their role's: { followsRole: true }. */
 export async function savePersonKra(user, personId, body = {}) {
   if (!mongoose.isValidObjectId(personId)) throw new KraError(404, 'Person not found');
-  const p = await User.findOne({ _id: personId, companyId: companyMatch(user.companyId) }).select('role').lean();
+  const p = await User.findOne({ _id: personId, companyId: companyMatch(user.companyId) }).select('role fullName username').lean();
   if (!p) throw new KraError(404, 'Person not found');
   const effectiveFrom = checkDate(body.effectiveFrom);
   const C = oid(user.companyId);
-  const base = { company: C, scope: 'person', person: p._id, version: await nextVersion({ company: C, scope: 'person', person: p._id }), effectiveFrom, note: String(body.note || '').trim().slice(0, 300), savedBy: user._id, savedByName: await whoIs(user) };
+  const target = { company: C, scope: 'person', person: p._id };
+  await refuseSecondPending(user, target);
+  const pending = !canApproveKra(user);
+  const base = { ...target, version: await nextVersion(target), effectiveFrom, note: String(body.note || '').trim().slice(0, 300), savedBy: user._id, savedByName: await whoIs(user), ...(pending ? { approval: { status: 'pending' } } : {}) };
+  const create = async (data) => {
+    if (!pending) await dropPending(target, base.savedByName);
+    const doc = await KraSet.create(data);
+    if (pending) await tellApprovers(user, p.fullName || p.username, base.savedByName);
+    return doc;
+  };
   if (body.followsRole) {
     if (!p.role) throw new KraError(400, 'This person has no role to follow.');
-    return KraSet.create({ ...base, followsRole: true, items: [] });
+    return create({ ...base, followsRole: true, items: [] });
   }
   // Their own copy keeps the role's item ids, so tasks stay linked whichever set they're on.
   const items = cleanItems(body.items, effectiveFrom, await knownIdsFor(user.companyId, { role: p.role, person: p._id }));
@@ -360,7 +412,7 @@ export async function savePersonKra(user, personId, body = {}) {
   // A person's own KRA is always a change from what they had: it needs a reason and a difference.
   needReason(body.note);
   await refuseNoChange({ company: C, scope: 'person', person: p._id }, items, effectiveFrom);
-  return KraSet.create({ ...base, items });
+  return create({ ...base, items });
 }
 
 /** The logged-in person's own KRA (My tasks). */
@@ -372,14 +424,81 @@ export async function myKra(user) {
   return { today, now, upcoming };
 }
 
+/** Waiting changes, each with what is in force now beside it. Bounded to what is waiting. */
+export async function pendingKras(user) {
+  const sets = await KraSet.find({ company: oid(user.companyId), 'approval.status': 'pending' }).sort({ createdAt: 1 }).limit(100).lean();
+  if (!sets.length) return { items: [], canApprove: canApproveKra(user) };
+  const people = await User.find({ _id: { $in: sets.filter((s) => s.scope === 'person').map((s) => s.person) } }).select('fullName username role').lean();
+  const byId = new Map(people.map((p) => [String(p._id), p]));
+  // What each has now: a person's own or their role's; a role's current set (asked for as a stand-in person of it).
+  const asked = sets.map((s) => (s.scope === 'person' ? { _id: s.person, role: byId.get(String(s.person))?.role } : { _id: s._id, role: s.role }));
+  const now = await kraOfMany(user.companyId, asked, todayIndia());
+  return {
+    canApprove: canApproveKra(user),
+    items: sets.map((s, i) => ({
+      _id: s._id, scope: s.scope, role: s.scope === 'role' ? s.role : byId.get(String(s.person))?.role || '', person: s.person,
+      personName: s.scope === 'person' ? byId.get(String(s.person))?.fullName || byId.get(String(s.person))?.username || '' : '',
+      effectiveFrom: s.effectiveFrom, note: s.note, savedByName: s.savedByName, savedAt: s.createdAt, followsRole: !!s.followsRole,
+      items: s.items, current: now.get(String(asked[i]._id))?.items || [], followCount: s.follow?.length || 0,
+    })),
+  };
+}
+
+async function loadPending(user, setId) {
+  if (!mongoose.isValidObjectId(setId)) throw new KraError(404, 'Not found');
+  const s = await KraSet.findOne({ _id: setId, company: oid(user.companyId) }).lean();
+  if (!s) throw new KraError(404, 'Not found');
+  if (statusOf(s) !== 'pending') throw new KraError(400, 'It is not waiting for approval.');
+  return s;
+}
+const decide = async (s, set) => {
+  const res = await KraSet.updateOne({ _id: s._id, 'approval.status': 'pending' }, { $set: set });
+  if (!res.modifiedCount) throw new KraError(400, 'It is not waiting for approval.');
+};
+const nameOfTarget = async (s) => (s.scope === 'role' ? s.role : (await User.findById(s.person).select('fullName username').lean())?.fullName || 'a person');
+
+/** The Company Admin approves: it applies from its date, or from today if that has passed (never backwards). */
+export async function approveKra(user, setId) {
+  const s = await loadPending(user, setId);
+  const by = await whoIs(user);
+  const effectiveFrom = s.effectiveFrom > todayIndia() ? s.effectiveFrom : todayIndia();
+  const target = s.scope === 'role' ? { company: s.company, scope: 'role', role: s.role } : { company: s.company, scope: 'person', person: s.person };
+  // It keeps its number, unless something newer was written for this target while it waited (then it must win).
+  const newer = await KraSet.findOne({ ...target, _id: { $ne: s._id }, version: { $gte: s.version } }).sort({ version: -1 }).select('version').lean();
+  const version = newer ? newer.version + 1 : s.version;
+  await decide(s, { 'approval.status': 'approved', 'approval.decidedByName': by, 'approval.decidedAt': new Date(), effectiveFrom, version });
+  const followed = s.scope === 'role' ? await followRole(user.companyId, s.role, s.follow || [], { effectiveFrom, version, savedBy: s.savedBy, savedByName: s.savedByName }) : 0;
+  const what = await nameOfTarget(s);
+  if (s.savedBy) await bell(s.savedBy, user.companyId, `KRA approved — ${what}`, `${by} approved your change. It applies from ${effectiveFrom}.`, '/hrms/SuperAdmin/kra');
+  return { effectiveFrom, version, followed };
+}
+
+export async function rejectKra(user, setId, body = {}) {
+  const s = await loadPending(user, setId);
+  const reason = String(body.reason || '').trim().slice(0, 300);
+  if (reason.length < 3) throw new KraError(400, 'Say why it is rejected.');
+  const by = await whoIs(user);
+  await decide(s, { 'approval.status': 'rejected', 'approval.decidedByName': by, 'approval.decidedAt': new Date(), 'approval.reason': reason });
+  const what = await nameOfTarget(s);
+  if (s.savedBy) await bell(s.savedBy, user.companyId, `KRA rejected — ${what}`, `${by} rejected your change: ${reason}`, '/hrms/SuperAdmin/kra');
+  return { rejected: true };
+}
+
+export async function withdrawKra(user, setId) {
+  const s = await loadPending(user, setId);
+  await decide(s, { 'approval.status': 'withdrawn', 'approval.decidedByName': await whoIs(user), 'approval.decidedAt': new Date() });
+  return { withdrawn: true };
+}
+
 /** A version in full (history). HR / the Company Admin, or the person it's about (or on their role). */
 export async function versionOf(user, setId) {
   if (!mongoose.isValidObjectId(setId)) throw new KraError(404, 'Not found');
   const s = await KraSet.findOne({ _id: setId, company: oid(user.companyId) }).lean();
   if (!s) throw new KraError(404, 'Not found');
   if (canViewKra(user)) return s;
+  if (!isLive(s)) throw new KraError(403, "You can't see this KRA.");
   if (s.scope === 'person') {
-    const p = await User.findOne({ _id: s.person, companyId: companyMatch(user.companyId) }).select('role departmentId').lean();
+    const p = await User.findOne({ _id: s.person, companyId: companyMatch(user.companyId) }).select('role departmentId reportingManager').lean();
     if (p && await mayViewPerson(user, p)) return s;
   } else if (s.role === user.role) return s;
   throw new KraError(403, "You can't see this KRA.");

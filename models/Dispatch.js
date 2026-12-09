@@ -282,18 +282,15 @@ dispatchConsoleSchema.pre('findOneAndUpdate', function () {
 // Static method to generate next DCno
 dispatchConsoleSchema.statics.generateNextDCno = async function(companyId) {
   try {
-    // Find the highest DCno in the database
-    const lastDispatch = await this.findOne(
-      { dcno: { $regex: /^DC\d+$/ } }, 
-      { dcno: 1 }
-    ).sort({ dcno: -1 }).lean();
-    
-    let nextNumber = 1;
-    if (lastDispatch && lastDispatch.dcno) {
-      // Extract number from DCno (e.g., "DC003" -> 3)
-      const lastNumber = parseInt(lastDispatch.dcno.substring(2));
-      nextNumber = lastNumber + 1;
-    }
+    // The company's own highest DCno (security row 10, 7 Dec 2026: was one sequence across ALL companies, which made
+    // other companies' DC numbers easy to guess; and it sorted as text, so after DC999 it kept giving DC1000).
+    const match = { dcno: { $regex: /^DC\d+$/ } };
+    if (companyId) match.company = new mongoose.Types.ObjectId(String(companyId));
+    const [top] = await this.aggregate([
+      { $match: match },
+      { $group: { _id: null, max: { $max: { $toLong: { $substrCP: ['$dcno', 2, 15] } } } } },
+    ]);
+    const nextNumber = (top?.max || 0) + 1;
     
     // Generate next DCno with zero padding
     const nextDCno = `DC${nextNumber.toString().padStart(3, '0')}`;

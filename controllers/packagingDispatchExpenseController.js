@@ -2,6 +2,12 @@ import PackagingDispatchExpense, { PACKAGING_DISPATCH_EXPENSE_CATEGORIES } from 
 
 const cid = (req) => req.user.companyId;
 
+// Security row 9 K4 (7 Dec 2026): bad ids / months / dates answer 400, not 500.
+const isId = (v) => /^[0-9a-f]{24}$/i.test(String(v));
+const isBadDate = (v) => v !== undefined && v !== null && v !== '' && Number.isNaN(new Date(v).getTime());
+const isBadMonth = (v) => v !== undefined && v !== '' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v));
+const isBadYear = (v) => v !== undefined && v !== '' && !/^\d{4}$/.test(String(v));
+
 const HEAD_ROLES = ['Packing Head', 'Dispatch Head', 'Superadmin', 'Super Admin'];
 
 const canManage = (req, expense) => {
@@ -26,6 +32,7 @@ export const createPackagingDispatchExpense = async (req, res) => {
     if (!(amountNum > 0)) {
       return res.status(400).json({ success: false, message: 'Amount must be greater than 0' });
     }
+    if (isBadDate(date)) return res.status(400).json({ success: false, message: 'Invalid date' });
 
     const expense = await PackagingDispatchExpense.create({
       companyId: cid(req),
@@ -48,6 +55,9 @@ export const createPackagingDispatchExpense = async (req, res) => {
 export const getPackagingDispatchExpenses = async (req, res) => {
   try {
     const { category, month, from, to, page = 1, limit = 20 } = req.query;
+    if (isBadMonth(month) || isBadDate(from) || isBadDate(to)) {
+      return res.status(400).json({ success: false, message: 'Invalid month or date' });
+    }
     const query = { companyId: cid(req) };
 
     if (category) query.category = category;
@@ -103,6 +113,9 @@ export const getPackagingDispatchExpenses = async (req, res) => {
 export const getPackagingDispatchExpenseSummary = async (req, res) => {
   try {
     const { month, year } = req.query;
+    if (isBadMonth(month) || isBadYear(year)) {
+      return res.status(400).json({ success: false, message: 'Invalid month or year' });
+    }
     const query = { companyId: cid(req) };
 
     if (month) {
@@ -153,6 +166,8 @@ export const getPackagingDispatchExpenseSummary = async (req, res) => {
 // ─── PUT /api/packaging-dispatch/expenses/:id ───────────────────────────────
 export const updatePackagingDispatchExpense = async (req, res) => {
   try {
+    if (!isId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid expense id' });
+    if (isBadDate(req.body.date)) return res.status(400).json({ success: false, message: 'Invalid date' });
     const expense = await PackagingDispatchExpense.findOne({ _id: req.params.id, companyId: cid(req) });
     if (!expense) return res.status(404).json({ success: false, message: 'Expense not found' });
 
@@ -187,6 +202,7 @@ export const updatePackagingDispatchExpense = async (req, res) => {
 // ─── DELETE /api/packaging-dispatch/expenses/:id ────────────────────────────
 export const deletePackagingDispatchExpense = async (req, res) => {
   try {
+    if (!isId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid expense id' });
     const expense = await PackagingDispatchExpense.findOne({ _id: req.params.id, companyId: cid(req) });
     if (!expense) return res.status(404).json({ success: false, message: 'Expense not found' });
 

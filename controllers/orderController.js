@@ -401,6 +401,7 @@ const getOrders = async (req, res) => {
 const getOrderById = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) return res.status(400).json({ success: false, message: 'Invalid order id' }); // security row 11 T7
 
     const order = await Order.findById(id)
       .populate('customer', 'name email mobile address city state')
@@ -1290,6 +1291,7 @@ const generateGatePass = async (req, res) => {
 const updateOrderStoreInfo = async (req, res) => {
   try {
     const { orderId } = req.params;
+    if (!mongoose.isValidObjectId(orderId)) return res.status(400).json({ success: false, message: 'Invalid order id' }); // security row 11 T7
     const { productType, isAvailableInInventory, items: itemDecisions, autoCheck } = req.body;
 
     console.log(`🏪 Store Info Update - Order ID: ${orderId}, body:`, JSON.stringify(req.body));
@@ -1438,6 +1440,7 @@ const updateOrderStoreInfo = async (req, res) => {
 const updateSaleStoreInfo = async (req, res) => {
   try {
     const { saleId } = req.params;
+    if (!mongoose.isValidObjectId(saleId)) return res.status(400).json({ success: false, message: 'Invalid sale id' }); // security row 11 T7
     const { productType, isAvailableInInventory, items: itemDecisions, autoCheck } = req.body;
 
     const sale = await Sale.findById(saleId).populate('order');

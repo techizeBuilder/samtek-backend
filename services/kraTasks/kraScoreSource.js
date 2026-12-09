@@ -20,7 +20,7 @@ export async function kraTasksFor(companyId, personIds, { from, to, fromDate, to
     company: oid(companyId), person: { $in: personIds.map(oid) },
     $or: [
       { type: { $ne: 'routine' }, acceptedAt: { $gte: from, $lte: to } },
-      { type: 'routine', 'routine.day': { $gte: fromDate, $lte: toDate }, status: { $in: ['Accepted', 'Missed'] } },
+      { type: 'routine', 'routine.day': { $gte: fromDate, $lte: toDate }, status: { $in: ['Accepted', 'Missed', 'Submitted'] } },
       { type: { $ne: 'routine' }, dueAt: { $lte: until }, $and: [
         { $or: [{ status: { $ne: 'Cancelled' } }, { cancelledAt: { $gt: until } }] },
         { $or: [{ status: { $in: ['Assigned', 'InProgress', 'Rework', 'Submitted'] } }, { updatedAt: { $gte: from } }] },

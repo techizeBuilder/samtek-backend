@@ -76,6 +76,15 @@ async function computeWarrantyAndAmc(dispatchOrder, companyId, amcCache) {
   };
 }
 
+// Security row 15 G2: the feedback code itself is never loaded. The Feedback & Ratings page only needs to know that
+// a link is out (it shows "Feedback link sent"), so it gets the word 'sent' in the code's place. The expiry is set
+// and cleared together with the code.
+const markLinkSent = (doc) => {
+  const o = doc.toObject();
+  if (o.feedback?.feedbackTokenExpiry) o.feedback.feedbackToken = 'sent';
+  return o;
+};
+
 export const getDispatchedOrders = async (req, res) => {
     try {
         if (!req.user || !req.user.companyId) {
@@ -128,7 +137,7 @@ export const getDispatchedOrders = async (req, res) => {
             // Active/operational worklist — bounded by status, not by count,
             // same as other current-work queues in this codebase.
             const orders = await DispatchOrder.find(query).sort({ createdAt: -1 });
-            return res.status(200).json({ success: true, data: orders });
+            return res.status(200).json({ success: true, data: orders.map(markLinkSent) });
         }
 
         // History — paginate by ORDER (10 orders/page by default), not by
@@ -155,7 +164,7 @@ export const getDispatchedOrders = async (req, res) => {
 
         res.status(200).json({
             success: true,
-            data: orders,
+            data: orders.map(markLinkSent),
             pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) }
         });
     } catch (error) {
@@ -210,7 +219,7 @@ export const updateCustomerConfirmation = async (req, res) => {
 export const bulkUpdateCustomerConfirmation = async (req, res) => {
     try {
         const { ids, status, remarks } = req.body;
-        if (!Array.isArray(ids) || ids.length === 0) {
+        if (!Array.isArray(ids) || ids.length === 0 || ids.some((v) => !/^[0-9a-f]{24}$/i.test(String(v)))) { // security row 14 C1: bad ids → 400
             return res.status(400).json({ success: false, message: 'ids array is required' });
         }
 
@@ -384,7 +393,7 @@ export const updateInstallationSchedule = async (req, res) => {
 export const bulkUpdateInstallationSchedule = async (req, res) => {
     try {
         const { ids, status, scheduledDate, technicianName, technicians, remarks } = req.body;
-        if (!Array.isArray(ids) || ids.length === 0) {
+        if (!Array.isArray(ids) || ids.length === 0 || ids.some((v) => !/^[0-9a-f]{24}$/i.test(String(v)))) { // security row 14 C1: bad ids → 400
             return res.status(400).json({ success: false, message: 'ids array is required' });
         }
 
@@ -525,7 +534,7 @@ export const updateFeedbackAndRatings = async (req, res) => {
 export const bulkUpdateFeedbackAndRatings = async (req, res) => {
     try {
         const { ids, rating, comments } = req.body;
-        if (!Array.isArray(ids) || ids.length === 0) {
+        if (!Array.isArray(ids) || ids.length === 0 || ids.some((v) => !/^[0-9a-f]{24}$/i.test(String(v)))) { // security row 14 C1: bad ids → 400
             return res.status(400).json({ success: false, message: 'ids array is required' });
         }
 

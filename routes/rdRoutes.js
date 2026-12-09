@@ -1,4 +1,5 @@
 import express from 'express';
+import { validIds } from '../middleware/validIds.js'; // security row 13 R1 (7 Dec 2026): bad ids → 400, after the permission check
 import { authenticateToken } from '../middleware/auth.js';
 import { checkPermission, checkAnyPermission, userHasPermission } from '../middleware/permissions.js';
 import { createMotor, updateMotor } from '../controllers/motorMasterController.js'; // Motor Master's own saves (22 Nov 2026)
@@ -194,8 +195,8 @@ router.get('/expenses/categories', expensesView, getRDExpenseCategories);
 router.get('/expenses/summary', expensesView, getRDExpenseSummary);
 router.get('/expenses', expensesView, getRDExpenses);
 router.post('/expenses', expensesAdd, createRDExpense);
-router.put('/expenses/:id', expensesEdit, updateRDExpense);
-router.delete('/expenses/:id', expensesDelete, deleteRDExpense);
+router.put('/expenses/:id', expensesEdit, validIds, updateRDExpense);
+router.delete('/expenses/:id', expensesDelete, validIds, deleteRDExpense);
 
 // ── Machines (Product Master) ────────────────────────────────────────────────
 router.get('/machines', productMasterView, getMachines);
@@ -203,19 +204,19 @@ router.get('/machines', productMasterView, getMachines);
 router.get('/machines/material-grades', productMasterView, getMachineMaterialGrades);
 router.get('/machines/free-code', productMasterView, getFreeProductCode);
 router.post('/machines', productMasterAdd, createMachine);
-router.put('/machines/:id', productMasterEdit, updateMachine);
-router.put('/machines/:id/discontinue', productMasterEdit, discontinueMachine);
-router.put('/machines/:id/reactivate', productMasterEdit, reactivateMachine);
+router.put('/machines/:id', productMasterEdit, validIds, updateMachine);
+router.put('/machines/:id/discontinue', productMasterEdit, validIds, discontinueMachine);
+router.put('/machines/:id/reactivate', productMasterEdit, validIds, reactivateMachine);
 
 // ── Product Approval (Design + BOM + QC List + Prototype + Release) ─────────
 // One consolidated page (/r&d/design-approval) across Sub Child Part / Child
 // Part / Machine — see docs/product-approval-gate-redesign-discussion-2026-09.md.
 router.get('/approval/items', designApprovalView, getApprovalItems);
-router.get('/approval/items/:id', designApprovalView, getApprovalItemDetail);
-router.put('/approval/items/:id/design', designApprovalEdit, updateItemDesignStatus);
-router.put('/approval/items/:id/bom', designApprovalEdit, updateItemBomApproval);
-router.put('/approval/items/:id/qc', designApprovalEdit, updateItemQcApproval);
-router.put('/approval/items/:id/release', designApprovalEdit, updateItemReleaseStatus);
+router.get('/approval/items/:id', designApprovalView, validIds, getApprovalItemDetail);
+router.put('/approval/items/:id/design', designApprovalEdit, validIds, updateItemDesignStatus);
+router.put('/approval/items/:id/bom', designApprovalEdit, validIds, updateItemBomApproval);
+router.put('/approval/items/:id/qc', designApprovalEdit, validIds, updateItemQcApproval);
+router.put('/approval/items/:id/release', designApprovalEdit, validIds, updateItemReleaseStatus);
 
 // ── BOMs ─────────────────────────────────────────────────────────────────────
 // Cross-department read-only lookup only — Sales Order Form's minimum-billing
@@ -229,28 +230,28 @@ router.get('/boms/by-code/:code/cost', bomManagementView, getBOMCostByMachineCod
 // designApproval (no separate prototype grant) can still see them.
 router.get('/prototypes', checkAnyPermission([['rnd', 'prototype'], ['rnd', 'designApproval']], 'view'), getPrototypes);
 router.post('/prototypes', prototypeAdd, createPrototype);
-router.put('/prototypes/:id', prototypeEdit, updatePrototype);
+router.put('/prototypes/:id', prototypeEdit, validIds, updatePrototype);
 
 // ── Change Requests ───────────────────────────────────────────────────────────
 router.get('/change-requests', changeManagementView, getChangeRequests);
 router.post('/change-requests', changeManagementAdd, createChangeRequest);
-router.put('/change-requests/:id/resolve', changeManagementEdit, resolveChangeRequest);
+router.put('/change-requests/:id/resolve', changeManagementEdit, validIds, resolveChangeRequest);
 
 // ── Tool Processes ────────────────────────────────────────────────────────────
 router.get('/tool-processes', toolProcessView, getToolProcesses);
-router.post('/tool-processes/:machineId/tools', toolProcessAdd, addTool);
-router.delete('/tool-processes/:machineId/tools/:toolId', toolProcessDelete, removeTool);
-router.put('/tool-processes/:machineId/tools/:toolId/discontinue', toolProcessEdit, discontinueTool);
-router.put('/tool-processes/:machineId/tools/:toolId/reactivate', toolProcessEdit, reactivateTool);
-router.post('/tool-processes/:machineId/processes', toolProcessAdd, addProcess);
-router.delete('/tool-processes/:machineId/processes/:processId', toolProcessDelete, removeProcess);
+router.post('/tool-processes/:machineId/tools', toolProcessAdd, validIds, addTool);
+router.delete('/tool-processes/:machineId/tools/:toolId', toolProcessDelete, validIds, removeTool);
+router.put('/tool-processes/:machineId/tools/:toolId/discontinue', toolProcessEdit, validIds, discontinueTool);
+router.put('/tool-processes/:machineId/tools/:toolId/reactivate', toolProcessEdit, validIds, reactivateTool);
+router.post('/tool-processes/:machineId/processes', toolProcessAdd, validIds, addProcess);
+router.delete('/tool-processes/:machineId/processes/:processId', toolProcessDelete, validIds, removeProcess);
 
 // ── Quality Params ────────────────────────────────────────────────────────────
 router.get('/quality-params', qualityParametersView, getQualityParams);
 router.post('/quality-params/parameters', qualityParametersAdd, addQualityParam);
-router.delete('/quality-params/:machineId/parameters/:paramId', qualityParametersDelete, deleteQualityParam);
+router.delete('/quality-params/:machineId/parameters/:paramId', qualityParametersDelete, validIds, deleteQualityParam);
 router.post('/quality-params/qc-items', qualityParametersAdd, addQCItem);
-router.delete('/quality-params/:machineId/qc-items/:itemId', qualityParametersDelete, deleteQCItem);
+router.delete('/quality-params/:machineId/qc-items/:itemId', qualityParametersDelete, validIds, deleteQCItem);
 
 // ── QC Checklist (Inventory QC / Product Master QC / Motor Master QC /
 // Child Part QC / Sub Child Part QC) ────────────────────────────────────────
@@ -278,28 +279,28 @@ const checkQCModulePermission = (action) => (req, res, next) => {
 router.get('/qc-checklist/:module/:stage/master', checkQCModulePermission('view'), getMasterChecklist);
 router.post('/qc-checklist/:module/:stage/master', checkQCModulePermission('add'), addMasterChecklistItem);
 router.put('/qc-checklist/:module/:stage/master/reorder', checkQCModulePermission('edit'), reorderMasterChecklist);
-router.put('/qc-checklist/:module/:stage/master/:rowId', checkQCModulePermission('edit'), updateMasterChecklistItem);
-router.delete('/qc-checklist/:module/:stage/master/:rowId', checkQCModulePermission('delete'), deleteMasterChecklistItem);
+router.put('/qc-checklist/:module/:stage/master/:rowId', checkQCModulePermission('edit'), validIds, updateMasterChecklistItem);
+router.delete('/qc-checklist/:module/:stage/master/:rowId', checkQCModulePermission('delete'), validIds, deleteMasterChecklistItem);
 // Part-scoped route MUST be registered before the plain :itemId route so
 // Express doesn't need any special ordering trick — both are distinct full
 // paths (Express matches the longer, more specific one only when the URL
 // actually has the extra /part/:childPartId/:subChildPartId segments).
-router.get('/qc-checklist/:module/:stage/item/:itemId/part/:childPartId/:subChildPartId', checkQCModulePermission('view'), getItemChecklist);
-router.post('/qc-checklist/:module/:stage/item/:itemId/part/:childPartId/:subChildPartId', checkQCModulePermission('edit'), saveItemChecklist);
-router.get('/qc-checklist/:module/:stage/item/:itemId', checkQCModulePermission('view'), getItemChecklist);
-router.post('/qc-checklist/:module/:stage/item/:itemId', checkQCModulePermission('edit'), saveItemChecklist);
+router.get('/qc-checklist/:module/:stage/item/:itemId/part/:childPartId/:subChildPartId', checkQCModulePermission('view'), validIds, getItemChecklist);
+router.post('/qc-checklist/:module/:stage/item/:itemId/part/:childPartId/:subChildPartId', checkQCModulePermission('edit'), validIds, saveItemChecklist);
+router.get('/qc-checklist/:module/:stage/item/:itemId', checkQCModulePermission('view'), validIds, getItemChecklist);
+router.post('/qc-checklist/:module/:stage/item/:itemId', checkQCModulePermission('edit'), validIds, saveItemChecklist);
 // Per-step checklists (QC multi-checkpoint redesign, 2026-09-25) — the step
 // itself travels as ?category=&step= (names can contain spaces/slashes).
-router.get('/qc-checklist/:module/qc-steps/:itemId', checkQCModulePermission('view'), getItemQcSteps);
-router.get('/qc-checklist/:module/:stage/item/:itemId/step', checkQCModulePermission('view'), getItemStepChecklist);
-router.post('/qc-checklist/:module/:stage/item/:itemId/step', checkQCModulePermission('edit'), saveItemStepChecklist);
-router.delete('/qc-checklist/:module/:stage/item/:itemId/step', checkQCModulePermission('edit'), deleteItemStepChecklist);
+router.get('/qc-checklist/:module/qc-steps/:itemId', checkQCModulePermission('view'), validIds, getItemQcSteps);
+router.get('/qc-checklist/:module/:stage/item/:itemId/step', checkQCModulePermission('view'), validIds, getItemStepChecklist);
+router.post('/qc-checklist/:module/:stage/item/:itemId/step', checkQCModulePermission('edit'), validIds, saveItemStepChecklist);
+router.delete('/qc-checklist/:module/:stage/item/:itemId/step', checkQCModulePermission('edit'), validIds, deleteItemStepChecklist);
 // Product Master QC only — read-only Child Part/Sub Child Part + BOM tree
 // (material/grade/brand/qty), always a live read off BOM Management's own
 // data, never stored by this feature. Gated the same as every other
 // Product Master QC route (qcProductMaster), not bomManagement, since this
 // IS the QC page reading it, not BOM Management itself.
-router.get('/qc-checklist/productMaster/parts/:productId', checkPermission('rnd', 'qcProductMaster', 'view'), getProductQCParts);
+router.get('/qc-checklist/productMaster/parts/:productId', checkPermission('rnd', 'qcProductMaster', 'view'), validIds, getProductQCParts);
 
 // Inventory QC page's "Child Part" tab — every Child Part Item with its own,
 // independent module:'childPart' Initial/Process checklist counts (see
@@ -312,16 +313,16 @@ router.get('/qc-checklist/child-part-list',
 // read off the NEW hierarchy (ChildPartBOM / Item.subChildPartDetails), never
 // stored by this QC feature. Same gating pattern as productMaster/parts above.
 router.get('/qc-checklist/child-part/:itemId/reference',
-  checkPermission('rnd', 'qcChildPart', 'view'),
+  checkPermission('rnd', 'qcChildPart', 'view'), validIds,
   getChildPartQCReference);
 router.get('/qc-checklist/sub-child-part/:itemId/reference',
-  checkPermission('rnd', 'qcSubChildPart', 'view'),
+  checkPermission('rnd', 'qcSubChildPart', 'view'), validIds,
   getSubChildPartQCReference);
 
 // ── Documents ─────────────────────────────────────────────────────────────────
 router.get('/documents', documentationView, getDocuments);
 router.post('/documents', documentationAdd, rdDocumentUpload.single('file'), createDocument);
-router.delete('/documents/:id', documentationDelete, deleteDocument);
+router.delete('/documents/:id', documentationDelete, validIds, deleteDocument);
 
 // Master-options (RDMasterOption CRUD) is shared across three different
 // features (productMaster, motorMaster, plantMaster — confirmed via frontend:
@@ -337,8 +338,8 @@ const masterOptionsEdit = checkAnyPermission(masterOptionsPairs, 'edit');
 const masterOptionsDelete = checkAnyPermission(masterOptionsPairs, 'delete');
 router.get('/master-options', getDropdownOptions);
 router.post('/master-options', masterOptionsAdd, addDropdownOption);
-router.put('/master-options/:id', masterOptionsEdit, updateDropdownOption);
-router.delete('/master-options/:id', masterOptionsDelete, deleteDropdownOption);
+router.put('/master-options/:id', masterOptionsEdit, validIds, updateDropdownOption);
+router.delete('/master-options/:id', masterOptionsDelete, validIds, deleteDropdownOption);
 
 // ── Custom Field Templates ───────────────────────────────────────────────────
 // Confirmed Product-Master-only (docs/inventory-product-motor-plant-master.md:
@@ -347,7 +348,7 @@ router.delete('/master-options/:id', masterOptionsDelete, deleteDropdownOption);
 // pType/category/pSourceType, Product Master's own classification cascade).
 router.get('/custom-field-templates', productMasterView, getCustomFieldTemplates);
 router.post('/custom-field-templates', productMasterAdd, saveCustomFieldTemplate);
-router.delete('/custom-field-templates/:id', productMasterDelete, deleteCustomFieldTemplate);
+router.delete('/custom-field-templates/:id', productMasterDelete, validIds, deleteCustomFieldTemplate);
 
 // ── Plant Master ──────────────────────────────────────────────────────────────
 router.get('/plants', plantMasterView, getPlants);
@@ -360,11 +361,11 @@ const motorMasterAddOrEdit = (req, res, next) => (userHasPermission(req.user, 'r
   : res.status(403).json({ success: false, message: 'Access denied. You need Motor Master add or edit permission.' }));
 router.post('/motors/upload-image', motorMasterAddOrEdit, itemUpload.single('image'), uploadItemImage);
 router.post('/motors', motorMasterAdd, createMotor);
-router.put('/motors/:id', motorMasterEdit, updateMotor);
+router.put('/motors/:id', motorMasterEdit, validIds, updateMotor);
 
 router.post('/plants', plantMasterAdd, createPlant);
-router.put('/plants/:id', plantMasterEdit, updatePlant);
-router.put('/plants/:id/status', plantMasterEdit, setPlantStatus);
+router.put('/plants/:id', plantMasterEdit, validIds, updatePlant);
+router.put('/plants/:id/status', plantMasterEdit, validIds, setPlantStatus);
 
 // Backs ChildPartInventoryTab.jsx (R&D + Store Inventory) — a plain Item
 // query, not tied to any BOM flow. Relocated into childPartBOMController.js
@@ -383,12 +384,12 @@ router.post('/child-parts/upload-file', bomManagementAdd, rdDocumentUpload.singl
 // all three.
 router.get('/process-category-options', bomManagementView, getProcessCategoryOptions);
 router.post('/process-category-options', bomManagementAdd, addProcessCategoryOption);
-router.put('/process-category-options/:id', bomManagementEdit, updateProcessCategoryOption);
-router.delete('/process-category-options/:id', bomManagementDelete, deleteProcessCategoryOption);
-router.post('/process-category-options/:id/internal-processes', bomManagementAdd, addInternalProcessOption);
-router.put('/process-category-options/:id/internal-processes/rename', bomManagementEdit, renameInternalProcessOption);
+router.put('/process-category-options/:id', bomManagementEdit, validIds, updateProcessCategoryOption);
+router.delete('/process-category-options/:id', bomManagementDelete, validIds, deleteProcessCategoryOption);
+router.post('/process-category-options/:id/internal-processes', bomManagementAdd, validIds, addInternalProcessOption);
+router.put('/process-category-options/:id/internal-processes/rename', bomManagementEdit, validIds, renameInternalProcessOption);
 // (The usual days away moved to Purchase → Inventory → Job Work Time, 19 Nov 2026: PUT /api/accounts/purchases/job-work-time.)
-router.delete('/process-category-options/:id/internal-processes/:name', bomManagementDelete, deleteInternalProcessOption);
+router.delete('/process-category-options/:id/internal-processes/:name', bomManagementDelete, validIds, deleteInternalProcessOption);
 
 // Sub Child Part Master — the new, standalone leaf node (see
 // bom-hierarchy-redesign-2026-09.md). Not machine- or Child-Part-scoped;
@@ -396,13 +397,13 @@ router.delete('/process-category-options/:id/internal-processes/:name', bomManag
 // pass, not this one.
 router.get('/sub-child-parts/generate-code', bomManagementView, generateSubChildPartMasterCode);
 router.get('/sub-child-parts', bomManagementView, getSubChildParts);
-router.get('/sub-child-parts/:id', bomManagementView, getSubChildPart);
+router.get('/sub-child-parts/:id', bomManagementView, validIds, getSubChildPart);
 router.post('/sub-child-parts', bomManagementAdd, createSubChildPart);
-router.put('/sub-child-parts/:id', bomManagementEdit, updateSubChildPartMaster);
+router.put('/sub-child-parts/:id', bomManagementEdit, validIds, updateSubChildPartMaster);
 // Make or buy a Child Part / Sub Child Part (2026-10-28).
-router.put('/parts/:id/make-buy', bomManagementEdit, switchPartMakeBuy);
-router.get('/sub-child-parts/:id/sheet-metal-plan', bomManagementView, getSubChildPartSheetPlan);
-router.post('/sub-child-parts/:id/sheet-metal-plan', bomManagementAdd, saveSubChildPartSheetPlan);
+router.put('/parts/:id/make-buy', bomManagementEdit, validIds, switchPartMakeBuy);
+router.get('/sub-child-parts/:id/sheet-metal-plan', bomManagementView, validIds, getSubChildPartSheetPlan);
+router.post('/sub-child-parts/:id/sheet-metal-plan', bomManagementAdd, validIds, saveSubChildPartSheetPlan);
 
 // Child Part Master — the new, standalone Child Part catalog (see
 // bom-hierarchy-redesign-2026-09.md §4, §9). See childPartBOMController.js
@@ -411,46 +412,46 @@ router.post('/sub-child-parts/:id/sheet-metal-plan', bomManagementAdd, saveSubCh
 // same ordering reason as /sub-child-parts above.
 router.get('/child-part-master/generate-code', bomManagementView, generateChildPartMasterCode);
 router.get('/child-part-master', bomManagementView, getChildPartMasters);
-router.get('/child-part-master/:id', bomManagementView, getChildPartMaster);
+router.get('/child-part-master/:id', bomManagementView, validIds, getChildPartMaster);
 router.post('/child-part-master', bomManagementAdd, createChildPartMaster);
-router.put('/child-part-master/:id', bomManagementEdit, updateChildPartMaster);
-router.post('/child-part-master/:id/sub-child-parts', bomManagementAdd, addChildPartMasterSubChildPart);
-router.put('/child-part-master/:id/sub-child-parts/:lineId', bomManagementEdit, updateChildPartMasterSubChildPart);
-router.delete('/child-part-master/:id/sub-child-parts/:lineId', bomManagementDelete, deleteChildPartMasterSubChildPart);
-router.put('/child-part-master/:id/sub-child-parts/:lineId/discontinue', bomManagementEdit, discontinueChildPartMasterSubChildPart);
-router.put('/child-part-master/:id/sub-child-parts/:lineId/reactivate', bomManagementEdit, reactivateChildPartMasterSubChildPart);
-router.post('/child-part-master/:id/materials', bomManagementAdd, addChildPartMasterMaterial);
-router.put('/child-part-master/:id/materials/:lineId', bomManagementEdit, updateChildPartMasterMaterial);
-router.delete('/child-part-master/:id/materials/:lineId', bomManagementDelete, deleteChildPartMasterMaterial);
-router.put('/child-part-master/:id/materials/:lineId/discontinue', bomManagementEdit, discontinueChildPartMasterMaterial);
-router.put('/child-part-master/:id/materials/:lineId/reactivate', bomManagementEdit, reactivateChildPartMasterMaterial);
-router.put('/child-part-master/:id/production-cost', bomManagementEdit, updateChildPartMasterProductionCost);
-router.put('/child-part-master/:id/process-definition', bomManagementEdit, updateChildPartMasterProcessDefinition);
+router.put('/child-part-master/:id', bomManagementEdit, validIds, updateChildPartMaster);
+router.post('/child-part-master/:id/sub-child-parts', bomManagementAdd, validIds, addChildPartMasterSubChildPart);
+router.put('/child-part-master/:id/sub-child-parts/:lineId', bomManagementEdit, validIds, updateChildPartMasterSubChildPart);
+router.delete('/child-part-master/:id/sub-child-parts/:lineId', bomManagementDelete, validIds, deleteChildPartMasterSubChildPart);
+router.put('/child-part-master/:id/sub-child-parts/:lineId/discontinue', bomManagementEdit, validIds, discontinueChildPartMasterSubChildPart);
+router.put('/child-part-master/:id/sub-child-parts/:lineId/reactivate', bomManagementEdit, validIds, reactivateChildPartMasterSubChildPart);
+router.post('/child-part-master/:id/materials', bomManagementAdd, validIds, addChildPartMasterMaterial);
+router.put('/child-part-master/:id/materials/:lineId', bomManagementEdit, validIds, updateChildPartMasterMaterial);
+router.delete('/child-part-master/:id/materials/:lineId', bomManagementDelete, validIds, deleteChildPartMasterMaterial);
+router.put('/child-part-master/:id/materials/:lineId/discontinue', bomManagementEdit, validIds, discontinueChildPartMasterMaterial);
+router.put('/child-part-master/:id/materials/:lineId/reactivate', bomManagementEdit, validIds, reactivateChildPartMasterMaterial);
+router.put('/child-part-master/:id/production-cost', bomManagementEdit, validIds, updateChildPartMasterProductionCost);
+router.put('/child-part-master/:id/process-definition', bomManagementEdit, validIds, updateChildPartMasterProcessDefinition);
 
 // Machine BOM — the final node (see bom-hierarchy-redesign-2026-09.md §5,
 // §9). See machineBOMController.js's own top comment for its shape.
-router.get('/machine-bom/:machineId', bomManagementView, getMachineBOM);
+router.get('/machine-bom/:machineId', bomManagementView, validIds, getMachineBOM);
 router.post('/machine-bom', bomManagementAdd, createMachineBOM);
-router.post('/machine-bom/:machineId/child-parts', bomManagementAdd, addMachineBOMChildPart);
-router.put('/machine-bom/:machineId/child-parts/:lineId', bomManagementEdit, updateMachineBOMChildPart);
-router.delete('/machine-bom/:machineId/child-parts/:lineId', bomManagementDelete, deleteMachineBOMChildPart);
-router.put('/machine-bom/:machineId/child-parts/:lineId/discontinue', bomManagementEdit, discontinueMachineBOMChildPart);
-router.put('/machine-bom/:machineId/child-parts/:lineId/reactivate', bomManagementEdit, reactivateMachineBOMChildPart);
-router.post('/machine-bom/:machineId/materials', bomManagementAdd, addMachineBOMMaterial);
-router.put('/machine-bom/:machineId/materials/:lineId', bomManagementEdit, updateMachineBOMMaterial);
-router.delete('/machine-bom/:machineId/materials/:lineId', bomManagementDelete, deleteMachineBOMMaterial);
-router.put('/machine-bom/:machineId/materials/:lineId/discontinue', bomManagementEdit, discontinueMachineBOMMaterial);
-router.put('/machine-bom/:machineId/materials/:lineId/reactivate', bomManagementEdit, reactivateMachineBOMMaterial);
-router.put('/machine-bom/:machineId/production-cost', bomManagementEdit, updateMachineBOMProductionCost);
-router.put('/machine-bom/:machineId/process-definition', bomManagementEdit, updateMachineBOMProcessDefinition);
-router.put('/machine-bom/:machineId/lock', bomManagementEdit, lockMachineBOM);
-router.put('/machine-bom/:machineId/unlock', bomManagementEdit, unlockMachineBOM); // R&D Head only (checked inside)
+router.post('/machine-bom/:machineId/child-parts', bomManagementAdd, validIds, addMachineBOMChildPart);
+router.put('/machine-bom/:machineId/child-parts/:lineId', bomManagementEdit, validIds, updateMachineBOMChildPart);
+router.delete('/machine-bom/:machineId/child-parts/:lineId', bomManagementDelete, validIds, deleteMachineBOMChildPart);
+router.put('/machine-bom/:machineId/child-parts/:lineId/discontinue', bomManagementEdit, validIds, discontinueMachineBOMChildPart);
+router.put('/machine-bom/:machineId/child-parts/:lineId/reactivate', bomManagementEdit, validIds, reactivateMachineBOMChildPart);
+router.post('/machine-bom/:machineId/materials', bomManagementAdd, validIds, addMachineBOMMaterial);
+router.put('/machine-bom/:machineId/materials/:lineId', bomManagementEdit, validIds, updateMachineBOMMaterial);
+router.delete('/machine-bom/:machineId/materials/:lineId', bomManagementDelete, validIds, deleteMachineBOMMaterial);
+router.put('/machine-bom/:machineId/materials/:lineId/discontinue', bomManagementEdit, validIds, discontinueMachineBOMMaterial);
+router.put('/machine-bom/:machineId/materials/:lineId/reactivate', bomManagementEdit, validIds, reactivateMachineBOMMaterial);
+router.put('/machine-bom/:machineId/production-cost', bomManagementEdit, validIds, updateMachineBOMProductionCost);
+router.put('/machine-bom/:machineId/process-definition', bomManagementEdit, validIds, updateMachineBOMProcessDefinition);
+router.put('/machine-bom/:machineId/lock', bomManagementEdit, validIds, lockMachineBOM);
+router.put('/machine-bom/:machineId/unlock', bomManagementEdit, validIds, unlockMachineBOM); // R&D Head only (checked inside)
 // Same dual-permission gate as the old RDBOM download route (bomByCodeView)
 // — Production's own Process Execution page now calls this route directly
 // (2026-09-16 cutover) to view/download a Machine's BOM, so a Production
 // user with only 'production.orders.view' (no R&D BOM Management access)
 // must still be able to reach it, same as before the cutover.
-router.get('/machine-bom/:machineId/download', bomByCodeView, downloadMachineBOMPdf);
+router.get('/machine-bom/:machineId/download', bomByCodeView, validIds, downloadMachineBOMPdf);
 
 // ── BOM Format & Modification ────────────────────────────────────────────────
 router.get('/bom-field-config', bomManagementView, getBOMFieldConfig);

@@ -108,6 +108,34 @@ const leadSchema = new mongoose.Schema({
     default: 'N/A'
   },
   nextFollowUpDate: Date,
+
+  // ─── Feature 47 slice 1 (8 Dec 2026): lead discipline. docs/client-features-2026-12/47-marketing-slice1-lead-discipline-logic.md
+  // result: where the lead ended up. Leads saved before this have none; services/leads/leadDiscipline.js reads
+  // them from the old status (a reject reason = Lost, Won = Won, anything else = Open). status keeps the warmth
+  // label (Hot / Warm / Cold …) and 'Won'.
+  result: { type: String, enum: ['Open', 'Won', 'Lost', 'Nurture'] },
+  lostReason: { type: String, default: '' },
+  lostNote: { type: String, default: '' },
+  resultAt: { type: Date, default: null },
+  nurtureUntil: { type: Date, default: null },
+  resultBatch: { type: String, default: null }, // scripts/splitLeadResults.mjs (its undo finds these)
+  assignedAt: { type: Date, default: null },
+  firstContactAt: { type: Date, default: null },
+  responseMinutes: { type: Number, default: null }, // office minutes from assignedAt to firstContactAt
+  lastActivityAt: { type: Date, default: null },
+  alerted: { lateContact: { type: Boolean, default: false }, stale: { type: Boolean, default: false } },
+  assignments: [{
+    _id: false,
+    from: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    to: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    byName: String, at: Date, reason: String,
+  }],
+  qualification: {
+    industry: String, capacity: String, capacityUnit: String, material: String, output: String,
+    machineMaterial: String, automation: String, budgetDecided: String, budgetRange: String,
+    timeline: String, decisionMaker: String, readiness: String, projectType: String,
+  },
   
   // Buyer / Company Details
   companyName: {
@@ -225,5 +253,17 @@ leadSchema.index({ companyId: 1, googleAdsLeadId: 1 }, { sparse: true });
 // Supports the paginated getLeads query (status filter + sort by createdAt).
 leadSchema.index({ companyId: 1, status: 1, createdAt: -1 });
 leadSchema.index({ companyId: 1, facebookLeadId: 1 }, { sparse: true });
+// Feature 47: open work per owner and the follow-up bells.
+leadSchema.index({ companyId: 1, result: 1, assignedTo: 1, nextFollowUpDate: 1 });
+leadSchema.index({ companyId: 1, result: 1, assignedAt: 1, firstContactAt: 1 });
+// Feature 47 slice 2 (9 Dec 2026): the period's leads (the Sales Funnel; also the Company Admin dashboard's new leads).
+leadSchema.index({ companyId: 1, createdAt: -1 });
+// A new lead starts Open (and, if someone has it, assigned now). insertMany skips this: such leads read as Open.
+leadSchema.pre('save', function setResultOnCreate() {
+  if (this.isNew) {
+    if (!this.result) this.result = this.status === 'Won' ? 'Won' : 'Open';
+    if (this.assignedTo && !this.assignedAt) this.assignedAt = new Date();
+  }
+});
 
 export default mongoose.model('Lead', leadSchema);

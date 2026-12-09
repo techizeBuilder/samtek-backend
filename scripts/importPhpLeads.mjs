@@ -50,9 +50,22 @@ export async function runImport({ sqlText, companyId, write, batch = `php-${stam
   const historyOf = groupBy(data.lead_history, 'lead_id');
   const regretsOf = groupBy(data.regret_history, 'lead_id');
 
-  const existing = await Lead.find({ companyId: cid }).select('leadCode indiamartQueryId legacyLeadId notes history').lean();
+  const existing = await Lead.find({ companyId: cid }).select('leadCode indiamartQueryId legacyLeadId notes history mobile productRequired createdAt').lean();
   const doneLegacy = new Set(existing.filter((l) => l.legacyLeadId != null).map((l) => Number(l.legacyLeadId)));
-  const byQuery = new Map(existing.filter((l) => l.indiamartQueryId && l.legacyLeadId == null).map((l) => [String(l.indiamartQueryId), l]));
+  const open = existing.filter((l) => l.legacyLeadId == null); // leads made here, not yet holding an old lead
+  const byQuery = new Map(open.filter((l) => l.indiamartQueryId).map((l) => [String(l.indiamartQueryId), l]));
+  // The same enquiry under a different IndiaMART number (a repeat enquiry / a call; decided 5 Dec): same mobile +
+  // same product (ignoring case) + created within 2 days. One old lead per lead, in date order.
+  const tail = (m) => String(m || '').replace(/\D/g, '').slice(-10);
+  const prod = (p) => String(p || '').trim().toLowerCase();
+  const byMobile = new Map();
+  for (const l of [...open].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))) {
+    const k = tail(l.mobile); if (k.length !== 10) continue;
+    if (!byMobile.has(k)) byMobile.set(k, []); byMobile.get(k).push(l);
+  }
+  const claimed = new Set();
+  const sameEnquiry = (fields, created) => (byMobile.get(tail(fields.mobile)) || []).find((l) => !claimed.has(String(l._id))
+    && prod(l.productRequired) === prod(fields.productRequired) && created && Math.abs(new Date(l.createdAt) - created) <= 2 * 86400000);
   let maxNo = 0;
   for (const l of existing) { const m = /^LD-(\d+)$/.exec(l.leadCode || ''); if (m) maxNo = Math.max(maxNo, Number(m[1])); }
 
@@ -64,8 +77,9 @@ export async function runImport({ sqlText, companyId, write, batch = `php-${stam
     const id = String(old.lead_id);
     const m = mapLead(old, { buyer: buyerByQuery.get(String(old.query_id ?? '')) || null, comments: commentsOf.get(id) || [], history: historyOf.get(id) || [], regrets: regretsOf.get(id) || [] });
     for (const g of m.gaps) gaps[g] = (gaps[g] || 0) + 1;
-    const same = m.fields.indiamartQueryId && byQuery.get(m.fields.indiamartQueryId);
-    if (same) { merges.push({ lead: same, m }); continue; }
+    const byQ = m.fields.indiamartQueryId && byQuery.get(m.fields.indiamartQueryId);
+    const same = (byQ && !claimed.has(String(byQ._id)) && byQ) || sameEnquiry(m.fields, m.createdAt);
+    if (same) { claimed.add(String(same._id)); merges.push({ lead: same, m, why: same === byQ ? 'query' : 'sameEnquiry' }); continue; }
     no += 1;
     const doc = new Lead({ ...m.fields, leadCode: `LD-${String(no).padStart(4, '0')}`, companyId: cid, notes: m.notes, history: m.history, importBatch: batch });
     const bad = doc.validateSync();
@@ -77,7 +91,10 @@ export async function runImport({ sqlText, companyId, write, batch = `php-${stam
   }
 
   const summary = {
-    batch, oldLeads: data.leads.length, toImport: toInsert.length, mergeIntoExisting: merges.length, alreadyImported: skipped.length,
+    batch, oldLeads: data.leads.length, toImport: toInsert.length, mergeIntoExisting: merges.length,
+    mergedBy: { indiamartQuery: merges.filter((x) => x.why === 'query').length, sameBuyerProductDay: merges.filter((x) => x.why === 'sameEnquiry').length },
+    merged: merges.map((x) => `${x.lead.leadCode} ← old #${x.m.fields.legacyLeadId}${x.why === 'query' ? '' : ' (same buyer + product, same day)'}`),
+    alreadyImported: skipped.length,
     codes: toInsert.length ? `${toInsert[0].leadCode} → ${toInsert.at(-1).leadCode}` : '—',
     byStatus: count(toInsert, (l) => (['Hot', 'Warm', 'Cold', 'Pending', 'Star Lead', 'Followup', 'New', 'Won'].includes(l.status) ? l.status : 'Disqualified')),
     bySource: count(toInsert, (l) => l.source), byStage: count(toInsert, (l) => l.stage),
@@ -94,9 +111,10 @@ export async function runImport({ sqlText, companyId, write, batch = `php-${stam
     await Lead.collection.insertMany(toInsert.slice(i, i + BATCH_SIZE), { ordered: true });
     log(`  inserted ${Math.min(i + BATCH_SIZE, toInsert.length)} / ${toInsert.length}`);
   }
-  for (const { lead, m } of merges) {
+  for (const { lead, m, why } of merges) {
+    const label = why === 'query' ? 'From the old system (the same IndiaMART enquiry)' : 'From the old system (the same buyer and product, same day)';
     await Lead.collection.updateOne({ _id: lead._id }, {
-      $push: { notes: { $each: withIds(m.notes) }, history: { $each: withIds(m.history.map((h) => ({ ...h, action: h.action.replace(/^Imported from the old system$/, 'From the old system (the same IndiaMART enquiry)') })) ) } },
+      $push: { notes: { $each: withIds(m.notes) }, history: { $each: withIds(m.history.map((h) => ({ ...h, action: h.action.replace(/^Imported from the old system$/, label) })) ) } },
       $set: { legacyLeadId: m.fields.legacyLeadId },
     });
   }

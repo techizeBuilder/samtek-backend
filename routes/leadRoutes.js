@@ -14,6 +14,7 @@ import {
   checkExistingLead,
   getAssignableUsers,
   markLeadAsWon,
+  setLeadResultHandler, getLeadDiscipline, saveLeadDiscipline, getTeamFollowups, // feature 47
   getLeadProductWarranty,
   requestPaymentCheck,
   updatePaymentCheckStatus,
@@ -72,6 +73,11 @@ router.get('/',                           leadsViewOrAccountsSales, getLeads);
 router.get('/dashboard-stats',            leadsView, getLeadDashboardStats);
 router.get('/check',                      leadsView, checkExistingLead);
 router.get('/users',                      leadsView, getAssignableUsers);
+// Feature 47 slice 1: the discipline settings (the Company Admin saves; checked in the handler), the team panel
+// (Sales Head / Company Admin, checked in the handler), and Mark as Lost / Nurture / Reopen.
+router.get('/discipline',                getLeadDiscipline);
+router.put('/discipline',                saveLeadDiscipline);
+router.get('/team-followups',            getTeamFollowups);
 
 // Feature 37 (1 Dec 2026): /api-settings removed. Any Sales user could read every integration secret
 // and overwrite them for every company. The Company Admin's own: /api/admin-settings/integrations.
@@ -98,6 +104,7 @@ router.post('/:id/upload-documents',      leadsEdit, leadDocumentUpload.fields([
 ]), uploadLeadDocuments);
 router.post('/:id/add-document',          leadsEdit, leadDocumentUpload.single('file'), addLeadDocument);
 router.post('/:id/won',                   leadsEdit, markLeadAsWon);
+router.post('/:id/result',                leadsEdit, setLeadResultHandler); // feature 47
 router.delete('/:id',                     leadsDelete, deleteLead);
 router.get('/:id/call-logs',              leadsView, getCallLogs);
 

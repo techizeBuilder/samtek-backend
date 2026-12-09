@@ -108,7 +108,9 @@ const DispatchOrderSchema = new mongoose.Schema({
     comments: { type: String, default: '' },
     collectedAt: { type: Date },
     submittedViaForm: { type: Boolean, default: false }, // true = customer filled the form themselves
-    feedbackToken: { type: String, default: null, index: true },
+    // Security row 15 G2 (8 Dec 2026): the code in the customer's feedback link. Never loaded unless asked for.
+    // Screens get only "a link was sent" (see getDispatchedOrders).
+    feedbackToken: { type: String, default: null, index: true, select: false },
     feedbackTokenExpiry: { type: Date, default: null }
   },
 
