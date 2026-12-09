@@ -1700,6 +1700,7 @@ export const receiveWebsiteWebhook = async (req, res) => {
     const capacity = (input.capacity || input['form_field-capacity'] || '').trim();
     const budget = (input.budget || input['form_field-budget'] || '').trim();
     const purchaseTimeline = (input.purchase_timeline || input['form_field-purchase_timeline'] || '').trim();
+    const source = (input.source || input['form_field-source'] || '').trim();
 
     if (!mobile && !email) {
       return res.status(400).json({ success: false, message: 'Mobile or Email required' });
@@ -1716,7 +1717,7 @@ export const receiveWebsiteWebhook = async (req, res) => {
       assignedUserIds: websiteAssignees,
       dedupeQuery: null,
       buildFields: () => ({
-        source: 'Website',
+        source: source || 'Website',
         status: 'New',
         stage: 'N/A',
         productRequired: product,
