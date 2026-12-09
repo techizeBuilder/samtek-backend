@@ -9,6 +9,7 @@ import VendorApprovalRequest from '../../models/VendorApprovalRequest.js';
 import IncentiveRequest from '../../models/IncentiveRequest.js';
 import ConductNote from '../../models/ConductNote.js';
 import LeadSettingRequest from '../../models/LeadSettingRequest.js';
+import Campaign from '../../models/Campaign.js';
 import { waitingList } from '../standards/standardService.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
@@ -27,11 +28,11 @@ async function countOldest(Model, q, dateField = 'createdAt') {
 }
 
 /** The 8 queues, in the order the page shows them. */
-export const QUEUES = ['headRoles', 'purchaseOrders', 'outsourceOrders', 'vendors', 'standardHours', 'incentives', 'warnings', 'leadSettings'];
+export const QUEUES = ['headRoles', 'purchaseOrders', 'outsourceOrders', 'vendors', 'standardHours', 'incentives', 'warnings', 'leadSettings', 'campaignBudgets'];
 
 export async function waitingFor(companyId) {
   const cid = oid(companyId);
-  const [headRoles, poPending, poCancel, outsourceOrders, vendors, standards, incentives, warnings, leadSettings] = await Promise.all([
+  const [headRoles, poPending, poCancel, outsourceOrders, vendors, standards, incentives, warnings, leadSettings, campaignBudgets] = await Promise.all([
     // Feature 31: a Head role from HR (new user, role change, Give Login)
     countOldest(User, { companyId: cid, 'headApproval.status': 'pending' }, 'headApproval.requestedAt'),
     // POs above the approval limit, and Purchase's cancellation requests
@@ -46,6 +47,8 @@ export async function waitingFor(companyId) {
     // Feature 24: warnings HR sent up for immediate action
     countOldest(ConductNote, { company: cid, status: 'Pending', immediate: true }),
     countOldest(LeadSettingRequest, { companyId: cid, status: 'Pending' }),
+    // Feature 47 slice 4: a Marketing Head's campaign budget waiting for the Company Admin
+    countOldest(Campaign, { companyId: cid, 'budgetRequest.status': 'pending' }, 'budgetRequest.requestedAt'),
   ]);
 
   const cancelDates = poCancel.flatMap((p) => (p.cancellations || []).filter((c) => c.status === 'Requested').map((c) => c.requestedAt || p.createdAt));
@@ -62,7 +65,7 @@ export async function waitingFor(companyId) {
     flags: standards.flags.length,
   };
 
-  const items = { headRoles, purchaseOrders, outsourceOrders, vendors, standardHours, incentives, warnings, leadSettings };
+  const items = { headRoles, purchaseOrders, outsourceOrders, vendors, standardHours, incentives, warnings, leadSettings, campaignBudgets };
   return {
     total: QUEUES.reduce((s, k) => s + (items[k].count || 0), 0),
     items: QUEUES.map((key) => ({ key, ...items[key] })),

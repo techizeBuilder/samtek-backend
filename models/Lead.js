@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { pickCampaign } from '../services/campaigns/match.js'; // feature 47 slice 3
 
 const leadHistorySchema = new mongoose.Schema({
   action: {
@@ -136,6 +137,12 @@ const leadSchema = new mongoose.Schema({
     machineMaterial: String, automation: String, budgetDecided: String, budgetRange: String,
     timeline: String, decisionMaker: String, readiness: String, projectType: String,
   },
+  // Feature 47 slice 3 (9 Dec 2026): the lead's campaign (automatic when exactly one fits, or picked by a head), and
+  // the ad ids its lead form sent (Google Ads campaign id / name, Facebook form id / ad id) for the automatic rule.
+  campaignId: { type: mongoose.Schema.Types.ObjectId, ref: 'Campaign', default: undefined },
+  campaignBy: { type: String, enum: ['auto', 'hand'], default: undefined },
+  campaignAt: { type: Date, default: undefined },
+  adRef: { campaignId: String, campaignName: String, formId: String, adId: String },
   
   // Buyer / Company Details
   companyName: {
@@ -258,11 +265,15 @@ leadSchema.index({ companyId: 1, result: 1, assignedTo: 1, nextFollowUpDate: 1 }
 leadSchema.index({ companyId: 1, result: 1, assignedAt: 1, firstContactAt: 1 });
 // Feature 47 slice 2 (9 Dec 2026): the period's leads (the Sales Funnel; also the Company Admin dashboard's new leads).
 leadSchema.index({ companyId: 1, createdAt: -1 });
+// Feature 47 slice 3 (9 Dec 2026): the leads of a campaign (slice 4: and its latest lead, for the "no leads" bell).
+leadSchema.index({ companyId: 1, campaignId: 1, createdAt: -1 });
 // A new lead starts Open (and, if someone has it, assigned now). insertMany skips this: such leads read as Open.
-leadSchema.pre('save', function setResultOnCreate() {
+// Feature 47 slice 3: a new lead also gets its campaign when exactly one fits (services/campaigns/match.js).
+leadSchema.pre('save', async function setResultOnCreate() {
   if (this.isNew) {
     if (!this.result) this.result = this.status === 'Won' ? 'Won' : 'Open';
     if (this.assignedTo && !this.assignedAt) this.assignedAt = new Date();
+    await pickCampaign(this);
   }
 });
 

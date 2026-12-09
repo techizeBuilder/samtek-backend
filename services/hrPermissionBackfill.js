@@ -107,6 +107,11 @@ export const SALES_FUNNEL_GRANTS = [
   { roles: ['Marketing Head'], module: 'marketing', actions: { view: true } },
 ];
 
+// Feature 47 slice 3 (9 Dec 2026): the Campaigns page, all actions, to the Marketing Head (decision G).
+export const CAMPAIGNS_GRANTS = [
+  { roles: ['Marketing Head'], module: 'marketing', actions: { view: true, add: true, edit: true, delete: true } },
+];
+
 // Feature 12's grant, kept here so the suite can call exactly what the server runs.
 export const ORDER_TRACKING_GRANTS = [
   { roles: ['Complaint Management Head'], module: 'complaints', actions: { view: true, add: true, edit: true, delete: true } },

@@ -54,6 +54,10 @@ const marketingExpenseSchema = new mongoose.Schema({
     ref: 'User',
     required: true,
   },
+  // Feature 47 slice 3 (9 Dec 2026): an expense with a campaign is that campaign's spend (decision A); a fee spread
+  // over months is saved as one expense per month sharing a spreadGroup.
+  campaignId: { type: mongoose.Schema.Types.ObjectId, ref: 'Campaign', default: undefined },
+  spreadGroup: { type: String, default: undefined },
 }, {
   timestamps: true, // createdAt = exact date+time this expense was logged
 });
@@ -61,5 +65,6 @@ const marketingExpenseSchema = new mongoose.Schema({
 marketingExpenseSchema.index({ companyId: 1, date: -1 });
 marketingExpenseSchema.index({ companyId: 1, category: 1 });
 marketingExpenseSchema.index({ companyId: 1, addedBy: 1 });
+marketingExpenseSchema.index({ companyId: 1, campaignId: 1, date: -1 }); // feature 47 slice 3
 
 export default mongoose.model('MarketingExpense', marketingExpenseSchema);

@@ -20,7 +20,39 @@ import { periodRanges } from '../companyDashboard/month.js';
 import { indiaDate } from '../deviceSync/deviceProcess.js';
 import { disciplineContext, resultFilter } from '../leads/leadDiscipline.js';
 import { funnelReport, DEAD_ORDER } from './funnel.js';
-import { median, NOT_ASSIGNED } from './clean.js';
+import { median, NOT_ASSIGNED, pct } from './clean.js';
+import Sale from '../../models/Sale.js';
+import SalesTarget from '../../models/SalesTarget.js';
+import { PAKKA_REAL } from '../finance/financeSummary.js';
+
+/**
+ * Feature 47 slice 4 (decision D): one figure against its target. pace = where the month should be by today
+ * (target × day of month ÷ days in month); ahead = achieved ≥ pace. null when no target is set.
+ */
+export function againstTarget(achieved, target, dayOfMonth, daysInMonth) {
+  if (target == null) return null;
+  const pace = Math.round(target * (dayOfMonth / daysInMonth) * 100) / 100;
+  return { target, achieved, pct: pct(achieved, target), pace, ahead: achieved >= pace };
+}
+
+/** Pakka bills dated in the month on orders made from each owner's leads → Map(owner → ₹). Bounded by the month. */
+async function billedByOwner(cid, start, end) {
+  const bills = await Sale.aggregate([
+    { $match: { companyId: cid, saleDate: { $gte: start, $lte: end }, order: { $ne: null }, ...PAKKA_REAL } },
+    { $group: { _id: '$order', s: { $sum: '$totalAmount' } } },
+  ]);
+  if (!bills.length) return new Map();
+  const orders = await Order.find({ _id: { $in: bills.map((b) => b._id) }, leadId: { $ne: null } }).select('leadId').lean();
+  const leads = await Lead.find({ _id: { $in: orders.map((o) => o.leadId) } }).select('assignedTo').lean();
+  const ownerOfLead = new Map(leads.map((l) => [String(l._id), l.assignedTo ? String(l.assignedTo) : 'none']));
+  const leadOfOrder = new Map(orders.map((o) => [String(o._id), String(o.leadId)]));
+  const out = new Map();
+  for (const b of bills) {
+    const owner = ownerOfLead.get(leadOfOrder.get(String(b._id)));
+    if (owner) out.set(owner, (out.get(owner) || 0) + b.s);
+  }
+  return out;
+}
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const DAY = 86400000;
@@ -76,7 +108,7 @@ export async function funnelDashboard(companyId, now = new Date()) {
   const [
     open, newToday, quotesToday, ordersToday, paidToday,
     leadsCur, leadsPrev, funnelCur, funnelPrev, quotesCur, quotesPrev, ordersCur, ordersPrev, billedCur, billedPrev, paidCur, paidPrev,
-    lostCur, respMonth, leadsByMonth, ordersByMonth,
+    lostCur, respMonth, leadsByMonth, ordersByMonth, target, ownerBilled,
   ] = await Promise.all([
     openLeadsByOwner(cid, ctx.reasons, now),
     Lead.countDocuments({ companyId: cid, createdAt: { $gte: todayStart } }),
@@ -111,6 +143,8 @@ export async function funnelDashboard(companyId, now = new Date()) {
       { $match: { companyId: cid, leadId: { $ne: null }, createdAt: { $gte: months[0].start, $lte: now }, status: { $nin: DEAD_ORDER } } },
       { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone: TZ } }, n: { $sum: 1 } } },
     ]),
+    SalesTarget.findOne({ companyId: cid, month: indiaDate(now).slice(0, 7) }).lean(), // slice 4
+    billedByOwner(cid, R.start, R.end),
   ]);
 
   // Team: the open leads per owner + this month's response, quotations and orders, counted for the lead's owner.
@@ -130,8 +164,15 @@ export async function funnelDashboard(companyId, now = new Date()) {
   const ids = [...team.keys()].filter((k) => k !== 'none');
   const people = ids.length ? await User.find({ _id: { $in: ids }, companyId: cid }).select('fullName username').lean() : [];
   const names = new Map(people.map((u) => [String(u._id), u.fullName || u.username]));
+  // Slice 4: each person's billed this month, and their targets (people with a target show even with no open lead).
+  for (const p of target?.people || []) row(p.person);
   const teamRows = [...team.values()]
-    .map((r) => ({ ...r, name: r.person === 'none' ? NOT_ASSIGNED : names.get(r.person) || 'Someone no longer here' }))
+    .map((r) => {
+      const t = (target?.people || []).find((p) => String(p.person) === r.person);
+      const billed = Math.round((ownerBilled.get(r.person) || 0) * 100) / 100;
+      return { ...r, billedMonth: billed, targetOrders: t?.ordersWon ?? null, targetBilled: t?.billed ?? null,
+        name: r.person === 'none' ? NOT_ASSIGNED : names.get(r.person) || t?.name || 'Someone no longer here' };
+    })
     .sort((a, b) => (a.person === 'none') - (b.person === 'none') || b.overdue - a.overdue || b.open - a.open || a.name.localeCompare(b.name));
 
   const sum = (k) => open.reduce((s, o) => s + (o[k] || 0), 0);
@@ -157,6 +198,19 @@ export async function funnelDashboard(companyId, now = new Date()) {
       lostByReason: lostCur.map((r) => ({ reason: r._id || 'Other', count: r.n })),
     },
     team: teamRows,
+    targets: (() => {
+      const dayKey = indiaDate(now), y = +dayKey.slice(0, 4), mo = +dayKey.slice(5, 7);
+      const day = +dayKey.slice(8, 10), days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+      const c = target?.company || {};
+      return {
+        month: dayKey.slice(0, 7), dayOfMonth: day, daysInMonth: days,
+        leads: againstTarget(leadsCur, c.leads ?? null, day, days),
+        qualified: againstTarget(funnelCur.funnel.qualified, c.qualified ?? null, day, days),
+        ordersWon: againstTarget(ordersCur.length, c.ordersWon ?? null, day, days),
+        billed: againstTarget(billedCur, c.billed ?? null, day, days),
+        collected: againstTarget(paidCur, c.collected ?? null, day, days),
+      };
+    })(),
     chart: months.map((m) => ({ month: m.key, leads: lm.get(m.key) || 0, ordersWon: om.get(m.key) || 0 })),
     firstContactHours: ctx.settings.firstContactHours,
   };

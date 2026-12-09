@@ -9,6 +9,7 @@ import { fetchIndiamartLeads, indiamartQueryIdOf, indiamartLeadFields } from '..
 import CallLog from '../models/CallLog.js';
 import GlobalAdminSettings from '../models/GlobalAdminSettings.js';
 import AdminSettings from '../models/AdminSettings.js';
+import Campaign from '../models/Campaign.js'; // feature 47 slice 3
 import notificationService from '../services/notificationService.js';
 // Feature 47 slice 1 (8 Dec 2026): lead discipline.
 import { openLeadsByOwner } from '../services/salesFunnel/dashboard.js'; // feature 47 slice 2
@@ -111,7 +112,8 @@ async function fanOutLeadToCompanies({ companyIds, assignedUserIds, dedupeQuery,
 // Create new lead
 export const createLead = async (req, res) => {
   try {
-    const leadData = req.body;
+    // Feature 47 slice 3: the campaign and the ad ids are never taken from the form (the save hook / a head sets them).
+    const { campaignId: _cId, campaignBy: _cBy, campaignAt: _cAt, adRef: _adRef, ...leadData } = req.body || {};
 
     // ─── Server-side Validation ──────────────────────────────────
     const errors = [];
@@ -729,6 +731,33 @@ export const updateLead = async (req, res) => {
 };
 
 // ── Feature 47 slice 1 (8 Dec 2026): Mark as Lost / Nurture / Reopen, the rules' settings, the team panel ──
+// Feature 47 slice 3 (decision H): a head picks (or clears) a lead's campaign by hand; the automatic rule never
+// changes it afterwards. PUT /api/leads/:id/campaign { campaignId | null }
+const CAMPAIGN_PICKERS = ['Company Admin', 'Sales Head', 'Marketing Head', 'Super Admin', 'Superadmin'];
+export const setLeadCampaign = async (req, res) => {
+  try {
+    if (!CAMPAIGN_PICKERS.includes(req.user.role)) return res.status(403).json({ success: false, message: 'Only the heads change a lead\u2019s campaign.' });
+    const lead = await Lead.findOne({ _id: req.params.id, companyId: req.user.companyId });
+    if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
+    const raw = req.body?.campaignId;
+    let campaign = null;
+    if (raw) {
+      if (!mongoose.isValidObjectId(String(raw))) return res.status(400).json({ success: false, message: 'Unknown campaign.' });
+      campaign = await Campaign.findOne({ _id: raw, companyId: lead.companyId }).select('name').lean();
+      if (!campaign) return res.status(400).json({ success: false, message: 'Not one of your company\u2019s campaigns.' });
+    }
+    lead.campaignId = campaign ? campaign._id : undefined;
+    lead.campaignBy = 'hand';
+    lead.campaignAt = new Date();
+    lead.history.push({ action: 'Campaign Changed', notes: campaign ? `${campaign.name} (by hand)` : 'No campaign (by hand)', performedBy: req.user._id, byName: req.user.fullName || req.user.username });
+    await lead.save();
+    res.json({ success: true, campaignId: lead.campaignId || null, campaignBy: 'hand', name: campaign?.name || null });
+  } catch (error) {
+    console.error('Error setting lead campaign:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
 export const setLeadResultHandler = async (req, res) => {
   try {
     const lead = await Lead.findById(req.params.id);
@@ -787,6 +816,13 @@ export const saveLeadDiscipline = async (req, res) => {
       if (b[k] === undefined) continue;
       const v = String(b[k] ?? '').trim();
       if (v && !stages.includes(v)) return res.status(400).json({ success: false, message: "Pick one of the company's lead stages." });
+      $set[`leadDiscipline.${k}`] = v;
+    }
+    // Feature 47 slice 4: the campaign bells' settings (left out = unchanged).
+    for (const [k, lo, hi] of [['campaignNoLeadDays', 1, 90], ['cplJumpPct', 10, 500], ['cplJumpMinLeads', 1, 1000]]) {
+      if (b[k] === undefined || b[k] === '') continue;
+      const v = num(b[k], lo, hi);
+      if (v === null) return res.status(400).json({ success: false, message: 'Campaign bells: no leads 1–90 days, CPL jump 10–500%, at least 1–1000 leads.' });
       $set[`leadDiscipline.${k}`] = v;
     }
     const $unset = {};
@@ -1883,6 +1919,8 @@ export const receiveGoogleAdsWebhook = async (req, res) => {
         describeRequirements: [columns.CITY, columns.STATE, columns.POSTAL_CODE].filter(Boolean).join(', ')
           || `Lead from Google Ads campaign ${payload.campaign_name || payload.campaign_id || ''}`,
         googleAdsLeadId: leadId || null,
+        // Feature 47 slice 3 (decision I): kept on the lead so the campaign rule can use them.
+        adRef: { campaignId: String(payload.campaign_id || ''), campaignName: String(payload.campaign_name || ''), formId: String(payload.form_id || '') },
         companyName: columns.COMPANY_NAME || name,
         contactPerson: name,
         mobile,
@@ -2035,6 +2073,7 @@ async function processFacebookLead(pageId, leadgenId, changeValue) {
       describeRequirements: [fields.city, fields.state, fields.zip_code].filter(Boolean).join(', ')
         || `Lead from Facebook Ads form ${changeValue.form_id || ''}`,
       facebookLeadId: leadgenId,
+      adRef: { formId: String(changeValue.form_id || ''), adId: String(changeValue.ad_id || '') }, // feature 47 slice 3
       companyName: fields.company_name || name,
       contactPerson: name,
       mobile,

@@ -15,6 +15,7 @@ import {
   getAssignableUsers,
   markLeadAsWon,
   setLeadResultHandler, getLeadDiscipline, saveLeadDiscipline, getTeamFollowups, // feature 47
+  setLeadCampaign, // feature 47 slice 3
   getLeadProductWarranty,
   requestPaymentCheck,
   updatePaymentCheckStatus,
@@ -105,6 +106,7 @@ router.post('/:id/upload-documents',      leadsEdit, leadDocumentUpload.fields([
 router.post('/:id/add-document',          leadsEdit, leadDocumentUpload.single('file'), addLeadDocument);
 router.post('/:id/won',                   leadsEdit, markLeadAsWon);
 router.post('/:id/result',                leadsEdit, setLeadResultHandler); // feature 47
+router.put('/:id/campaign',               setLeadCampaign); // feature 47 slice 3: the heads (checked in the handler)
 router.delete('/:id',                     leadsDelete, deleteLead);
 router.get('/:id/call-logs',              leadsView, getCallLogs);
 

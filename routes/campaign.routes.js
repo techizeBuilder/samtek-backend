@@ -1,0 +1,272 @@
+// Feature 47 slice 3 (9 Dec 2026): campaigns and their spend. docs/client-features-2026-12/47-marketing-slice3-*.md
+// Who (decision G): the Company Admin by role, or the "Campaigns" tick in Marketing (view to see; add / edit / delete
+// to change). /options (names only) is open to every logged-in person of the company (the lead and expense forms).
+import express from 'express';
+import mongoose from 'mongoose';
+import { authenticateToken } from '../middleware/auth.js';
+import { userHasPermission } from '../middleware/permissions.js';
+import { isObjectIdString } from '../middleware/validIds.js';
+import Campaign, { CAMPAIGN_PLATFORMS, CAMPAIGN_OBJECTIVES } from '../models/Campaign.js';
+import Lead from '../models/Lead.js';
+import AdminSettings from '../models/AdminSettings.js';
+import MarketingExpense, { MARKETING_EXPENSE_CATEGORIES } from '../models/MarketingExpense.js';
+import { campaignName, uniqueName } from '../services/campaigns/naming.js';
+import { spreadAmount } from '../services/campaigns/spread.js';
+import { linkPastLeads, clearCampaignCache } from '../services/campaigns/match.js';
+import { funnelReport } from '../services/salesFunnel/funnel.js';
+import { checkBudgetBell, bellTo, companyAdmins } from '../services/campaigns/alerts.js'; // slice 4
+import { FUNNEL_PERIODS, RangeError400 } from '../services/salesFunnel/ranges.js';
+
+const router = express.Router();
+router.use(authenticateToken);
+router.use((req, res, next) => (req.user?.companyId ? next() : res.status(400).json({ success: false, message: 'This login has no company.' })));
+const companyOf = (req) => new mongoose.Types.ObjectId(String(req.user.companyId?._id || req.user.companyId));
+
+export const hasCampaignAccess = (u, action = 'view') => !!u && (u.role === 'Company Admin' || userHasPermission(u, 'marketing', 'campaigns', action));
+const can = (action) => (req, res, next) => (hasCampaignAccess(req.user, action) ? next() : res.status(403).json({ success: false, message: 'Access denied' }));
+
+class Bad extends Error {}
+const fail = (res, err, what) => {
+  if (err instanceof Bad || err instanceof RangeError400) return res.status(400).json({ success: false, message: err.message });
+  if (err?.code === 11000) return res.status(400).json({ success: false, message: 'A campaign with this name already exists.' });
+  console.error(`[campaigns] ${what}`, err);
+  return res.status(500).json({ success: false, message: 'Something went wrong.' });
+};
+const day = (s, end = false) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s || ''))) return null;
+  const d = new Date(`${s}T${end ? '23:59:59.999' : '00:00:00'}+05:30`);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+const text = (v, max, label) => {
+  const t = String(v ?? '').trim();
+  if (t.length > max) throw new Bad(`${label}: at most ${max} letters.`);
+  return t;
+};
+export const statusOf = (c, now = new Date()) => (c.paused ? 'Paused'
+  : new Date(c.startDate) > now ? 'Planned' : c.endDate && new Date(c.endDate) < now ? 'Ended' : 'Live');
+
+/** The campaign fields from a request body (all checked). */
+function readCampaign(b = {}) {
+  if (!CAMPAIGN_PLATFORMS.includes(b.platform)) throw new Bad('Pick a platform.');
+  const objective = b.objective || 'Leads';
+  if (!CAMPAIGN_OBJECTIVES.includes(objective)) throw new Bad('Pick an objective.');
+  const startDate = day(b.startDate);
+  if (!startDate) throw new Bad('Give the start date.');
+  const endDate = b.endDate ? day(b.endDate, true) : null;
+  if (b.endDate && !endDate) throw new Bad('The end date is not a date.');
+  if (endDate && endDate < startDate) throw new Bad('The end date must not be before the start.');
+  const monthlyBudget = b.monthlyBudget === '' || b.monthlyBudget == null ? 0 : Number(b.monthlyBudget);
+  if (!(monthlyBudget >= 0 && monthlyBudget <= 1e9)) throw new Bad('The monthly budget must be 0 or more.');
+  const source = text(b.match?.source, 80, 'Source');
+  if (!source) throw new Bad('Say which lead source brings this campaign\'s leads.');
+  const rawIds = Array.isArray(b.match?.adIds) ? b.match.adIds : String(b.match?.adIds || '').split(',');
+  const adIds = [...new Set(rawIds.map((x) => String(x ?? '').trim()).filter(Boolean))];
+  if (adIds.length > 20 || adIds.some((x) => x.length > 80)) throw new Bad('At most 20 ad ids, 80 letters each.');
+  return {
+    platform: b.platform, objective, startDate, endDate, monthlyBudget,
+    product: text(b.product, 60, 'Product') || 'All products',
+    region: text(b.region, 60, 'Region') || 'All India',
+    paused: !!b.paused, notes: text(b.notes, 500, 'Notes'), match: { source, adIds },
+  };
+}
+async function nameFor(cid, fields, exceptId = null) {
+  const others = await Campaign.find({ companyId: cid, ...(exceptId ? { _id: { $ne: exceptId } } : {}) }).select('name').lean();
+  return uniqueName(campaignName(fields), others.map((o) => o.name));
+}
+// Feature 47 slice 4 (decision B): budgets set by anyone but the Company Admin (or Super Admin) wait for the Company
+// Admin; the approved monthlyBudget applies meanwhile.
+const decides = (u) => ['Company Admin', 'Super Admin', 'Superadmin'].includes(u?.role);
+const who = (u) => u?.fullName || u?.username || 'someone';
+const rupees = (n) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
+/** A budget asked for by someone who doesn't decide: set (or replace) the waiting request and tell the Company Admins. */
+async function askBudget(c, amount, user) {
+  if (c.budgetRequest?.status === 'pending') {
+    if (c.budgetRequest.amount === amount) return false;
+    c.budgetHistory.push({ amount: c.budgetRequest.amount, from: c.monthlyBudget, status: 'replaced', requestedByName: c.budgetRequest.requestedByName, requestedAt: c.budgetRequest.requestedAt, decidedByName: who(user), decidedAt: new Date() });
+  }
+  c.budgetRequest = { amount, status: 'pending', requestedBy: user._id, requestedByName: who(user), requestedAt: new Date() };
+  return true;
+}
+const tellAdmins = async (c, user) => bellTo(await companyAdmins(c.companyId), c.companyId, 'Campaign budget waiting for you',
+  `${who(user)} asks for a monthly budget of ${rupees(c.budgetRequest.amount)} on ${c.name} (now ${rupees(c.monthlyBudget)}).`, { data: { campaignId: String(c._id), link: '/hrms/CompanyAdmin/campaigns' } });
+
+async function own(req, res) {
+  if (!isObjectIdString(req.params.id)) { res.status(400).json({ success: false, message: 'Unknown campaign.' }); return null; }
+  const c = await Campaign.findOne({ _id: req.params.id, companyId: companyOf(req) });
+  if (!c) res.status(404).json({ success: false, message: 'Campaign not found.' });
+  return c;
+}
+
+// GET /options: names for the lead / expense / funnel pickers (any logged-in person of the company)
+router.get('/options', async (req, res) => {
+  try {
+    const rows = await Campaign.find({ companyId: companyOf(req) }).select('name platform startDate endDate paused').sort({ startDate: -1 }).lean();
+    res.json({ success: true, campaigns: rows.map((c) => ({ id: String(c._id), name: c.name, platform: c.platform, status: statusOf(c) })) });
+  } catch (err) { fail(res, err, 'options'); }
+});
+
+// GET /sources: the lead sources to pick from (the company's list + those used on leads in the last 12 months)
+router.get('/sources', can('view'), async (req, res) => {
+  try {
+    const cid = companyOf(req);
+    const [s, used] = await Promise.all([
+      AdminSettings.findOne({ companyId: cid }).select('leadSources').lean(),
+      Lead.distinct('source', { companyId: cid, createdAt: { $gte: new Date(Date.now() - 365 * 86400000) } }),
+    ]);
+    const seen = new Map();
+    for (const x of [...(s?.leadSources || []).map((l) => l.name), ...used]) { const t = String(x || '').trim(); if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t); }
+    res.json({ success: true, sources: [...seen.values()].sort((a, b) => a.localeCompare(b)), platforms: CAMPAIGN_PLATFORMS, objectives: CAMPAIGN_OBJECTIVES, categories: MARKETING_EXPENSE_CATEGORIES });
+  } catch (err) { fail(res, err, 'sources'); }
+});
+
+// GET /: the register
+router.get('/', can('view'), async (req, res) => {
+  try {
+    const rows = await Campaign.find({ companyId: companyOf(req) }).sort({ startDate: -1 }).lean();
+    res.json({ success: true, campaigns: rows.map((c) => ({ ...c, status: statusOf(c) })) });
+  } catch (err) { fail(res, err, 'list'); }
+});
+
+// GET /results?period=…: per campaign for the period (the Sales Funnel's campaign rows: spend, CPL, ROAS …)
+router.get('/results', can('view'), async (req, res) => {
+  try {
+    const period = req.query.period === undefined ? 'month' : String(req.query.period);
+    if (!FUNNEL_PERIODS.includes(period)) throw new Bad('Unknown period.');
+    const rep = await funnelReport(String(companyOf(req)), { period, from: req.query.from, to: req.query.to, hideOld: req.query.hideOld === '1' });
+    res.json({ success: true, period: rep.period, rows: rep.breakdowns.campaign, platforms: rep.breakdowns.platform, kpis: rep.kpis, funnel: rep.funnel, generalSpend: rep.generalSpend });
+  } catch (err) { fail(res, err, 'results'); }
+});
+
+// POST /: a new campaign (its name is built)
+router.post('/', can('add'), async (req, res) => {
+  try {
+    const cid = companyOf(req);
+    const f = readCampaign(req.body);
+    const asked = f.monthlyBudget;
+    const c = new Campaign({ ...f, monthlyBudget: decides(req.user) ? asked : 0, companyId: cid, name: await nameFor(cid, f), createdBy: req.user._id });
+    const waits = !decides(req.user) && asked > 0 && await askBudget(c, asked, req.user);
+    await c.save();
+    clearCampaignCache(cid);
+    if (waits) await tellAdmins(c, req.user);
+    res.status(201).json({ success: true, campaign: { ...c.toObject(), status: statusOf(c) } });
+  } catch (err) { fail(res, err, 'create'); }
+});
+
+// PUT /:id: change it (the name follows the fields)
+router.put('/:id', can('edit'), async (req, res) => {
+  try {
+    const c = await own(req, res); if (!c) return;
+    const f = readCampaign(req.body);
+    const asked = f.monthlyBudget;
+    let waits = false;
+    if (asked !== c.monthlyBudget && !decides(req.user)) {
+      waits = await askBudget(c, asked, req.user);
+      f.monthlyBudget = c.monthlyBudget; // the approved one stays until the Company Admin decides
+    } else if (asked !== c.monthlyBudget && decides(req.user)) {
+      if (c.budgetRequest?.status === 'pending') {
+        c.budgetHistory.push({ amount: c.budgetRequest.amount, from: c.monthlyBudget, status: 'replaced', requestedByName: c.budgetRequest.requestedByName, requestedAt: c.budgetRequest.requestedAt, decidedByName: who(req.user), decidedAt: new Date() });
+        c.budgetRequest = { amount: null, status: null };
+      }
+      c.budgetHistory.push({ amount: asked, from: c.monthlyBudget, status: 'approved', reason: 'Set by the Company Admin', requestedByName: who(req.user), requestedAt: new Date(), decidedByName: who(req.user), decidedAt: new Date() });
+    }
+    Object.assign(c, f, { name: await nameFor(c.companyId, f, c._id) });
+    await c.save();
+    clearCampaignCache(c.companyId);
+    if (waits) await tellAdmins(c, req.user);
+    if (decides(req.user) && asked > 0) await checkBudgetBell(c._id, [new Date()]);
+    res.json({ success: true, campaign: { ...c.toObject(), status: statusOf(c) } });
+  } catch (err) { fail(res, err, 'update'); }
+});
+
+// DELETE /:id: only with no spend (else end it); its leads lose the link
+router.delete('/:id', can('delete'), async (req, res) => {
+  try {
+    const c = await own(req, res); if (!c) return;
+    if (await MarketingExpense.exists({ companyId: c.companyId, campaignId: c._id })) throw new Bad('This campaign has spend: give it an end date instead of deleting it.');
+    const r = await Lead.updateMany({ companyId: c.companyId, campaignId: c._id }, { $unset: { campaignId: '', campaignBy: '', campaignAt: '' } });
+    await c.deleteOne();
+    clearCampaignCache(c.companyId);
+    res.json({ success: true, unlinked: r.modifiedCount });
+  } catch (err) { fail(res, err, 'delete'); }
+});
+
+// POST /:id/spend { amount, category, date | fromMonth + toMonth, notes }: saved as marketing expense(s) of this campaign
+router.post('/:id/spend', can('edit'), async (req, res) => {
+  try {
+    const c = await own(req, res); if (!c) return;
+    const b = req.body || {};
+    const category = b.category || 'Ads Cost';
+    if (!MARKETING_EXPENSE_CATEGORIES.includes(category)) throw new Bad('Unknown expense category.');
+    const notes = text(b.notes, 500, 'Notes');
+    let rows;
+    if (b.fromMonth || b.toMonth) {
+      try { rows = spreadAmount(b.amount, b.fromMonth, b.toMonth); } catch (e) { throw new Bad(e.message); }
+    } else {
+      const amount = Number(b.amount);
+      if (!(amount > 0)) throw new Bad('The amount must be more than 0.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ''))) throw new Bad('Give the date.');
+      rows = [{ date: new Date(`${b.date}T12:00:00+05:30`), amount: Math.round(amount * 100) / 100 }];
+    }
+    const spreadGroup = rows.length > 1 ? String(new mongoose.Types.ObjectId()) : undefined;
+    const saved = await MarketingExpense.insertMany(rows.map((r) => ({
+      companyId: c.companyId, campaignId: c._id, category, amount: r.amount, date: r.date, addedBy: req.user._id,
+      notes: notes || (spreadGroup ? `${c.name}: spread ${b.fromMonth} – ${b.toMonth}` : c.name), ...(spreadGroup ? { spreadGroup } : {}),
+    })));
+    await checkBudgetBell(c._id, rows.map((r) => r.date)); // slice 4
+    res.status(201).json({ success: true, expenses: saved.length, total: Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100 });
+  } catch (err) { fail(res, err, 'spend'); }
+});
+
+// GET /:id/spend?page=: its expenses, newest first
+router.get('/:id/spend', can('view'), async (req, res) => {
+  try {
+    const c = await own(req, res); if (!c) return;
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const q = { companyId: c.companyId, campaignId: c._id };
+    const [rows, total, sum] = await Promise.all([
+      MarketingExpense.find(q).sort({ date: -1 }).skip((page - 1) * 50).limit(50).populate('addedBy', 'fullName username').lean(),
+      MarketingExpense.countDocuments(q),
+      MarketingExpense.aggregate([{ $match: q }, { $group: { _id: null, s: { $sum: '$amount' } } }]),
+    ]);
+    res.json({ success: true, expenses: rows, total, amount: Math.round((sum[0]?.s || 0) * 100) / 100, page, pages: Math.ceil(total / 50) });
+  } catch (err) { fail(res, err, 'spend list'); }
+});
+
+// ── Feature 47 slice 4: the Company Admin decides a waiting budget; the asker (or a Campaigns editor) may withdraw it ──
+async function decide(req, res, status) {
+  try {
+    if (status !== 'withdrawn' && !decides(req.user)) return res.status(403).json({ success: false, message: 'Only the Company Admin decides budgets.' });
+    const c = await own(req, res); if (!c) return;
+    if (c.budgetRequest?.status !== 'pending') throw new Bad('No budget is waiting on this campaign.');
+    if (status === 'withdrawn' && !decides(req.user) && String(c.budgetRequest.requestedBy) !== String(req.user._id) && !hasCampaignAccess(req.user, 'edit')) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    const reason = text(req.body?.reason, 300, 'Reason');
+    if (status === 'rejected' && !reason) throw new Bad('Say why it is rejected.');
+    const r = c.budgetRequest;
+    c.budgetHistory.push({ amount: r.amount, from: c.monthlyBudget, status, reason, requestedByName: r.requestedByName, requestedAt: r.requestedAt, decidedByName: who(req.user), decidedAt: new Date() });
+    if (status === 'approved') c.monthlyBudget = r.amount;
+    const asker = r.requestedBy;
+    c.budgetRequest = { amount: null, status: null };
+    await c.save();
+    if (status !== 'withdrawn' && asker) {
+      bellTo([String(asker)], c.companyId, status === 'approved' ? 'Campaign budget approved' : 'Campaign budget not approved',
+        `${c.name}: ${rupees(r.amount)} a month ${status === 'approved' ? 'approved' : `not approved (${reason})`} by ${who(req.user)}.`, { data: { campaignId: String(c._id), link: '/marketing/campaigns' } });
+    }
+    if (status === 'approved') await checkBudgetBell(c._id, [new Date()]);
+    res.json({ success: true, campaign: { ...c.toObject(), status: statusOf(c) } });
+  } catch (err) { fail(res, err, `budget ${status}`); }
+}
+router.post('/:id/budget/approve', (req, res) => decide(req, res, 'approved'));
+router.post('/:id/budget/reject', (req, res) => decide(req, res, 'rejected'));
+router.post('/:id/budget/withdraw', (req, res) => decide(req, res, 'withdrawn'));
+
+// POST /:id/link: "Link past leads" (its automatic links redone; hand links kept)
+router.post('/:id/link', can('edit'), async (req, res) => {
+  try {
+    const c = await own(req, res); if (!c) return;
+    res.json({ success: true, ...(await linkPastLeads(c.toObject())) });
+  } catch (err) { fail(res, err, 'link'); }
+});
+
+export default router;

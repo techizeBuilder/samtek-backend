@@ -15,7 +15,8 @@ export class LeadRuleError extends Error {
 
 export const RESULTS = ['Open', 'Won', 'Lost', 'Nurture'];
 export const DEFAULT_INDUSTRIES = ['Food', 'Masala / Spices', 'Chemical', 'Pharma', 'Agriculture', 'Other'];
-export const DEFAULT_DISCIPLINE = { firstContactHours: 4, staleDays: 7, officeStart: '09:30', officeEnd: '18:30', qualifiedStage: 'Product Qualified' };
+export const DEFAULT_DISCIPLINE = { firstContactHours: 4, staleDays: 7, officeStart: '09:30', officeEnd: '18:30', qualifiedStage: 'Product Qualified',
+  campaignNoLeadDays: 7, cplJumpPct: 50, cplJumpMinLeads: 5 }; // the last three: feature 47 slice 4 (campaign bells)
 // Feature 47 slice 2 (9 Dec 2026): the funnel report's product groups, first match wins (Besan first, so "besan atta
 // plant" is Besan). Keywords are matched as plain text (includes), never as a regex. Counted on test-1's 13,417 leads:
 // these cover 93%. docs/client-features-2026-12/47-marketing-slice2-funnel-logic.md, part 3.

@@ -1,6 +1,19 @@
+import mongoose from 'mongoose';
 import MarketingExpense, { MARKETING_EXPENSE_CATEGORIES } from '../models/MarketingExpense.js';
+import Campaign from '../models/Campaign.js';
+import { checkBudgetBell } from '../services/campaigns/alerts.js'; // feature 47 slice 4
 
 const cid = (req) => req.user.companyId;
+
+// Feature 47 slice 3 (decision A): an expense may carry a campaign (it is then that campaign's spend).
+// → undefined (not sent: leave as is), null (cleared), or the campaign's id; 'bad' when not one of the company's.
+async function campaignFrom(req, raw) {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === '' || raw === 'none') return null;
+  if (!mongoose.isValidObjectId(String(raw))) return 'bad';
+  const c = await Campaign.findOne({ _id: raw, companyId: cid(req) }).select('_id').lean();
+  return c ? c._id : 'bad';
+}
 
 const canManage = (req, expense) => {
   const role = req.user.role;
@@ -21,6 +34,8 @@ export const createMarketingExpense = async (req, res) => {
     if (!category || !MARKETING_EXPENSE_CATEGORIES.includes(category)) {
       return res.status(400).json({ success: false, message: 'Invalid or missing expense category' });
     }
+    const campaignId = await campaignFrom(req, req.body.campaignId);
+    if (campaignId === 'bad') return res.status(400).json({ success: false, message: 'Not one of your company’s campaigns.' });
     const amountNum = Number(amount);
     if (!(amountNum > 0)) {
       return res.status(400).json({ success: false, message: 'Amount must be greater than 0' });
@@ -33,9 +48,11 @@ export const createMarketingExpense = async (req, res) => {
       date: date ? new Date(date) : new Date(),
       notes: notes || '',
       addedBy: req.user._id,
+      ...(campaignId ? { campaignId } : {}),
     });
 
-    const populated = await expense.populate('addedBy', 'fullName username');
+    if (campaignId) await checkBudgetBell(campaignId, [expense.date]); // slice 4
+    const populated = await expense.populate([{ path: 'addedBy', select: 'fullName username' }, { path: 'campaignId', select: 'name platform' }]);
     res.status(201).json({ success: true, data: populated });
   } catch (error) {
     console.error('Error creating marketing expense:', error);
@@ -50,6 +67,9 @@ export const getMarketingExpenses = async (req, res) => {
     const query = { companyId: cid(req) };
 
     if (category) query.category = category;
+    // Feature 47 slice 3: ?campaign=<id> | none
+    if (req.query.campaign === 'none') query.campaignId = null;
+    else if (req.query.campaign && mongoose.isValidObjectId(String(req.query.campaign))) query.campaignId = new mongoose.Types.ObjectId(String(req.query.campaign));
 
     if (month) {
       // month = 'YYYY-MM'
@@ -70,6 +90,7 @@ export const getMarketingExpenses = async (req, res) => {
     const [expenses, total, totalAmountAgg] = await Promise.all([
       MarketingExpense.find(query)
         .populate('addedBy', 'fullName username')
+        .populate('campaignId', 'name platform')
         .sort({ date: -1, createdAt: -1 })
         .skip(skip)
         .limit(limitNum)
@@ -173,8 +194,12 @@ export const updateMarketingExpense = async (req, res) => {
     }
     if (date !== undefined) expense.date = new Date(date);
     if (notes !== undefined) expense.notes = notes;
+    const campaignId = await campaignFrom(req, req.body.campaignId);
+    if (campaignId === 'bad') return res.status(400).json({ success: false, message: 'Not one of your company’s campaigns.' });
+    if (campaignId !== undefined) expense.campaignId = campaignId || undefined;
 
     await expense.save();
+    if (expense.campaignId) await checkBudgetBell(expense.campaignId, [expense.date]).catch(() => {}); // slice 4, after the save
     const populated = await expense.populate('addedBy', 'fullName username');
     res.json({ success: true, data: populated });
   } catch (error) {

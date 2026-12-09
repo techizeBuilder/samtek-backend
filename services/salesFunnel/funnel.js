@@ -22,6 +22,8 @@ import LeadQuotationHistory from '../../models/LeadQuotationHistory.js';
 import { PAKKA_REAL } from '../finance/financeSummary.js';
 import { disciplineContext } from '../leads/leadDiscipline.js';
 import { funnelRange } from './ranges.js';
+import Campaign from '../../models/Campaign.js';
+import { spendByCampaign, monthsTouched } from '../campaigns/spend.js';
 import {
   NOT_GIVEN, NOT_ASSIGNED, OTHER, sourceKey, productGroupOf, stateOf, capacityKgHr, capacityRange, CAPACITY_RANGES, median, pct,
 } from './clean.js';
@@ -29,7 +31,11 @@ import {
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const DAY = 86400000;
 export const DEAD_ORDER = ['cancelled', 'rejected', 'rejected_by_service'];
-export const DIMENSIONS = ['source', 'product', 'capacity', 'region', 'industry', 'salesperson'];
+// campaign / platform: feature 47 slice 3 (the lead's campaign, and that campaign's platform), with spend.
+export const DIMENSIONS = ['source', 'product', 'capacity', 'region', 'industry', 'salesperson', 'campaign', 'platform'];
+export const NO_CAMPAIGN = 'No campaign';
+const r2 = (n) => Math.round((n || 0) * 100) / 100;
+const per = (a, b) => (b ? r2(a / b) : null);
 
 // ── The leads of the period, with the filters (they run in the database) ──
 /**
@@ -53,8 +59,15 @@ export async function periodMatch(cid, range, { filters = {}, hideOld = false, c
   }
   if (f.product) match.productRequired = { $in: await rawIn('productRequired', f.product, (v) => productGroupOf(v, ctx.settings.productGroups)) };
   if (f.state) match.state = { $in: await rawIn('state', f.state, stateOf) };
-  if (f.industry) match['qualification.industry'] = f.industry === NOT_GIVEN ? { $in: [null, ''] } : f.industry;
+  // Industry: the qualification's (slice 1), else the one the website form sent (lead.industry). 9 Dec fix.
+  if (f.industry) {
+    const none = { $in: [null, ''] };
+    match.$and = [f.industry === NOT_GIVEN
+      ? { 'qualification.industry': none, industry: none }
+      : { $or: [{ 'qualification.industry': f.industry }, { 'qualification.industry': none, industry: f.industry }] }];
+  }
   if (f.owner) match.assignedTo = f.owner === 'none' ? null : oid(f.owner);
+  if (f.campaign) match.campaignId = f.campaign === 'none' ? null : oid(f.campaign); // slice 3
   return match;
 }
 
@@ -66,9 +79,11 @@ function flagStages({ stages, settings, reasons }, orderLeadIds, quotedIds) {
   const noResult = { $eq: [{ $ifNull: ['$result', null] }, null] };
   return [
     { $project: {
-      createdAt: 1, source: 1, productRequired: 1, state: 1, city: 1, assignedTo: 1, responseMinutes: 1,
-      industry: { $ifNull: ['$qualification.industry', ''] },
-      capQ: { $ifNull: ['$qualification.capacity', ''] }, capU: { $ifNull: ['$qualification.capacityUnit', ''] },
+      createdAt: 1, source: 1, productRequired: 1, state: 1, city: 1, assignedTo: 1, responseMinutes: 1, campaignId: 1,
+      // The qualification's industry / capacity (slice 1), else what the website form sent (lead.industry, lead.capacity).
+      industry: { $cond: [{ $gt: ['$qualification.industry', ''] }, '$qualification.industry', { $ifNull: ['$industry', ''] }] },
+      capQ: { $cond: [{ $gt: ['$qualification.capacity', ''] }, '$qualification.capacity', { $ifNull: ['$capacity', ''] }] },
+      capU: { $cond: [{ $gt: ['$qualification.capacity', ''] }, { $ifNull: ['$qualification.capacityUnit', ''] }, ''] },
       won: { $or: [{ $eq: ['$result', 'Won'] }, { $and: [noResult, { $eq: ['$status', 'Won'] }] }, { $in: ['$_id', orderLeadIds] }] },
       // Only compared with '' (the field holds the quotation PDF); never sent on.
       sent: { $or: [{ $gt: ['$quotation', ''] }, { $in: ['$_id', quotedIds] }] },
@@ -99,11 +114,15 @@ const RAW_KEY = {
   region: '$state',
   industry: '$industry',
   salesperson: '$assignedTo',
+  campaign: '$campaignId',
+  platform: '$campaignId', // cleaned to the campaign's platform
 };
 
 /** The clean row label of a raw key, per breakdown. */
-function cleaner(dim, ctx, names) {
+function cleaner(dim, ctx, names, camps = new Map()) {
   switch (dim) {
+    case 'campaign': return (k) => (k ? (camps.has(String(k)) ? String(k) : 'gone') : 'none');
+    case 'platform': return (k) => (k ? camps.get(String(k))?.platform || NO_CAMPAIGN : NO_CAMPAIGN);
     case 'source': return (k) => sourceKey(k) || '';
     case 'product': return (k) => productGroupOf(k, ctx.settings.productGroups);
     case 'capacity': return (k) => capacityRange(capacityKgHr(k?.q, k?.u, k?.p));
@@ -126,12 +145,26 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
   const range = given ? { key: 'range', start: given.start, end: given.end } : funnelRange(period, { from, to, now });
   // The settings, the orders made from leads and the ERP quotations since the period began, together.
   const ctxP = disciplineContext(cid);
-  const [ctx, orders, quotedIds, match] = await Promise.all([
+  const [ctx, orders, quotedIds, match, campList, spend] = await Promise.all([
     ctxP,
     Order.find({ companyId: cid, leadId: { $ne: null }, createdAt: { $gte: range.start }, status: { $nin: DEAD_ORDER } }).select('leadId createdAt').lean(),
     LeadQuotationHistory.distinct('leadId', { companyId: cid, sentAt: { $gte: range.start } }),
     ctxP.then((c) => periodMatch(cid, range, { filters, hideOld, ctx: c })),
+    Campaign.find({ companyId: cid }).select('name platform monthlyBudget').lean(), // slice 3: a handful per company
+    spendByCampaign(cid, range.start, range.end),
   ]);
+  // Slice 3: spend follows only the Campaign filter. Any other filter (source, product, state, industry, salesperson,
+  // old-system leads) can't split a campaign's spend, so the spend figures are left out ("–") rather than set against
+  // part of the leads. With a Campaign filter, only that campaign's spend counts.
+  const f0 = filters || {};
+  const spendHidden = !!(f0.source || f0.product || f0.state || f0.industry || f0.owner || hideOld);
+  if (spendHidden) { spend.byCampaign = new Map(); spend.total = 0; }
+  else if (f0.campaign) {
+    const only = f0.campaign === 'none' ? 0 : spend.byCampaign.get(String(f0.campaign)) || 0;
+    spend.byCampaign = new Map(only ? [[String(f0.campaign), only]] : []);
+    spend.total = only;
+  }
+  const camps = new Map(campList.map((c) => [String(c._id), c]));
   const orderLeadIds = [...new Set(orders.map((o) => String(o.leadId)))].map(oid);
 
   const groupFacet = (dim) => [{ $group: { _id: RAW_KEY[dim], ...SUMS } }];
@@ -141,9 +174,10 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
     ...flagStages(ctx, orderLeadIds, quotedIds),
     { $facet: {
       total: [{ $group: { _id: null, ...SUMS } }],
-      ...Object.fromEntries(DIMENSIONS.flatMap((d) => [[d, groupFacet(d)], [`${d}Lost`, lostFacet(d)]])),
+      // Platform groups by the same key as Campaign (the lead's campaign), so it is built from the campaign groups below.
+      ...Object.fromEntries(DIMENSIONS.filter((d) => d !== 'platform').flatMap((d) => [[d, groupFacet(d)], [`${d}Lost`, lostFacet(d)]])),
       lostReasons: [{ $match: { lost: true } }, { $group: { _id: '$reason', n: { $sum: 1 } } }, { $sort: { n: -1 } }],
-      won: [{ $match: { won: true } }, { $project: { createdAt: 1, source: 1, productRequired: 1, state: 1, industry: 1, assignedTo: 1, capQ: 1, capU: 1 } }],
+      won: [{ $match: { won: true } }, { $project: { createdAt: 1, source: 1, productRequired: 1, state: 1, industry: 1, assignedTo: 1, capQ: 1, capU: 1, campaignId: 1 } }],
       response: [{ $match: { responseMinutes: { $ne: null } } }, { $group: { _id: '$assignedTo', m: { $push: '$responseMinutes' } } }],
     } },
   ]).allowDiskUse(true);
@@ -180,7 +214,7 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
   // Rows per breakdown: merge the raw rows into the clean ones.
   const breakdowns = {};
   for (const dim of DIMENSIONS) {
-    const clean = cleaner(dim, ctx, names);
+    const clean = cleaner(dim, ctx, names, camps);
     const rows = new Map();
     const spell = new Map(); // source: the commonest spelling is the label
     const rowOf = (raw) => {
@@ -188,7 +222,8 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
       if (!rows.has(key)) rows.set(key, emptyRow(key, key));
       return rows.get(key);
     };
-    for (const r of agg[dim]) {
+    const src = dim === 'platform' ? 'campaign' : dim;
+    for (const r of agg[src]) {
       const row = rowOf(r._id);
       row.leads += r.n; row.contacted += r.c; row.qualified += r.q; row.quotation += r.o; row.won += r.w; row.lost += r.l;
       if (dim === 'source') {
@@ -196,25 +231,47 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
         s.set(r._id ?? '', (s.get(r._id ?? '') || 0) + r.n); spell.set(row.key, s);
       }
     }
-    for (const r of agg[`${dim}Lost`]) { const row = rowOf(r._id.k); row.reasons[r._id.r || OTHER] = (row.reasons[r._id.r || OTHER] || 0) + r.n; }
+    for (const r of agg[`${src}Lost`]) { const row = rowOf(r._id.k); row.reasons[r._id.r || OTHER] = (row.reasons[r._id.r || OTHER] || 0) + r.n; }
     for (const l of agg.won) {
       const raw = dim === 'capacity' ? { q: l.capQ, u: l.capU, p: l.capQ ? null : l.productRequired }
-        : dim === 'product' ? l.productRequired : dim === 'region' ? l.state : dim === 'salesperson' ? l.assignedTo : l[dim];
+        : dim === 'product' ? l.productRequired : dim === 'region' ? l.state : dim === 'salesperson' ? l.assignedTo
+          : dim === 'campaign' || dim === 'platform' ? l.campaignId : l[dim];
       const row = rowOf(raw), k = String(l._id);
       row.billed += leadBilled.get(k) || 0; row.collected += leadPaid.get(k) || 0; row.ordersBilled += leadOrdersBilled.get(k) || 0;
     }
+    // Slice 3: campaigns (and their platforms) with spend in the period show even with no lead.
+    if (dim === 'campaign') for (const id of spend.byCampaign.keys()) if (camps.has(id)) rowOf(id);
+    if (dim === 'platform') for (const id of spend.byCampaign.keys()) if (camps.has(id)) rowOf(id);
     breakdowns[dim] = [...rows.values()].map((row) => {
       let label = row.key;
+      let money = {};
+      if (dim === 'campaign' || dim === 'platform') {
+        const ids = dim === 'campaign' ? [row.key] : campList.filter((c) => c.platform === row.key).map((c) => String(c._id));
+        const s = r2(ids.reduce((a, id) => a + (spend.byCampaign.get(id) || 0), 0));
+        const none = row.key === 'none' || row.key === NO_CAMPAIGN;
+        money = none || spendHidden ? { spend: null, cpl: null, qualifiedCpl: null, costPerOrder: null, roas: null } : {
+          spend: s, cpl: s ? per(s, row.leads) : null, qualifiedCpl: s ? per(s, row.qualified) : null,
+          costPerOrder: s ? per(s, row.won) : null, roas: s ? r2(row.billed / s) : null,
+        };
+        if (dim === 'campaign') {
+          const c = camps.get(row.key);
+          label = row.key === 'none' ? NO_CAMPAIGN : c ? c.name : 'Removed campaign';
+          if (c) money.budgetUsed = c.monthlyBudget ? pct(s, c.monthlyBudget * monthsTouched(range.start, range.end)) : null;
+          if (c) money.platform = c.platform;
+        }
+      }
       if (dim === 'source') {
         const best = [...(spell.get(row.key) || new Map()).entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
         label = String(best || '').trim() || NOT_GIVEN;
       } else if (dim === 'salesperson') label = row.key === 'none' ? NOT_ASSIGNED : names.get(row.key) || 'Someone no longer here';
       const top = Object.entries(row.reasons).sort((a, b) => b[1] - a[1])[0];
       const { reasons, ...rest } = row;
-      return { ...rest, label, leadToOrder: pct(row.won, row.leads), topLostReason: top ? { reason: top[0], count: top[1] } : null };
+      return { ...rest, ...money, label, leadToOrder: pct(row.won, row.leads), topLostReason: top ? { reason: top[0], count: top[1] } : null };
     }).sort(dim === 'capacity'
       ? (a, b) => CAPACITY_RANGES.indexOf(a.key) - CAPACITY_RANGES.indexOf(b.key)
-      : (a, b) => b.leads - a.leads || a.label.localeCompare(b.label));
+      : dim === 'campaign' || dim === 'platform'
+        ? (a, b) => (a.label === NO_CAMPAIGN) - (b.label === NO_CAMPAIGN) || (b.spend || 0) - (a.spend || 0) || b.leads - a.leads || a.label.localeCompare(b.label)
+        : (a, b) => b.leads - a.leads || a.label.localeCompare(b.label));
   }
 
   // The funnel and the KPIs.
@@ -245,7 +302,12 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
       contactRate: pct(t.c, t.n), leadQuality: pct(t.q, t.n), quotationRate: pct(t.o, t.q), quotationToOrder: pct(t.w, t.o),
       leadToOrder: pct(t.w, t.n), winRateClosed: pct(t.w, t.w + t.l), daysToWin,
       response: respOf(allResp),
+      // Slice 3: campaign spend of the period (all leads in the "per lead" figures; Pakka billed for ROAS).
+      spend: spend.total, cpl: spend.total ? per(spend.total, t.n) : null, qualifiedCpl: spend.total ? per(spend.total, t.q) : null,
+      costPerOrder: spend.total ? per(spend.total, t.w) : null, roas: spend.total ? r2(billed / spend.total) : null,
     },
+    generalSpend: spend.general,
+    spendHidden,
     breakdowns,
     lostReasons: agg.lostReasons.map((r) => ({ reason: r._id || OTHER, count: r.n, share: pct(r.n, t.l) })),
     response: agg.response.map((r) => ({
@@ -264,7 +326,9 @@ export async function funnelOptions(companyId, { period = 'month', from, to, now
   const base = { companyId: cid, createdAt: { $gte: range.start, $lte: range.end } };
   const [sources, products, states, industries, owners] = await Promise.all([
     Lead.distinct('source', base), Lead.distinct('productRequired', base), Lead.distinct('state', base),
-    Lead.distinct('qualification.industry', base), Lead.distinct('assignedTo', base),
+    // The industry each lead counts under: the qualification's, else the website form's.
+    Lead.aggregate([{ $match: base }, { $group: { _id: { $cond: [{ $gt: ['$qualification.industry', ''] }, '$qualification.industry', { $ifNull: ['$industry', ''] }] } } }]).then((r) => r.map((x) => x._id)),
+    Lead.distinct('assignedTo', base),
   ]);
   const people = await User.find({ _id: { $in: owners.filter(Boolean) }, companyId: cid }).select('fullName username').lean();
   const uniq = (a) => [...new Set(a)].sort((x, y) => x.localeCompare(y));

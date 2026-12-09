@@ -11,6 +11,7 @@ import notificationService from '../notificationService.js';
 import { calendarFor, todayIndia, onLeave, dayStart } from '../kraTasks/kraCalendar.js';
 import { indiaDate } from '../deviceSync/deviceProcess.js';
 import { disciplineContext, resultFilter, officeMinutes, minutesText } from './leadDiscipline.js';
+import { runCampaignMorning } from '../campaigns/alerts.js'; // feature 47 slice 4
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const LOOK_BACK = 60;
@@ -87,6 +88,8 @@ export async function runLeadMorning({ companyId = null, now = new Date(), send 
       late && `${plural(late, 'lead')} not contacted within ${settings.firstContactHours} office hours.`,
     ].filter(Boolean);
     if (parts.length) for (const h of heads) if (!away.has(h)) bell(send, bells, h, C, 'Sales follow-ups today', parts.join(' '), { link: '/sales/leads' });
+    // Feature 47 slice 4: the campaign bells (no leads lately, CPL jumped), on the same working days.
+    await runCampaignMorning(C, settings, { now, send, out: bells }).catch((e) => console.error('[campaigns] morning bells failed:', e.message));
   }
   return { bells };
 }

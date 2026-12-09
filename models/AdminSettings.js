@@ -63,6 +63,10 @@ const adminSettingsSchema = new mongoose.Schema({
     contactStage: { type: String, default: '' },
     quotationStage: { type: String, default: '' },
     productGroups: { type: [{ _id: false, name: String, keywords: [String] }], default: undefined },
+    // Feature 47 slice 4: the campaign bells (services/campaigns/alerts.js).
+    campaignNoLeadDays: { type: Number, default: 7 },
+    cplJumpPct: { type: Number, default: 50 },
+    cplJumpMinLeads: { type: Number, default: 5 },
   },
 
   leadRejectReasons: [{

@@ -365,6 +365,7 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             // Feature 44 (5 Dec 2026): the Production Dashboard, rebuilt on today's Production
             app.use('/api/production-dashboard', (await import('./routes/productionDashboard.routes.js')).default);
             app.use('/api/sales-funnel', (await import('./routes/salesFunnel.routes.js')).default); // feature 47 slice 2
+            app.use('/api/campaigns', (await import('./routes/campaign.routes.js')).default); // feature 47 slice 3
             // R&D routes
             const rdRoutes = (await import('./routes/rdRoutes.js')).default;
             app.use('/api/rd', rdRoutes);
