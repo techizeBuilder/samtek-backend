@@ -2,6 +2,7 @@ import Sale from '../models/Sale.js';
 import Customer from '../models/Customer.js';
 import { Item } from '../models/Inventory.js';
 import { Transaction, Account } from '../models/Account.js';
+import { getBookAccount } from '../utils/booksScope.js';
 import mongoose from 'mongoose';
 import { generateStandardizedInvoicePDF } from '../utils/invoicePdf.js';
 import { Company } from '../models/Company.js';
@@ -179,10 +180,14 @@ export const createSalesInvoice = async (req, res) => {
         // Credit Sales Account (subtotal)
         // Credit Output GST (taxAmount)
 
-        const receivableAccount = await Account.findOne({ accountName: 'Accounts Receivable', unit });
-        const salesAccount = await Account.findOne({ accountName: 'Sales Account', unit });
-        const gstAccount = await Account.findOne({ accountName: 'Output GST', unit });
-        const tdsReceivableAccount = await Account.findOne({ accountName: 'TDS Receivable', unit });
+        // The company's own accounts (security A1, 2026-12-04: by company,
+        // not unit name). Not made here: if one is missing the posting skips,
+        // as before.
+        const book = (key) => getBookAccount(key, { companyId, unit, create: false });
+        const receivableAccount = await book('accounts_receivable');
+        const salesAccount = await book('sales_account');
+        const gstAccount = await book('output_gst');
+        const tdsReceivableAccount = await book('tds_receivable');
 
         if (receivableAccount && salesAccount && gstAccount) {
             const entries = [
@@ -202,6 +207,7 @@ export const createSalesInvoice = async (req, res) => {
                 reference: sale.invoiceNumber,
                 totalAmount: finalSubtotal + finalTaxAmount,
                 unit,
+                companyId,
                 relatedDocument: 'Sale',
                 relatedDocumentId: sale._id,
                 createdBy: req.user._id,

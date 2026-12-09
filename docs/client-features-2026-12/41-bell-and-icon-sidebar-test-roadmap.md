@@ -35,4 +35,4 @@
   - **the count "31" covered most of the bell:** it now sits off the bell's top-right corner
   - **a scrollbar showed inside the 72 px strip:** now hidden while shrunk (the mouse wheel still scrolls); it shows when open
 - **Seen, not part of this change:** the small red dot under the bell means the live notification connection is down (the bell's "Disconnected" dot).
-- **Rest of the roadmap:** to do.
+- **Rest of the roadmap:** **done 3 Dec 2026: marked done by the user.** I didn't see the remaining steps being run, so I can't say which were each ticked.

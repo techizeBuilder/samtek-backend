@@ -90,9 +90,13 @@ export const getSalesmanDailyStats = async (req, res) => {
 /**
  * Create a daily settlement entry and update the ledger
  */
+// Security row 7, A9 (2026-12-04): this ran inside a MongoDB multi-document
+// transaction, but our databases (dev and production) are standalone MongoDB,
+// so every settlement failed and nothing was saved. Now: everything is checked
+// first (both records and the bank account), then written; if a later write
+// fails, the earlier ones are taken back.
 export const createDailySettlement = async (req, res) => {
-    const session = await mongoose.startSession();
-    session.startTransaction();
+    const undo = [];
     try {
         const {
             salesmanId,
@@ -112,7 +116,7 @@ export const createDailySettlement = async (req, res) => {
         const companyId = req.user.companyId;
         const userId = req.user._id;
 
-        // 1. Create Settlement Entry
+        // 1. The two records, checked before anything is saved
         const settlement = new SalesmanDailySettlement({
             salesmanId,
             date,
@@ -129,12 +133,7 @@ export const createDailySettlement = async (req, res) => {
             settledBy: userId,
             notes
         });
-
-        await settlement.save({ session });
-
         const dateStr = new Date(date).toLocaleDateString();
-
-        // 2. Create Single Salesman Ledger Entry (Manual Adjustment/Collection)
         const manualEntry = new SalesmanLedger({
             salesmanId,
             date,
@@ -147,69 +146,61 @@ export const createDailySettlement = async (req, res) => {
             referenceType: 'SalesmanDailySettlement',
             createdBy: userId
         });
-        await manualEntry.save({ session });
+        await settlement.validate();
+        await manualEntry.validate();
 
-        // 3. Handle Bank Integration if bankAccountId is provided
+        // The company's own bank / cash account (security A1, 2026-12-04). A
+        // bank named but not in the company's books is refused (it was skipped
+        // silently).
+        let account = null;
         if (bankAccountId && amount > 0) {
-            console.log(`🏦 Processing Bank Integration: Account=${bankAccountId}, Amount=${amount}, Type=${transactionType}`);
-
-            // Find account by ID - MUST handle legacy records where companyId is missing or null
-            const account = await Account.findOne({
-                _id: bankAccountId,
-                $or: [
-                    { companyId: companyId },
-                    { companyId: { $exists: false } },
-                    { companyId: null }
-                ]
-            }).session(session);
-
-            if (account) {
-                console.log(`✅ Found Account: ${account.accountName}, Current Balance: ${account.balance}`);
-                const isCredit = transactionType === 'Credit';
-
-                // Adjust bank balance: Credit = Add (Money In), Debit = Deduct (Money Out)
-                if (isCredit) {
-                    account.balance += amount;
-                } else {
-                    account.balance -= amount;
-                }
-                await account.save({ session });
-                console.log(`💰 Updated Balance: ${account.balance}`);
-
-                // Create Bank Transaction record
-                const bankTxn = new Transaction({
-                    transactionNumber: `TXN-SET-${Date.now()}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
-                    date: date || new Date(),
-                    description: `Salesman Settlement (${entryType}): ${salesmanId} - ${notes || 'No notes'}`,
-                    entries: [
-                        {
-                            account: bankAccountId,
-                            debit: isCredit ? amount : 0,    // Credit adds to bank -> Debit Bank
-                            credit: isCredit ? 0 : amount    // Debit deducts from bank -> Credit Bank
-                        }
-                    ],
-                    totalAmount: amount,
-                    unit: account.unit || 'Nos',
-                    relatedDocument: isCredit ? 'Receipt' : 'Payment',
-                    relatedDocumentId: settlement._id,
-                    createdBy: userId,
-                    companyId,
-                    isApproved: true
-                });
-                await bankTxn.save({ session });
-            }
+            account = mongoose.isValidObjectId(bankAccountId)
+                ? await Account.findOne({ _id: bankAccountId, companyId: companyId ?? null })
+                : null;
+            if (!account) return res.status(400).json({ success: false, message: 'Bank account not found in your books.' });
         }
 
-        await session.commitTransaction();
-        session.endSession();
+        // 2. Write
+        await settlement.save();
+        undo.push(() => SalesmanDailySettlement.deleteOne({ _id: settlement._id }));
+        await manualEntry.save();
+        undo.push(() => SalesmanLedger.deleteOne({ _id: manualEntry._id }));
+
+        // 3. The bank: Credit = money in, Debit = money out
+        if (account) {
+            const isCredit = transactionType === 'Credit';
+            const change = isCredit ? amount : -amount;
+            await Account.updateOne({ _id: account._id }, { $inc: { balance: change } });
+            undo.push(() => Account.updateOne({ _id: account._id }, { $inc: { balance: -change } }));
+
+            await new Transaction({
+                transactionNumber: `TXN-SET-${Date.now()}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+                date: date || new Date(),
+                description: `Salesman Settlement (${entryType}): ${salesmanId} - ${notes || 'No notes'}`,
+                entries: [
+                    {
+                        account: account._id,
+                        debit: isCredit ? amount : 0,    // Credit adds to bank -> Debit Bank
+                        credit: isCredit ? 0 : amount    // Debit deducts from bank -> Credit Bank
+                    }
+                ],
+                totalAmount: amount,
+                unit: account.unit || 'Nos',
+                relatedDocument: isCredit ? 'Receipt' : 'Payment',
+                relatedDocumentId: settlement._id,
+                createdBy: userId,
+                companyId,
+                isApproved: true
+            }).save();
+        }
 
         res.json({ success: true, message: 'Settlement recorded successfully', data: settlement });
 
     } catch (error) {
-        await session.abortTransaction();
-        session.endSession();
+        for (const step of undo.reverse()) await step().catch(() => {});
         console.error('Error in createDailySettlement:', error);
-        res.status(500).json({ success: false, message: 'Failed to create settlement', error: error.message });
+        const bad = error?.name === 'ValidationError' || error?.name === 'CastError';
+        res.status(bad ? 400 : 500).json({ success: false, message: bad ? error.message : 'Failed to create settlement', error: error.message });
     }
 };
 

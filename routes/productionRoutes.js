@@ -2,15 +2,6 @@ import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
 import { checkPermission } from '../middleware/permissions.js';
 import {
-  getProductionShiftData,
-  getProductionGroupShiftDetails,
-  updateProductionShiftTiming,
-  getProductionDashboard,
-  updateUngroupedItemProduction,
-  getUngroupedItems,
-  getAllProductionReports
-} from '../controllers/productionController.js';
-import {
   getProductionExpenseCategories,
   createProductionExpense,
   getProductionExpenses,
@@ -29,29 +20,11 @@ const expensesAdd = checkPermission('production', 'expenses', 'add');
 const expensesEdit = checkPermission('production', 'expenses', 'edit');
 const expensesDelete = checkPermission('production', 'expenses', 'delete');
 
-// NOTE: Dashboard / Reports / Production-Shift / Ungrouped-Items routes below are
-// intentionally left WITHOUT checkPermission — the 'production' module's grantable
-// feature catalogue (roleModulesConfig.js) only defines: orders, repairProduction,
-// workPlanning, processQc, manpower, expenses, lms. There is no 'dashboard'
-// or generic overview feature key, and the frontend sidebar entry for '/production/dashboard'
-// carries no `feature` at all (see moduleRoutes.js), confirming this is an intentionally
-// ungated overview. Gating these with an invented key would 403 them for every non-Superadmin
-// user. Flagged for a product decision rather than guessed.
-
-// Production Dashboard
-router.get('/dashboard', getProductionDashboard);
-
-// Production Reports - All production history data
-router.get('/reports', getAllProductionReports);
-
-// Ungrouped Items
-router.get('/ungrouped-items', getUngroupedItems);
-
-// Production Shift Management (includes both grouped and ungrouped items)
-router.get('/production-shift', getProductionShiftData);
-router.get('/production-shift/:groupId', getProductionGroupShiftDetails);
-// Consolidated Production Updates (handles both grouped and ungrouped items)
-router.put('/ungrouped-items/production', updateUngroupedItemProduction);
+// The old batch-flow routes are all gone:
+// - Security P3 (4 Dec 2026) removed /reports, /production-shift, /production-shift/:groupId and
+//   PUT /ungrouped-items/production (pages in no menu; dev had no groups or batches).
+// - Feature 44 (5 Dec 2026) removed /dashboard and /ungrouped-items: the Production Dashboard is rebuilt on
+//   today's Production at /api/production-dashboard (routes/productionDashboard.routes.js).
 
 // Production Expenses (labor, tools, job work, raw material, etc.)
 router.get('/expenses/categories', expensesView, getProductionExpenseCategories);

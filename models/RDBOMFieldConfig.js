@@ -21,7 +21,9 @@ export const BOM_FIELD_CATALOG = [
   { key: 'code', label: 'Item Code' },
   { key: 'modelNumber', label: 'Model Number' },
   { key: 'brand', label: 'Brand' },
-  { key: 'itemCategories', label: 'Item Category' },
+  // 'itemCategories' (Item Category) removed 4 Dec 2026: the client dropped
+  // it from the Inventory form on 3 Dec. A saved selection that still has it
+  // is ignored (the picker and the save both drop keys not listed here).
   { key: 'sourceType', label: 'Source Type' },
   { key: 'itemSourceType', label: 'Item Source Type' },
   { key: 'metrology', label: 'Metallurgy' },

@@ -362,6 +362,8 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             const productionMfgRoutes = (await import('./routes/productionMfgRoutes.js')).default;
             app.use('/api/production-mfg', productionMfgRoutes);
             console.log('Production Mfg routes registered at /api/production-mfg');
+            // Feature 44 (5 Dec 2026): the Production Dashboard, rebuilt on today's Production
+            app.use('/api/production-dashboard', (await import('./routes/productionDashboard.routes.js')).default);
             // R&D routes
             const rdRoutes = (await import('./routes/rdRoutes.js')).default;
             app.use('/api/rd', rdRoutes);

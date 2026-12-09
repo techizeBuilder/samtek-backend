@@ -39,3 +39,7 @@
 
 ## 6. Leads still arrive where they did
 I send one test website lead with test-1's key (a script, after your OK). It appears in **test-1's** Leads only, and I delete it afterwards.
+
+## Result
+**Done 3 Dec 2026: marked done by the user.** I didn't see the steps being run, so I can't say which numbered steps were each ticked.
+What I do know from 3 Dec: the Company Admin's Integrations tab took the IndiaMART account (label, seller mobile, CRM key) and saved it, and the 10-minute sync then pulled 21 real leads into test-1's Leads page (86 → 107). That covers the per-company IndiaMART setting and "leads arrive in the company that has the key". Step 6's website-lead script and the "others can't see them" checks (section 5) were not run by me.

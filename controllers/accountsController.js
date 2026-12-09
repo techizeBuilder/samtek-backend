@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import Return from '../models/Return.js';
 import mongoose from 'mongoose';
 import { Account, Transaction } from '../models/Account.js';
+import { booksMatch, findMyAccount, findMyTransaction, getBookAccount } from '../utils/booksScope.js';
 import CustomerPayment from '../models/CustomerPayment.js';
 import VendorPayment from '../models/VendorPayment.js';
 import Supplier from '../models/Supplier.js';
@@ -859,70 +860,6 @@ export const getSalesPersonOrders = async (req, res) => {
   }
 };
 
-/**
- * Debug endpoint - check database for sales persons
- */
-export const debugCheckSalesPersons = async (req, res) => {
-  try {
-    const userCompanyId = req.user.companyId;
-
-    console.log('🔍 DEBUG: Checking sales persons for company:', userCompanyId);
-
-    // Check all users with their roles
-    const allUsersInCompany = await User.find({ companyId: userCompanyId })
-      .select('username email role companyId isActive')
-      .lean();
-
-    console.log('📊 All users in company:', allUsersInCompany);
-
-    // Check users with 'Sales' in role
-    const salesUsers = await User.find({
-      companyId: userCompanyId,
-      role: { $regex: 'Sales', $options: 'i' }
-    })
-      .select('username email role companyId isActive')
-      .lean();
-
-    console.log('💼 Users with Sales role:', salesUsers);
-
-    // Check for exact role matches
-    const exactMatches = await User.find({
-      companyId: userCompanyId,
-      $or: [
-        { role: 'Sales' },
-        { role: 'Sales Person' },
-        { role: 'Salesman' }
-      ]
-    })
-      .select('username email role companyId isActive')
-      .lean();
-
-    console.log('🎯 Exact role matches:', exactMatches);
-
-    res.json({
-      success: true,
-      data: {
-        userCompanyId,
-        allUsersInCompany,
-        salesUsers,
-        exactMatches,
-        stats: {
-          totalInCompany: allUsersInCompany.length,
-          totalWithSalesRole: salesUsers.length,
-          totalExactMatches: exactMatches.length
-        }
-      }
-    });
-
-  } catch (error) {
-    console.error('❌ Error in debugCheckSalesPersons:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Debug check failed',
-      error: error.message
-    });
-  }
-};
 
 /**
  * Get all damage and expiry items for the company
@@ -1182,122 +1119,7 @@ export const getSalesDamagesList = async (req, res) => {
   }
 };
 
-// DEBUG: Check what's in the Return collection
-export const debugReturnCollection = async (req, res) => {
-  try {
-    const mongoose = (await import('mongoose')).default;
-    // List all collections
-    const collections = await mongoose.connection.db.listCollections().toArray();
-    const collectionNames = collections.map(c => c.name);
 
-    // Count all Return documents (no filter)
-    const allCount = await Return.countDocuments({});
-    const refundCount = await Return.countDocuments({ type: 'refund' });
-    const damageCount = await Return.countDocuments({ type: 'damage' });
-    const sample = await Return.find({}).limit(2).lean();
-
-    res.json({
-      success: true,
-      collections: collectionNames,
-      returnModelCollection: Return.collection.collectionName,
-      counts: { all: allCount, refund: refundCount, damage: damageCount },
-      sample
-    });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-};
-
-// DEBUG: Check user info and returns by company
-export const debugUserAndReturns = async (req, res) => {
-  try {
-    const userCompanyId = req.user?.companyId;
-    const userCompanyIdString = userCompanyId?.toString();
-
-    console.log('🔍 DEBUG: Detailed Info:', {
-      companyId: userCompanyId,
-      companyIdString: userCompanyIdString,
-      companyIdType: userCompanyId?.constructor?.name
-    });
-
-    if (!userCompanyId) {
-      return res.json({
-        success: false,
-        message: 'No company ID found in req.user',
-        userInfo: req.user
-      });
-    }
-
-    // Check all returns in database - show first one completely
-    const allReturns = await Return.find({}).limit(1).lean();
-    const firstReturn = allReturns[0];
-
-    console.log('🔍 First return in DB:', {
-      _id: firstReturn?._id,
-      companyId: firstReturn?.companyId,
-      companyIdType: firstReturn?.companyId?.constructor?.name,
-      type: firstReturn?.type
-    });
-
-    // Try multiple query methods
-    const query1 = await Return.find({ companyId: userCompanyId }).lean();
-    const query2 = await Return.find({ companyId: userCompanyIdString }).lean();
-    const query3 = await Return.find({ type: 'refund' }).lean();
-    const query4 = await Return.find({ type: 'damage' }).lean();
-
-    res.json({
-      success: true,
-      userInfo: {
-        companyId: userCompanyId,
-        companyIdString: userCompanyIdString
-      },
-      databaseInfo: {
-        firstReturnCompanyId: firstReturn?.companyId,
-        firstReturnCompanyIdString: firstReturn?.companyId?.toString(),
-        firstReturnType: firstReturn?.companyId?.constructor?.name
-      },
-      queryResults: {
-        'Query with ObjectId': query1.length,
-        'Query with String': query2.length,
-        'All refunds (no filter)': query3.length,
-        'All damages (no filter)': query4.length
-      },
-      sample: {
-        firstReturn: firstReturn ? {
-          _id: firstReturn._id,
-          customerName: firstReturn.customerName,
-          type: firstReturn.type,
-          companyId: firstReturn.companyId
-        } : null
-      }
-    });
-  } catch (error) {
-    console.error('❌ Debug error:', error);
-    res.status(500).json({ error: error.message });
-  }
-};
-
-// DEBUG: Simple - Just show ALL returns
-export const debugShowAllReturns = async (req, res) => {
-  try {
-    const allReturns = await Return.find({}).lean();
-
-    res.json({
-      success: true,
-      totalReturnsInDB: allReturns.length,
-      returns: allReturns.map(r => ({
-        _id: r._id,
-        customerName: r.customerName,
-        type: r.type,
-        companyId: r.companyId,
-        status: r.status,
-        createdAt: r.createdAt
-      }))
-    });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-};
 
 
 // ==================== BANK & CASH MANAGEMENT FUNCTIONS ====================
@@ -1307,16 +1129,9 @@ export const getAccounts = async (req, res) => {
     const { page = 1, limit = 10, accountType, unit, search } = req.query;
     const skip = (page - 1) * limit;
 
-    let query = {};
-
-    if (req.user.role !== USER_ROLES.SUPER_USER) {
-      query.unit = req.user.unit;
-      // Accounts made per company (the purchase ledger's own, 2026-10-12)
-      // only show to that company; older accounts have no company.
-      query.companyId = { $in: [null, req.user.companyId] };
-    } else if (unit) {
-      query.unit = unit;
-    }
+    // The caller's company's books only (security A1, 2026-12-04): they were
+    // found by unit name, plus accounts with no company at all.
+    let query = { ...booksMatch(req.user) };
 
     if (accountType) {
       query.accountType = accountType;
@@ -1356,15 +1171,12 @@ export const getAccounts = async (req, res) => {
 export const getAccountById = async (req, res) => {
   try {
     const { id } = req.params;
-    const account = await Account.findById(id).populate('parentAccount', 'accountName');
+    const account = await findMyAccount(req.user, id);
 
     if (!account) {
       return res.status(404).json({ success: false, message: 'Account not found' });
     }
-
-    if (req.user.role !== USER_ROLES.SUPER_USER && account.unit !== req.user.unit) {
-      return res.status(403).json({ success: false, message: 'Access denied' });
-    }
+    await account.populate('parentAccount', 'accountName');
 
     res.json({ success: true, account });
   } catch (error) {
@@ -1384,16 +1196,10 @@ export const getAccountById = async (req, res) => {
 const debitNatured = (type) => ['Asset', 'Expense'].includes(type);
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
+// The company's own equity account (A1: one per company, found by key; it
+// was found by unit name and could be made with no company).
 async function counterAccount(name, { unit, companyId }) {
-  let acc = await Account.findOne({ unit, accountName: name, accountType: 'Equity' });
-  if (!acc) {
-    acc = await Account.create({
-      accountNumber: `EQ-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
-      accountName: name, accountType: 'Equity', balance: 0, unit, companyId: companyId || null,
-      description: name === 'Opening Balance Equity' ? 'Opening balances of accounts added to the books' : 'Corrections made to match the real bank / books',
-    });
-  }
-  return acc;
+  return getBookAccount(name === 'Opening Balance Equity' ? 'opening_balance_equity' : 'balance_adjustments', { companyId, unit });
 }
 
 // One balanced line: `amount` > 0 raises `account` on its normal side, < 0
@@ -1403,7 +1209,8 @@ async function counterAccount(name, { unit, companyId }) {
 export async function postBalanceLine({ account, amount, counterName, description, user, date = new Date(), moveBalance = true }) {
   const amt = round2(amount);
   if (!amt) return null;
-  const counter = await counterAccount(counterName, { unit: account.unit, companyId: account.companyId || user?.companyId });
+  const companyId = account.companyId || user?.companyId;
+  const counter = await counterAccount(counterName, { unit: account.unit, companyId });
   const raiseByDebit = debitNatured(account.accountType);
   const accDebit = (amt > 0) === raiseByDebit;
   const abs = Math.abs(amt);
@@ -1413,7 +1220,7 @@ export async function postBalanceLine({ account, amount, counterName, descriptio
   ];
   const txn = await Transaction.create({
     transactionNumber: `TXN-BAL-${Date.now()}-${Math.random().toString(36).slice(2, 9).toUpperCase()}`,
-    date, description, totalAmount: abs, unit: account.unit, mode: 'Other',
+    date, description, totalAmount: abs, unit: account.unit, companyId, mode: 'Other',
     createdBy: user?._id, isApproved: true, approvedBy: user?._id, entries,
   });
   if (moveBalance) {
@@ -1431,6 +1238,13 @@ export const createAccount = async (req, res) => {
     if (!accountName || !accountType) {
       return res.status(400).json({ success: false, message: 'Account name and type are required' });
     }
+    if (!booksMatch(req.user).companyId) {
+      return res.status(400).json({ success: false, message: 'Your login has no company, so there are no books to add to.' });
+    }
+    // A parent account must be in the same books (A1).
+    if (parentAccount && !(await findMyAccount(req.user, parentAccount))) {
+      return res.status(400).json({ success: false, message: 'The parent account isn\'t in your books.' });
+    }
 
     // Generate account number
     const accountNumber = `ACC-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
@@ -1444,8 +1258,8 @@ export const createAccount = async (req, res) => {
       balance: 0,
       isBankOrCash: isBankOrCash || false,
       bankDetails,
-      unit: req.user.role === USER_ROLES.SUPER_USER ? req.body.unit : req.user.unit,
-      companyId: req.user.companyId,
+      unit: req.user.unit,
+      companyId: booksMatch(req.user).companyId,
       parentAccount,
       description
     };
@@ -1479,14 +1293,13 @@ export const updateAccount = async (req, res) => {
     // adjustAccountBalance (below), as a ledger line with a reason.
     const { accountName, accountType, parentAccount, description, isActive, isBankOrCash, bankDetails } = req.body;
 
-    const account = await Account.findById(id);
+    const account = await findMyAccount(req.user, id);
 
     if (!account) {
       return res.status(404).json({ success: false, message: 'Account not found' });
     }
-
-    if (req.user.role !== USER_ROLES.SUPER_USER && account.unit !== req.user.unit) {
-      return res.status(403).json({ success: false, message: 'Access denied' });
+    if (parentAccount && (String(parentAccount) === String(account._id) || !(await findMyAccount(req.user, parentAccount)))) {
+      return res.status(400).json({ success: false, message: 'The parent account isn\'t in your books.' });
     }
 
     const updateData = {};
@@ -1498,8 +1311,8 @@ export const updateAccount = async (req, res) => {
     if (typeof isBankOrCash === 'boolean') updateData.isBankOrCash = isBankOrCash;
     if (bankDetails) updateData.bankDetails = bankDetails;
 
-    const updatedAccount = await Account.findByIdAndUpdate(
-      id,
+    const updatedAccount = await Account.findOneAndUpdate(
+      { _id: account._id, ...booksMatch(req.user) },
       updateData,
       { new: true }
     ).populate('parentAccount', 'accountName');
@@ -1522,11 +1335,8 @@ export const updateAccount = async (req, res) => {
 // line "Balance adjustment" with the reason, against "Balance Adjustments".
 export const adjustAccountBalance = async (req, res) => {
   try {
-    const account = await Account.findById(req.params.id);
+    const account = await findMyAccount(req.user, req.params.id);
     if (!account) return res.status(404).json({ success: false, message: 'Account not found' });
-    if (req.user.role !== USER_ROLES.SUPER_USER && account.unit !== req.user.unit) {
-      return res.status(403).json({ success: false, message: 'Access denied' });
-    }
     const raw = req.body?.actualBalance;
     if (raw === '' || raw === null || raw === undefined || !Number.isFinite(Number(raw))) {
       return res.status(400).json({ success: false, message: 'Enter the balance the bank (or cash count) shows now.' });
@@ -1553,26 +1363,21 @@ export const deleteAccount = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const account = await Account.findById(id);
+    const account = await findMyAccount(req.user, id);
 
     if (!account) {
       return res.status(404).json({ success: false, message: 'Account not found' });
     }
 
-    if (req.user.role !== USER_ROLES.SUPER_USER && account.unit !== req.user.unit) {
-      return res.status(403).json({ success: false, message: 'Access denied' });
-    }
-
-    // Check if account has transactions
-    const hasTransactions = await Transaction.findOne({
-      'entries.account': id
-    });
+    // Any line on it at all (not only this company's) keeps it, so no line
+    // is left pointing at nothing.
+    const hasTransactions = await Transaction.exists({ 'entries.account': account._id });
 
     if (hasTransactions) {
       return res.status(400).json({ success: false, message: 'Cannot delete account with existing transactions' });
     }
 
-    await Account.findByIdAndDelete(id);
+    await Account.deleteOne({ _id: account._id, ...booksMatch(req.user) });
 
     res.json({ success: true, message: 'Account deleted successfully' });
   } catch (error) {
@@ -1605,13 +1410,23 @@ export const createTransaction = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Debits and credits must balance' });
     }
 
+    // Every line's account must be in the caller's books (A1), checked
+    // before anything is written.
+    const lineAccounts = [];
+    for (const entry of entries) {
+      const acc = await findMyAccount(req.user, entry.account);
+      if (!acc) return res.status(400).json({ success: false, message: 'An account in this entry isn\'t in your books.' });
+      lineAccounts.push(acc);
+    }
+
     const transactionData = {
       transactionNumber: `TXN-GEN-${Date.now()}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
       description,
       reference,
       entries,
       totalAmount: totalDebit,
-      unit: req.user.role === USER_ROLES.SUPER_USER ? req.body.unit : req.user.unit,
+      unit: req.user.unit,
+      companyId: booksMatch(req.user).companyId,
       relatedDocument,
       relatedDocumentId,
       mode,
@@ -1625,8 +1440,8 @@ export const createTransaction = async (req, res) => {
     ]);
 
     // Update account balances
-    for (const entry of entries) {
-      const account = await Account.findById(entry.account);
+    for (const [i, entry] of entries.entries()) {
+      const account = lineAccounts[i];
       if (account) {
         if (['Asset', 'Expense'].includes(account.accountType)) {
           account.balance += (entry.debit || 0) - (entry.credit || 0);
@@ -1652,14 +1467,10 @@ export const approveTransaction = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const transaction = await Transaction.findById(id);
+    const transaction = await findMyTransaction(req.user, id);
 
     if (!transaction) {
       return res.status(404).json({ success: false, message: 'Transaction not found' });
-    }
-
-    if (req.user.role !== USER_ROLES.SUPER_USER && transaction.unit !== req.user.unit) {
-      return res.status(403).json({ success: false, message: 'Access denied' });
     }
 
     if (transaction.isApproved) {
@@ -1687,78 +1498,80 @@ export const approveTransaction = async (req, res) => {
   }
 };
 
+// Bank & Cash: record a receipt into / a payment out of a bank or cash
+// account (Dr / Cr Miscellaneous Income or General Expenses).
+// Security row 7, A9 (2026-12-04): this ran inside a MongoDB multi-document
+// transaction, but our databases (dev and production) are standalone MongoDB,
+// so every call failed ("Transaction numbers are only allowed on a replica set
+// member") and nothing was ever saved. Now: check everything first, then write.
+// A payment's "enough money" check and its deduction are one atomic update, so
+// two payments at once can't overdraw. If the ledger line can't be saved, the
+// balance change is undone.
 export const createGeneralTransaction = async (req, res) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
   try {
-    const { type, accountId, amount, mode, reference, description } = req.body;
+    const { type, accountId, reference, description, mode } = req.body || {};
     const unit = req.user.unit;
-    const companyId = req.user.companyId;
+    const companyId = booksMatch(req.user).companyId;
+    const amount = round2(req.body?.amount);
 
-    const bankAccount = await Account.findById(accountId).session(session);
-    if (!bankAccount) throw new Error('Bank/Cash account not found');
+    if (!['Receipt', 'Payment'].includes(type)) return res.status(400).json({ success: false, message: 'Choose Receipt or Payment.' });
+    if (!(amount > 0)) return res.status(400).json({ success: false, message: 'Enter an amount above zero.' });
+    const MODES = ['Cash', 'Bank Transfer', 'Cheque', 'UPI', 'NEFT', 'Other'];
+    if (mode && !MODES.includes(mode)) return res.status(400).json({ success: false, message: `Mode must be one of: ${MODES.join(', ')}.` });
 
-    // Negative Balance Check for Payments
-    if (type === 'Payment' && bankAccount.balance < amount) {
-      throw new Error(`Insufficient funds in ${bankAccount.accountName}. Available: ₹${bankAccount.balance}`);
+    const bankAccount = await findMyAccount(req.user, accountId, { isBankOrCash: true });
+    if (!bankAccount) return res.status(400).json({ success: false, message: 'Bank/Cash account not found' });
+
+    // The company's own account (A1: found by key, not by unit name).
+    const miscAccount = await getBookAccount(type === 'Receipt' ? 'misc_income' : 'general_expenses', { companyId, unit });
+
+    // 1. The bank / cash balance: a payment only if the money is there.
+    const bankChange = type === 'Receipt' ? amount : -amount;
+    const moved = await Account.updateOne(
+      { _id: bankAccount._id, ...(type === 'Payment' ? { balance: { $gte: amount } } : {}) },
+      { $inc: { balance: bankChange } },
+    );
+    if (!moved.modifiedCount) {
+      const now = await Account.findById(bankAccount._id).select('balance').lean();
+      return res.status(400).json({ success: false, message: `Insufficient funds in ${bankAccount.accountName}. Available: ₹${round2(now?.balance)}` });
     }
 
-    const miscAccountName = type === 'Receipt' ? 'Miscellaneous Income' : 'General Expenses';
-    let miscAccount = await Account.findOne({ accountName: miscAccountName, unit }).session(session);
-
-    if (!miscAccount) {
-      miscAccount = new Account({
-        accountNumber: `MISC-${unit.replace(/\s+/g, '-')}-${Date.now()}`,
-        accountName: miscAccountName,
-        accountType: type === 'Receipt' ? 'Revenue' : 'Expense',
-        balance: 0,
-        unit,
-        companyId
-      });
-      await miscAccount.save({ session });
-    }
-
+    // 2. The ledger line; if it can't be saved, put the balance back.
     const entries = type === 'Receipt'
       ? [{ account: bankAccount._id, debit: amount, credit: 0 }, { account: miscAccount._id, debit: 0, credit: amount }]
       : [{ account: miscAccount._id, debit: amount, credit: 0 }, { account: bankAccount._id, debit: 0, credit: amount }];
-
-    const txn = new Transaction({
-      transactionNumber: `TXN-BNK-${Date.now()}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
-      description: description || `${type} recorded via Bank & Cash`,
-      reference: reference,
-      totalAmount: amount,
-      unit,
-      mode,
-      createdBy: req.user._id,
-      entries
-    });
-    await txn.save({ session });
-
-    if (type === 'Receipt') {
-      bankAccount.balance += amount;
-      miscAccount.balance += amount;
-    } else {
-      bankAccount.balance -= amount;
-      miscAccount.balance += amount;
+    try {
+      await Transaction.create({
+        transactionNumber: `TXN-BNK-${Date.now()}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+        description: description || `${type} recorded via Bank & Cash`,
+        reference,
+        totalAmount: amount,
+        unit,
+        companyId,
+        mode: mode || 'Cash',
+        createdBy: req.user._id,
+        entries,
+      });
+    } catch (err) {
+      await Account.updateOne({ _id: bankAccount._id }, { $inc: { balance: -bankChange } });
+      throw err;
     }
 
-    await bankAccount.save({ session });
-    await miscAccount.save({ session });
+    // 3. The income / expense side rises either way (Revenue on credit,
+    // Expense on debit).
+    await Account.updateOne({ _id: miscAccount._id }, { $inc: { balance: amount } });
 
-    await session.commitTransaction();
     res.json({ success: true, message: 'Transaction posted successfully' });
   } catch (error) {
-    await session.abortTransaction();
+    console.error('Bank & Cash transaction error:', error);
     res.status(400).json({ success: false, message: error.message });
-  } finally {
-    session.endSession();
   }
 };
 
 export const getTransactions = async (req, res) => {
   try {
     const { page = 1, limit = 20, accountId, type, startDate, endDate } = req.query;
-    const query = { unit: req.user.unit };
+    const query = { ...booksMatch(req.user) };
 
     if (accountId) query['entries.account'] = accountId;
     if (type) query.relatedDocument = type;
@@ -1789,9 +1602,8 @@ export const getTransactions = async (req, res) => {
 
 export const getBankCashSummary = async (req, res) => {
   try {
-    const unit = req.user.unit;
     const accounts = await Account.find({
-      unit,
+      ...booksMatch(req.user),
       isBankOrCash: true,
       isActive: true
     });
@@ -1821,7 +1633,7 @@ export const reconcileTransaction = async (req, res) => {
     const { id } = req.params;
     const { isReconciled, reconciliationDate, clearedAmount } = req.body;
 
-    const transaction = await Transaction.findById(id);
+    const transaction = await findMyTransaction(req.user, id);
     if (!transaction) {
       return res.status(404).json({ success: false, message: 'Transaction not found' });
     }
@@ -1844,24 +1656,21 @@ export const reconcileTransaction = async (req, res) => {
 export const getLedgerRecords = async (req, res) => {
   try {
     const { accountId, startDate, endDate, page = 1, limit = 15 } = req.query;
-    const unit = req.user.unit;
+    const { companyId } = booksMatch(req.user);
 
     if (!accountId) {
       return res.status(400).json({ success: false, message: 'Account ID is required' });
     }
 
-    const account = await Account.findById(accountId);
+    const account = await findMyAccount(req.user, accountId);
     if (!account) {
       return res.status(404).json({ success: false, message: 'Account not found' });
-    }
-    if (account.companyId && req.user.role !== USER_ROLES.SUPER_USER && String(account.companyId) !== String(req.user.companyId)) {
-      return res.status(403).json({ success: false, message: 'Access denied' });
     }
 
     // Base query for transactions involving this account
     let query = {
-      'entries.account': accountId,
-      unit
+      'entries.account': account._id,
+      companyId
     };
 
     // Date filters
@@ -1884,8 +1693,8 @@ export const getLedgerRecords = async (req, res) => {
     let openingBalance = 0;
     if (start) {
       const prevTransactions = await Transaction.find({
-        'entries.account': accountId,
-        unit,
+        'entries.account': account._id,
+        companyId,
         date: { $lt: start }
       });
 

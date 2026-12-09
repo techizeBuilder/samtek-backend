@@ -1,6 +1,16 @@
 import Expense from '../models/Expense.js';
 import { USER_ROLES } from '../shared/schema.js';
 
+// Security row 7, A2 (3 Dec 2026): an expense is found within the caller's company (the Super Admin: any). Before,
+// edit / delete compared only the unit NAME, so a company whose unit has the same name could change it. The routes
+// now also need Accounts' "expenses" switch (routes/expenseRoutes.js).
+const expenseScope = (req, id) => (req.user.role === USER_ROLES.SUPER_USER ? { _id: id } : { _id: id, companyId: req.user.companyId });
+// What an edit may change: the form's own fields (it saved the whole body, so company / unit / creator could change).
+const EDITABLE = ['category', 'expenseType', 'amount', 'date', 'paymentMode', 'notes'];
+// A7: a form that fails the model's rules answers 400 with the reason, not 500.
+const formError = (error) => (error?.name === 'ValidationError' || error?.name === 'CastError'
+    ? Object.values(error.errors || {}).map((e) => e.message).join(' ') || error.message : null);
+
 export const getExpenses = async (req, res) => {
     try {
         const { page = 1, limit = 10, category, unit, startDate, endDate, search } = req.query;
@@ -95,6 +105,8 @@ export const createExpense = async (req, res) => {
             expense
         });
     } catch (error) {
+        const why = formError(error);
+        if (why) return res.status(400).json({ success: false, message: why });
         console.error('Create expense error:', error);
         res.status(500).json({ success: false, message: 'Internal server error' });
     }
@@ -103,7 +115,7 @@ export const createExpense = async (req, res) => {
 export const updateExpense = async (req, res) => {
     try {
         const { id } = req.params;
-        const expense = await Expense.findById(id);
+        const expense = await Expense.findOne(expenseScope(req, id));
 
         if (!expense) {
             return res.status(404).json({ success: false, message: 'Expense not found' });
@@ -114,10 +126,12 @@ export const updateExpense = async (req, res) => {
             return res.status(403).json({ success: false, message: 'Access denied' });
         }
 
-        const updatedExpense = await Expense.findByIdAndUpdate(
-            id,
-            { ...req.body, updatedAt: new Date() },
-            { new: true }
+        const changes = {};
+        for (const k of EDITABLE) if (req.body[k] !== undefined) changes[k] = req.body[k];
+        const updatedExpense = await Expense.findOneAndUpdate(
+            { _id: expense._id },
+            { ...changes, updatedAt: new Date() },
+            { new: true, runValidators: true }
         ).populate('createdBy', 'username fullName');
 
         res.json({
@@ -126,6 +140,8 @@ export const updateExpense = async (req, res) => {
             expense: updatedExpense
         });
     } catch (error) {
+        const why = formError(error);
+        if (why) return res.status(400).json({ success: false, message: why });
         console.error('Update expense error:', error);
         res.status(500).json({ success: false, message: 'Internal server error' });
     }
@@ -134,7 +150,7 @@ export const updateExpense = async (req, res) => {
 export const deleteExpense = async (req, res) => {
     try {
         const { id } = req.params;
-        const expense = await Expense.findById(id);
+        const expense = await Expense.findOne(expenseScope(req, id));
 
         if (!expense) {
             return res.status(404).json({ success: false, message: 'Expense not found' });
@@ -145,7 +161,7 @@ export const deleteExpense = async (req, res) => {
             return res.status(403).json({ success: false, message: 'Access denied' });
         }
 
-        await Expense.findByIdAndDelete(id);
+        await Expense.deleteOne({ _id: expense._id });
 
         res.json({ success: true, message: 'Expense deleted successfully' });
     } catch (error) {

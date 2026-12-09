@@ -42,6 +42,10 @@ router.get('/suppliers', auth, purchasesView, getSuppliers);
 // 'vendor-ratings' as an id.
 router.get('/suppliers/catalog', auth, purchasesView, getSupplierCatalog);
 router.get('/suppliers/vendor-ratings', auth, companyAdminOrPurchasesView, getVendorRatingsOverview);
+// Security row 7, A7 (3 Dec 2026): stats and export moved up here. Below '/suppliers/:id' they were never reached
+// ('stats' / 'export' were read as a vendor id: "Error fetching supplier", 500).
+router.get('/suppliers/stats', auth, purchasesView, getSupplierStats);
+router.get('/suppliers/export', auth, purchasesView, exportSuppliersToExcel);
 // Purchase redesign — extra path segment after :id, so route order vs.
 // '/suppliers/:id' doesn't matter for these two the way it does above.
 router.get('/suppliers/:id/batchable-quotes', auth, purchasesView, getBatchableQuotesForVendor);
@@ -59,11 +63,7 @@ router.post('/suppliers', auth, purchasesAdd, createSupplier);
 router.put('/suppliers/:id', auth, purchasesEdit, updateSupplier);
 router.delete('/suppliers/:id', auth, purchasesDelete, deleteSupplier);
 
-// Supplier stats
-router.get('/suppliers/stats', auth, purchasesView, getSupplierStats);
-
-// Excel import/export routes
-router.get('/suppliers/export', auth, purchasesView, exportSuppliersToExcel);
+// Excel import (stats and export are above '/suppliers/:id')
 router.post('/suppliers/import', auth, purchasesAdd, importSuppliersFromExcel);
 
 export default router;

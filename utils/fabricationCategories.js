@@ -43,7 +43,7 @@ export const FABRICATION_CATEGORIES = [
     calcType: 'perMeter',
     formula: 'pipeRing',
     fields: [
-      { key: 'od', label: 'Outside Diameter (D)', unit: 'mm' },
+      { key: 'od', label: 'Outside Diameter (OD)', unit: 'mm' },
       { key: 'wallThickness', label: 'Wall Thickness (t)', unit: 'mm' },
       { key: 'length', label: 'Length (L)', unit: 'mm' },
     ],
@@ -55,7 +55,7 @@ export const FABRICATION_CATEGORIES = [
     calcType: 'perMeter',
     formula: 'pipeRing',
     fields: [
-      { key: 'od', label: 'Outside Diameter (D)', unit: 'mm' },
+      { key: 'od', label: 'Outside Diameter (OD)', unit: 'mm' },
       { key: 'wallThickness', label: 'Wall Thickness (t)', unit: 'mm' },
       { key: 'length', label: 'Length (L)', unit: 'mm' },
     ],

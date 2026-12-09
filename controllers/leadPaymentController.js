@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import LeadPayment from '../models/LeadPayment.js';
 import Lead from '../models/Lead.js';
 import { ownRecordsOnly, isCruncher } from '../middleware/salesOwnRecords.js'; // security S11
@@ -5,6 +6,7 @@ import { userHasPermission } from '../middleware/permissions.js';
 import { Account } from '../models/Account.js';
 import notificationService from '../services/notificationService.js';
 import { createLedgerTransaction } from '../utils/leadPaymentLedger.js';
+import { booksMatch, findMyAccount } from '../utils/booksScope.js';
 
 // Get all leads sent to account for payment processing
 export const getLeadsForPayment = async (req, res) => {
@@ -165,8 +167,15 @@ export const updateLeadPaymentStatus = async (req, res) => {
   try {
     const { id } = req.params;
     const { status, remarks } = req.body;
+    if (!['Pending', 'Verified', 'Rejected'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Status must be Pending, Verified or Rejected.' });
+    }
 
-    const payment = await LeadPayment.findById(id);
+    // Within the caller's company (security A8, 2026-12-04): it was found by
+    // id alone, so another company's Accounts user could verify / reject it.
+    const payment = mongoose.isValidObjectId(id)
+      ? await LeadPayment.findOne({ _id: id, ...booksMatch(req.user) })
+      : null;
     if (!payment) {
       return res.status(404).json({ success: false, message: 'Payment not found' });
     }
@@ -183,7 +192,8 @@ export const updateLeadPaymentStatus = async (req, res) => {
       // Fetch the Account object for the bank
       let bankAccountObj = null;
       if (payment.bankAccount) {
-        bankAccountObj = await Account.findById(payment.bankAccount);
+        // Within the verifier's company's books (security A1).
+        bankAccountObj = await findMyAccount(req.user, payment.bankAccount);
       }
       try {
         await createLedgerTransaction(payment, bankAccountObj, req.user);
@@ -194,7 +204,7 @@ export const updateLeadPaymentStatus = async (req, res) => {
 
     await payment.save();
 
-    const lead = await Lead.findById(payment.leadId);
+    const lead = await Lead.findOne({ _id: payment.leadId, companyId: payment.companyId });
     if (lead) {
       lead.history.push({
         action: 'Advanced Payment Status Updated',
@@ -247,13 +257,12 @@ const ACCOUNTS_ROLES = ['Accounts', 'Accounts Head', 'Account Employee', 'Financ
 
 export const getBankAccounts = async (req, res) => {
   try {
-    const unit = req.user.unit;
     // Only Accounts roles get to see the live balance — Sales just needs
     // enough to pick the right account, never the money in it.
     const isAccountsRole = ACCOUNTS_ROLES.includes(req.user.role) || req.user.role === 'Super Admin';
 
     const accounts = await Account.find({
-      unit,
+      ...booksMatch(req.user), // the company's books, not the unit name's (A1)
       isBankOrCash: true,
       isActive: true
     }).select('accountName accountNumber bankDetails balance');

@@ -3296,25 +3296,26 @@ export const getInventoryStats = async (req, res) => {
     // Batching work) groupings, per the user's own correction, confirmed
     // against /r&d/inventory's real create form (SimpleInventoryForm.jsx).
     //
-    // Plain Inventory items are broken down by itemCategories — the
-    // client's real, multi-select "Item Category" field (field #7 on that
-    // form, e.g. Fabrication/Sheet Metal/Raw Material/Tool) — an item can
-    // land in more than one bucket, and one with none falls into
-    // "Unspecified" rather than being silently dropped.
+    // Plain Inventory items are broken down by Item Type (itemType, e.g.
+    // Raw Material / Tool / Readymade Material). 4 Dec 2026: it was the
+    // multi-select "Item Category" (itemCategories), which the client
+    // removed from the Inventory form and import on 3 Dec, so new items have
+    // none and would all fall into "Unspecified". Item Type is one value per
+    // item, so each item counts in one bar. An item with no type is
+    // "Unspecified" rather than being dropped. Letter case is ignored, so
+    // "RAW MATERIAL" and "Raw Material" make one bar.
     const plainItemMatchStage = { ...companyMatchStage, productKind: null, isDiscontinued: { $ne: true } };
-    const itemCategoryStats = await Item.aggregate([
+    const itemTypeGroupStats = await Item.aggregate([
       { $match: plainItemMatchStage },
       effectiveQtyStage,
-      { $addFields: { categoryGroups: { $cond: [{ $gt: [{ $size: { $ifNull: ['$itemCategories', []] } }, 0] }, '$itemCategories', ['Unspecified']] } } },
-      { $unwind: '$categoryGroups' },
-      { $group: { _id: '$categoryGroups', totalQty: { $sum: '$effectiveQty' }, totalItems: { $sum: 1 } } },
+      { $addFields: { typeTrim: { $trim: { input: { $ifNull: ['$itemType', ''] } } } } },
+      { $addFields: { typeKey: { $cond: [{ $eq: ['$typeTrim', ''] }, 'unspecified', { $toLower: '$typeTrim' }] } } },
+      { $group: { _id: '$typeKey', label: { $first: { $cond: [{ $eq: ['$typeTrim', ''] }, 'Unspecified', '$typeTrim'] } }, totalQty: { $sum: '$effectiveQty' }, totalItems: { $sum: 1 } } },
       { $sort: { totalQty: -1 } }
     ]);
 
-    // Child Part / Sub Child Part never populate itemCategories (created
-    // via BOM Management, not the Inventory form — confirmed against real
-    // data: every Child Part/Sub Child Part item checked has itemCategories
-    // []), so each gets its own single bucket instead of "Unspecified".
+    // Child Part / Sub Child Part are made in BOM Management, not the
+    // Inventory form, so each gets its own single bucket.
     const cpScpMatchStage = { ...companyMatchStage, productKind: { $in: ['ChildPart', 'SubChildPart'] }, isDiscontinued: { $ne: true } };
     const cpScpStats = await Item.aggregate([
       { $match: cpScpMatchStage },
@@ -3323,7 +3324,7 @@ export const getInventoryStats = async (req, res) => {
     const KIND_LABELS = { ChildPart: 'Child Part', SubChildPart: 'Sub Child Part' };
 
     const inventoryBreakdown = [
-      ...itemCategoryStats.map(c => ({ label: c._id, totalQty: c.totalQty, totalItems: c.totalItems })),
+      ...itemTypeGroupStats.map(c => ({ label: c.label, totalQty: c.totalQty, totalItems: c.totalItems })),
       ...cpScpStats.map(c => ({ label: KIND_LABELS[c._id] || c._id, totalQty: c.totalQty, totalItems: c.totalItems }))
     ];
 
@@ -3352,7 +3353,7 @@ export const getInventoryStats = async (req, res) => {
     res.json({
       stats: {
         ...stats[0] || { totalItems: 0, totalValue: 0, totalQty: 0, lowStockCount: 0 },
-        totalCategories: itemCategoryStats.length,
+        totalCategories: itemTypeGroupStats.length, // the number of Item Type bars (name kept for old readers)
         totalItemTypes: itemTypeStats.length,
         discontinuedCount: discontinuedResult[0]?.count || 0
       },

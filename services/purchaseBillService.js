@@ -13,6 +13,7 @@ import mongoose from 'mongoose';
 import PurchaseInvoice, { isStagedBill } from '../models/PurchaseInvoice.js';
 import VendorPayment from '../models/VendorPayment.js';
 import { Account } from '../models/Account.js';
+import { booksMatch, findMyAccount } from '../utils/booksScope.js';
 import { postEntry } from './purchaseLedgerService.js';
 import { logPoEvent, inr } from './purchaseAuditService.js';
 import { clockDates, notifyStoreOfIncomingPO, fmtDay } from './deliveryFollowUpService.js';
@@ -170,9 +171,10 @@ export async function payBill({ billId, body, user, req = null }) {
     if (!(available > 0)) return { status: 409, message: 'This vendor has no credit with us.' };
     if (read.amount > available + 0.005) return { status: 400, message: `The vendor's credit is ${inr(available)}.` };
   } else {
+    // From the company's own books (security A1, 2026-12-04).
     bank = body?.accountId
-      ? await Account.findOne({ _id: body.accountId, isBankOrCash: true })
-      : await Account.findOne({ isBankOrCash: true, unit: user.unit });
+      ? await findMyAccount(user, body.accountId, { isBankOrCash: true })
+      : await Account.findOne({ ...booksMatch(user), isBankOrCash: true }).sort({ createdAt: 1 });
     if (!bank) return { status: 400, message: 'Choose the bank or cash account it was paid from.' };
     if ((Number(bank.balance) || 0) < read.amount) return { status: 400, message: `Not enough balance in ${bank.accountName}: ${inr(bank.balance)} available.` };
   }

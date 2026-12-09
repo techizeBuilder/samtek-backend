@@ -52,11 +52,6 @@ import {
   addSubEntry,
   completeSubEntry,
   qcSubEntry,
-  decideRework,
-  decideRepair,
-  getRepairJobs,
-  startRepair,
-  completeRepair,
   getPartsQC,
   getPartChecklistRows,
   savePartChecklist,
@@ -88,7 +83,7 @@ const router = express.Router();
 router.use(authenticateToken);
 
 // General order/production-run lifecycle (BOM/design verification, material
-// issuance, QC rework/repair decisions, process-step execution & team
+// issuance, process-step execution & team
 // assignment) maps to the 'orders' feature — the closest general fit per the
 // 'production' module's grantable catalogue (orders, repairProduction,
 // workPlanning, processQc, manpower, expenses, lms). The ProcessExecution page
@@ -100,8 +95,6 @@ const ordersView = checkPermission('production', 'orders', 'view');
 const ordersAdd = checkPermission('production', 'orders', 'add');
 const ordersEdit = checkPermission('production', 'orders', 'edit');
 
-const repairView = checkPermission('production', 'repairProduction', 'view');
-const repairEdit = checkPermission('production', 'repairProduction', 'edit');
 
 // Teams = production manpower/workforce groups (managed from the Manpower
 // Tracking page) — a clearly more specific fit than 'orders'.
@@ -135,14 +128,8 @@ router.get('/orders/:id/sub-child-part-job-work', ordersView, getSubChildPartJob
 router.get('/orders/:id/processes/:stepIndex/material-status', ordersView, getStepMaterialStatusController);
 router.put('/orders/:id/mark-material-issued', ordersEdit, receiveMaterialInProduction);
 
-// ── QC-rejected order: Rework / Repair decision ────────────────────────────
-router.put('/orders/:id/decide-rework', ordersEdit, decideRework);
-router.put('/orders/:id/decide-repair', ordersEdit, decideRepair);
-
-// ── Repair Production module ────────────────────────────────────────────────
-router.get('/repair-jobs', repairView, getRepairJobs);
-router.put('/orders/:id/repair/start', repairEdit, startRepair);
-router.put('/orders/:id/repair/complete', repairEdit, completeRepair);
+// (The QC-rejected Rework / Repair decision and Repair Production were removed 5 Dec 2026, feature 44 decision L:
+// a QC rejection reopens the same order.)
 
 // ── Material demands ────────────────────────────────────────────────────────
 router.get('/orders/:id/material-list', ordersView, getMaterialList);

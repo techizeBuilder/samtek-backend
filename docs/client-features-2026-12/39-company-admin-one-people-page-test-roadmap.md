@@ -22,3 +22,14 @@
 
 ## 5. Nexora (optional)
 1. **As Nexora's Company Admin:** the **Operating Unit** filter appears (Alpha Unit, Test Unit) and filters the list.
+
+## Result log
+| Step | Result | Notes |
+|---|---|---|
+| 1 | **PASSED** (4 Dec) | The menu is right (the user, as test-1's Company Admin rahulpramanik007007@gmail.com). |
+| 2 | **PASSED** (4 Dec) | Second row: Department, Designation, "Waiting for my approval"; no Operating Unit (one unit). Production → the Production Head + 2 Production Employees; Sales → 2 Sales Employees, the Cruncher, the Sales Head; Sales + Designation Cruncher → only the Cruncher; chips with ✕ and Clear all show. The user: "done and fine". |
+| 3 | **PASSED** (4 Dec) | Create user, edit role, password, active switch, delete: as before (the user: "done and fine"). The throwaway user `zz-f39@test.invalid` (left inactive) removed by script at the user's call; nothing pointed at it; backup `D:\cs\db-backups\dev-f39-test-cleanup-2026-12-04\user.json`. |
+| 4 | **PASSED** (4 Dec) | HR (testhr@gmail.com): Employee Management with its filters and profiles, as before. |
+| 5 | **PASSED** (4 Dec) | Nexora's Company Admin: the "Filter by Operating Unit" dropdown shows All units / Alpha Unit / Test Unit. |
+
+**Feature 39 browser test COMPLETE, all 5 steps passed (4 Dec 2026).**

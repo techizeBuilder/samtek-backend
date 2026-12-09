@@ -1,6 +1,7 @@
 import CustomerPayment from '../models/CustomerPayment.js';
 import Sale from '../models/Sale.js';
 import { Transaction, Account } from '../models/Account.js';
+import { booksMatch, findMyAccount, getBookAccount } from '../utils/booksScope.js';
 import mongoose from 'mongoose';
 import Customer from '../models/Customer.js';
 import { removePaymentSlip, discardSlipUpload } from '../middleware/paymentSlipUpload.js';
@@ -26,6 +27,15 @@ export const createCustomerPayment = async (req, res) => {
 
         if (!linkedOrder) {
             return res.status(400).json({ success: false, message: 'Selected order was not found. Please select a valid order.' });
+        }
+
+        // The bank / cash account it came into, from the company's own books
+        // (security A1), checked before anything is written.
+        const bankAccount = accountId
+            ? await findMyAccount(req.user, accountId, { isBankOrCash: true })
+            : await Account.findOne({ ...booksMatch(req.user), isBankOrCash: true }).sort({ createdAt: 1 });
+        if (!bankAccount) {
+            return res.status(400).json({ success: false, message: 'Bank or Cash account not found for receipt. Please create one in Bank & Cash module.' });
         }
 
         // 1. Create Payment record
@@ -88,31 +98,8 @@ export const createCustomerPayment = async (req, res) => {
         }
 
         // 3. Ledger Posting
-        let receivableAccount = await Account.findOne({ accountName: 'Accounts Receivable', unit });
-
-        if (!receivableAccount) {
-            receivableAccount = new Account({
-                accountNumber: `AR-${unit.replace(/\s+/g, '-')}-${Date.now()}`,
-                accountName: 'Accounts Receivable',
-                accountType: 'Asset',
-                balance: 0,
-                unit,
-                companyId,
-                description: 'Auto-generated account for customer receivables'
-            });
-            await receivableAccount.save();
-        }
-
-        let bankAccount;
-        if (accountId) {
-            bankAccount = await Account.findById(accountId);
-        } else {
-            bankAccount = await Account.findOne({ isBankOrCash: true, unit });
-        }
-
-        if (!bankAccount) {
-            throw new Error('Bank or Cash account not found for receipt. Please create one in Bank & Cash module.');
-        }
+        // The company's own receivable account (A1: by key, not unit name).
+        const receivableAccount = await getBookAccount('accounts_receivable', { companyId, unit });
 
         if (receivableAccount && bankAccount) {
             const txnData = {
@@ -120,6 +107,7 @@ export const createCustomerPayment = async (req, res) => {
                 description: `Customer Receipt - Ref: ${referenceNo || 'N/A'}`,
                 totalAmount: amount,
                 unit,
+                companyId,
                 mode: paymentMode,
                 relatedDocument: 'Receipt',
                 relatedDocumentId: payment._id,
@@ -135,11 +123,9 @@ export const createCustomerPayment = async (req, res) => {
             await txn.save();
 
             // Update Account Balances
-            bankAccount.balance += amount; // Debit increases asset
-            receivableAccount.balance -= amount; // Credit decreases asset
-
-            await bankAccount.save();
-            await receivableAccount.save();
+            // $inc, so two receipts at the same moment both count.
+            await Account.updateOne({ _id: bankAccount._id }, { $inc: { balance: amount } }); // Debit increases asset
+            await Account.updateOne({ _id: receivableAccount._id }, { $inc: { balance: -amount } }); // Credit decreases asset
         }
 
         // 4. Update Customer Outstanding Amount

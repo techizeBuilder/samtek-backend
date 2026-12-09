@@ -8,6 +8,7 @@ import { integrationsOf, companiesWithKey, companiesWith } from '../services/int
 import { fetchIndiamartLeads, indiamartQueryIdOf, indiamartLeadFields } from '../services/integrations/indiamartLeads.js';
 import CallLog from '../models/CallLog.js';
 import GlobalAdminSettings from '../models/GlobalAdminSettings.js';
+import AdminSettings from '../models/AdminSettings.js';
 import notificationService from '../services/notificationService.js';
 // Using global fetch (Node 18+)
 
@@ -35,10 +36,15 @@ const DEFAULT_LEAD_REJECT_REASONS = [
 // Same source Leads.jsx reads via GET /api/admin-settings (settings.leadRejectReasons),
 // so a lead counted/filtered here as "Disqualified" always matches what the Leads page
 // shows as disqualified (a lead whose status is one of these reject-reason labels).
-async function getDisqualifyReasons() {
+async function getDisqualifyReasons(companyId = null) {
   const globalSettings = await GlobalAdminSettings.findOne().select('leadRejectReasons').lean();
   const reasons = globalSettings?.leadRejectReasons?.map(r => r.label);
-  return (reasons && reasons.length) ? reasons : DEFAULT_LEAD_REJECT_REASONS;
+  const base = (reasons && reasons.length) ? reasons : DEFAULT_LEAD_REJECT_REASONS;
+  if (!companyId) return base;
+  // Feature 45 (5 Dec 2026): the company's own reasons too (the Leads page disqualifies with them), and the
+  // default list (old leads carry it word for word), so a disqualified lead is always recognised as one.
+  const own = (await AdminSettings.findOne({ companyId }).select('leadRejectReasons').lean())?.leadRejectReasons?.map(r => r.label) || [];
+  return [...new Set([...base, ...own, ...DEFAULT_LEAD_REJECT_REASONS].filter(Boolean))];
 }
 
 // Generate a unique leadCode safely (avoids E11000 duplicate key errors) —
@@ -331,7 +337,7 @@ export const getLeads = async (req, res) => {
       } else if (status === "New Leads") {
         query.status = 'New';
       } else if (status === "Disqualified") {
-        query.status = { $in: await getDisqualifyReasons() };
+        query.status = { $in: await getDisqualifyReasons(req.user.companyId) };
       } else {
         query.status = status;
       }
@@ -356,6 +362,13 @@ export const getLeads = async (req, res) => {
     // precedence over whatever tab set query.status if both are active.
     if (leadStatus) query.status = leadStatus;
 
+    // Feature 45 (5 Dec 2026): the open-work tabs don't show disqualified leads (with the old system's 12,695 they
+    // would be mostly dead leads). They stay in the Disqualified tab; a search still finds any lead.
+    const OPEN_TABS = ['All Active Leads', 'Unassigned Leads', "Today's Follow-up", 'Pending Follow-up', 'Upcoming Follow-up'];
+    if ((!status || OPEN_TABS.includes(status)) && query.status === undefined && !String(search || '').trim()) {
+      query.status = { $nin: await getDisqualifyReasons(req.user.companyId) };
+    }
+
     // Date range filters — "Enquiry Date" in the UI maps to the Lead
     // schema's leadDate field (there is no separate enquiryDate field).
     if (enquiryDateFrom || enquiryDateTo) {
@@ -378,6 +391,7 @@ export const getLeads = async (req, res) => {
           { mobile: { $regex: search, $options: 'i' } },
           { email: { $regex: search, $options: 'i' } },
           { leadCode: { $regex: search, $options: 'i' } },
+          ...(/^\d+$/.test(String(search).trim()) ? [{ legacyLeadId: Number(String(search).trim()) }] : []), // the old system's lead number (feature 45)
           { productRequired: { $regex: search, $options: 'i' } }
         ]
       });
@@ -517,10 +531,15 @@ export const getLeadDashboardStats = async (req, res) => {
                       currentUser?.designation?.name === 'Cruncher' ||
                       (currentUser?.role === 'Sales Employee' && currentUser?.designation === 'Cruncher');
     const isSalesEmployee = ['Sales', 'Sales Employee'].includes(req.user.role) && !isCruncher;
+    const isSalesHead = ['Sales Head', 'Manager', 'Super Admin', 'Superadmin'].includes(req.user.role);
+    const isAccounts = ['Accounts', 'Accounts Head', 'Account Employee', 'Finance Manager'].includes(req.user.role);
 
     const query = { companyId: req.user.companyId };
     if (isSalesEmployee) {
       query.$or = [{ assignedTo: req.user._id }, { observer: req.user._id }];
+    } else if (isAccounts && !isSalesHead) {
+      // 5 Dec 2026: the same rule as getLeads, so the Leads page's tab counts match its lists for Accounts too.
+      query.$or = [{ sentToAccount: true }, { paymentCheckStatus: { $in: ['Pending', 'Paid', 'Partially Paid', 'Rejected'] } }];
     }
     // Cruncher / Sales Head / other roles: full company visibility (same as getLeads)
 
@@ -529,20 +548,28 @@ export const getLeadDashboardStats = async (req, res) => {
     const tomorrow = new Date(today);
     tomorrow.setDate(tomorrow.getDate() + 1);
 
-    const disqualifyReasons = await getDisqualifyReasons();
+    const disqualifyReasons = await getDisqualifyReasons(req.user.companyId);
+    // Feature 45 (5 Dec 2026): like the tabs, the active and follow-up cards leave disqualified leads out.
+    const active = { ...query, status: { $nin: disqualifyReasons } };
 
-    const [total, won, disqualified, todayFollowUp, pendingFollowUp, upcomingFollowUp] = await Promise.all([
-      Lead.countDocuments(query),
+    // 5 Dec 2026: also every Leads-page tab's count (the tab bar shows them), each with its tab's own rule.
+    const [total, won, disqualified, todayFollowUp, pendingFollowUp, upcomingFollowUp, unassigned, newLeads, observer, customer, dealer] = await Promise.all([
+      Lead.countDocuments(active),
       Lead.countDocuments({ ...query, status: 'Won' }),
       Lead.countDocuments({ ...query, status: { $in: disqualifyReasons } }),
-      Lead.countDocuments({ ...query, nextFollowUpDate: { $gte: today, $lt: tomorrow } }),
-      Lead.countDocuments({ ...query, nextFollowUpDate: { $lt: today } }),
-      Lead.countDocuments({ ...query, nextFollowUpDate: { $gte: tomorrow } }),
+      Lead.countDocuments({ ...active, nextFollowUpDate: { $gte: today, $lt: tomorrow } }),
+      Lead.countDocuments({ ...active, nextFollowUpDate: { $lt: today } }),
+      Lead.countDocuments({ ...active, nextFollowUpDate: { $gte: tomorrow } }),
+      Lead.countDocuments({ ...active, assignedTo: { $in: [null, undefined] } }),
+      Lead.countDocuments({ ...query, status: 'New' }),
+      Lead.countDocuments({ ...query, observer: req.user._id }),
+      Lead.countDocuments({ ...query, customerType: 'Customer' }),
+      Lead.countDocuments({ ...query, customerType: 'Dealer' }),
     ]);
 
     res.json({
       success: true,
-      stats: { total, won, disqualified, todayFollowUp, pendingFollowUp, upcomingFollowUp },
+      stats: { total, won, disqualified, todayFollowUp, pendingFollowUp, upcomingFollowUp, unassigned, newLeads, observer, customer, dealer },
     });
   } catch (error) {
     console.error('Error fetching lead dashboard stats:', error);
@@ -995,9 +1022,10 @@ export const updatePaymentCheckStatus = async (req, res) => {
       await pendingPayment.save();
 
       try {
-        const { Account } = await import('../models/Account.js');
         const { createLedgerTransaction } = await import('../utils/leadPaymentLedger.js');
-        const bankAccountObj = pendingPayment.bankAccount ? await Account.findById(pendingPayment.bankAccount) : null;
+        const { findMyAccount } = await import('../utils/booksScope.js');
+        // Within the verifier's company's books (security A1).
+        const bankAccountObj = pendingPayment.bankAccount ? await findMyAccount(req.user, pendingPayment.bankAccount) : null;
         await createLedgerTransaction(pendingPayment, bankAccountObj, req.user);
       } catch (ledgerError) {
         console.error('⚠️ Ledger transaction creation failed on payment-check verify (payment still saved):', ledgerError.message);
@@ -1537,7 +1565,7 @@ export const receiveWebsiteWebhook = async (req, res) => {
     const state   = (input.state || input['form_field-state'] || '').trim();
     const country = (input.country || 'India').trim();
     const desc    = (input.describe_requirement || input['form_field-describe_requirement'] || '').trim();
-    // New inquiry-form fields (not yet shown on the Leads UI — captured now for future use)
+    // The inquiry form's own fields. Shown on the Leads card since 5 Dec 2026 (client components/sales/LeadRequirement.jsx)
     const companyNameInput = (input.company_name || input['form_field-company_name'] || '').trim();
     const industry = (input.industry || input['form_field-industry'] || '').trim();
     const capacity = (input.capacity || input['form_field-capacity'] || '').trim();

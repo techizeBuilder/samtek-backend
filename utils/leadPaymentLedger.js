@@ -1,4 +1,5 @@
 import { Account, Transaction } from '../models/Account.js';
+import { getBookAccount } from './booksScope.js';
 
 // Create a Transaction entry in the double-entry ledger system for a Lead
 // Payment that has just been verified. bankAccount here is an Account model
@@ -10,9 +11,13 @@ import { Account, Transaction } from '../models/Account.js';
 export const createLedgerTransaction = async (leadPayment, bankAccount, user) => {
   const LedgerEntry = (await import('../models/LedgerEntry.js')).default;
 
-  const unit = user.unit;
-  if (!unit) {
-    console.log('⚠️ User has no unit — skipping ledger entry');
+  // The books are the payment's company's (security A1, 2026-12-04). They
+  // were found by the verifier's unit name and made with no company, so two
+  // companies with the same unit name shared one Cash in Hand.
+  const companyId = leadPayment.companyId || user.companyId?._id || user.companyId;
+  const unit = user.unit || 'Main Unit';
+  if (!companyId) {
+    console.log('⚠️ Payment has no company — skipping ledger entry');
     return;
   }
 
@@ -20,42 +25,20 @@ export const createLedgerTransaction = async (leadPayment, bankAccount, user) =>
   let mainAccount = null;
 
   if (bankAccount) {
-    // bankAccount is already an Account model object — use it directly
+    // bankAccount is already an Account model object. It must be this
+    // company's (the callers look it up within the company too).
+    if (bankAccount.companyId && String(bankAccount.companyId) !== String(companyId)) {
+      throw new Error('The bank account is not in this company\'s books.');
+    }
     mainAccount = bankAccount;
   } else {
-    // Cash — find or create
-    mainAccount = await Account.findOne({ unit, isBankOrCash: true, accountName: /cash/i });
-
-    if (!mainAccount) {
-      const accountNumber = `CASH-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-      mainAccount = new Account({
-        accountNumber,
-        accountName: 'Cash in Hand',
-        accountType: 'Asset',
-        isBankOrCash: true,
-        balance: 0,
-        unit
-      });
-      await mainAccount.save();
-      console.log(`✅ Created Cash Account in ledger`);
-    }
+    // Cash: the company's cash account, else its own Cash in Hand (made once).
+    mainAccount = await Account.findOne({ companyId, isBankOrCash: true, accountName: /cash/i }).sort({ createdAt: 1 })
+      || await getBookAccount('cash_in_hand', { companyId, unit });
   }
 
-  // ------- 2. Find or create the "Advance from Customers" liability account -------
-  let advanceAccount = await Account.findOne({ unit, accountName: 'Advance from Customers' });
-
-  if (!advanceAccount) {
-    const accountNumber = `ADV-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    advanceAccount = new Account({
-      accountNumber,
-      accountName: 'Advance from Customers',
-      accountType: 'Liability',
-      balance: 0,
-      unit
-    });
-    await advanceAccount.save();
-    console.log(`✅ Created Advance from Customers account`);
-  }
+  // ------- 2. The company's "Advance from Customers" liability account -------
+  const advanceAccount = await getBookAccount('advance_from_customers', { companyId, unit });
 
   // ------- 3. Create Transaction (shown in Ledger Record page) -------
   const modeMap = { 'Cash': 'Cash', 'Bank Transfer': 'Bank Transfer', 'Cheque': 'Cheque', 'UPI': 'UPI', 'NEFT': 'NEFT' };
@@ -66,6 +49,7 @@ export const createLedgerTransaction = async (leadPayment, bankAccount, user) =>
     reference: leadPayment.leadCode,
     totalAmount: leadPayment.amount,
     unit,
+    companyId,
     relatedDocument: 'Receipt',
     relatedDocumentId: leadPayment._id,
     mode: modeMap[leadPayment.paymentMethod] || 'Other',
@@ -82,12 +66,11 @@ export const createLedgerTransaction = async (leadPayment, bankAccount, user) =>
   await txn.save();
 
   // ------- 4. Update Account balances (reflects in Bank & Cash page + Ledger) -------
-  mainAccount.balance = (mainAccount.balance || 0) + leadPayment.amount;
-  await mainAccount.save();
-  console.log(`✅ Account balance updated: ${mainAccount.accountName} → ₹${mainAccount.balance}`);
+  // $inc, so two payments verified at the same moment both count.
+  await Account.updateOne({ _id: mainAccount._id }, { $inc: { balance: leadPayment.amount } });
+  console.log(`✅ Account balance updated: ${mainAccount.accountName} +₹${leadPayment.amount}`);
 
-  advanceAccount.balance = (advanceAccount.balance || 0) + leadPayment.amount;
-  await advanceAccount.save();
+  await Account.updateOne({ _id: advanceAccount._id }, { $inc: { balance: leadPayment.amount } });
 
   // ------- 5. Create LedgerEntry record -------
   const ledgerEntry = new LedgerEntry({

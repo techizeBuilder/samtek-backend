@@ -892,18 +892,25 @@ export const createPurchaseRequest = async (req, res) => {
     if (!companyId) {
       return res.status(400).json({ success: false, message: 'User company is not configured' });
     }
+    // Security row 7, A7 (3 Dec 2026): an empty form crashed on productName.trim() (500), and the name went into the
+    // search pattern unescaped (".*" matched the company's first item). Now it's required text, matched literally.
+    if (typeof productName !== 'string' || !productName.trim()) {
+      return res.status(400).json({ success: false, message: 'Product name is required.' });
+    }
+    const literalName = productName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     // ─────────────────────────────────────────────────────────────
     // STRICT R&D COMPLIANCE CHECK (The Gatekeeper)
     // ─────────────────────────────────────────────────────────────
     let masterItem;
     try {
-      const searchCriteria = [{ name: { $regex: new RegExp(`^${productName.trim()}$`, 'i') } }];
-      if (itemId) searchCriteria.push({ code: itemId });
-      if (materialCode) searchCriteria.push({ code: materialCode });
+      const searchCriteria = [{ name: { $regex: new RegExp(`^${literalName}$`, 'i') } }];
+      // Text only: an object ({"$ne": null}) would act as a database condition.
+      if (typeof itemId === 'string' && itemId) searchCriteria.push({ code: itemId });
+      if (typeof materialCode === 'string' && materialCode) searchCriteria.push({ code: materialCode });
 
       // If itemId is a valid MongoDB ObjectId, check by _id too
-      if (itemId && itemId.match(/^[0-9a-fA-F]{24}$/)) {
+      if (typeof itemId === 'string' && /^[0-9a-fA-F]{24}$/.test(itemId)) {
         searchCriteria.push({ _id: itemId });
       }
 
@@ -1403,7 +1410,9 @@ export const updatePurchaseRequestStatus = async (req, res) => {
       }
     }
 
-    const request = await PurchaseRequest.findById(id).populate('purchaseOrder');
+    // Security row 7, A3 (3 Dec 2026): within the caller's company, like every other request route here. It was found
+    // by id alone, so a purchaser could change any company's request (and Store set it "Received", with the stock pickup).
+    const request = await PurchaseRequest.findOne({ _id: id, companyId: req.user.companyId }).populate('purchaseOrder');
     if (!request) {
       return res.status(404).json({ success: false, message: 'Request not found' });
     }
