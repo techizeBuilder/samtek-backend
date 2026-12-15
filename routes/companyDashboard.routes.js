@@ -6,6 +6,7 @@ import { authenticateToken } from '../middleware/auth.js';
 import { waitingFor } from '../services/companyDashboard/waiting.js';
 import { todayFor } from '../services/companyDashboard/today.js';
 import { monthFor, cashFor, PERIODS } from '../services/companyDashboard/month.js';
+import { marketingCard } from '../services/marketing/dashboard.js'; // feature 59
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -26,6 +27,17 @@ router.get('/', async (req, res) => {
   } catch (err) {
     console.error('[company dashboard]', err);
     res.status(500).json({ success: false, message: 'The dashboard could not be loaded.' });
+  }
+});
+
+// Feature 59: the Marketing card, loaded by itself so the dashboard doesn't wait for it.
+router.get('/marketing', async (req, res) => {
+  try {
+    const period = PERIODS.includes(req.query.period) ? req.query.period : 'month';
+    res.json({ success: true, ...(await marketingCard(companyOf(req), period)) });
+  } catch (err) {
+    console.error('[company dashboard marketing]', err);
+    res.status(500).json({ success: false, message: 'Could not be loaded.' });
   }
 });
 

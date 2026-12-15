@@ -8,6 +8,7 @@ import AdminSettings from '../../models/AdminSettings.js';
 import GlobalAdminSettings from '../../models/GlobalAdminSettings.js';
 import { calendarFor, todayIndia, addDays } from '../kraTasks/kraCalendar.js';
 import { indiaDate } from '../deviceSync/deviceProcess.js';
+import { labelOf, latestLabel } from './warmth.js'; // feature 55
 
 export class LeadRuleError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -16,7 +17,9 @@ export class LeadRuleError extends Error {
 export const RESULTS = ['Open', 'Won', 'Lost', 'Nurture'];
 export const DEFAULT_INDUSTRIES = ['Food', 'Masala / Spices', 'Chemical', 'Pharma', 'Agriculture', 'Other'];
 export const DEFAULT_DISCIPLINE = { firstContactHours: 4, staleDays: 7, officeStart: '09:30', officeEnd: '18:30', qualifiedStage: 'Product Qualified',
-  campaignNoLeadDays: 7, cplJumpPct: 50, cplJumpMinLeads: 5 }; // the last three: feature 47 slice 4 (campaign bells)
+  campaignNoLeadDays: 7, cplJumpPct: 50, cplJumpMinLeads: 5, // feature 47 slice 4 (campaign bells)
+  qualityFloorPct: 15, qualityDropPct: 25, qualityMinLeads: 20, // feature 58 (the low lead quality bell)
+  integrationFailRuns: 2, integrationQuietHours: 48, integrationQuietMinLeads: 5 }; // feature 50 (lead connection bells)
 // Feature 47 slice 2 (9 Dec 2026): the funnel report's product groups, first match wins (Besan first, so "besan atta
 // plant" is Besan). Keywords are matched as plain text (includes), never as a regex. Counted on test-1's 13,417 leads:
 // these cover 93%. docs/client-features-2026-12/47-marketing-slice2-funnel-logic.md, part 3.
@@ -39,6 +42,20 @@ export function resolveStage(set, stages, exact, pattern) {
 // Who may reopen a lost lead (decision D).
 export const HEAD_ROLES = ['Sales Head', 'Manager', 'Company Admin', 'Super Admin', 'Superadmin'];
 const OTHER = 'Other';
+// ── Feature 54 (12 Dec 2026): the Nurture reasons and the lost-reason groups (the Company Admin's lead rules card). ──
+// docs/client-features-2026-12/54-nurture-reason-lost-groups-logic.md
+export const DEFAULT_NURTURE_REASONS = ['Project on hold', 'Budget next year', 'Waiting for land / licence / loan'];
+export const LOST_GROUPS = ['Not qualified', 'No response', 'Lost to price / terms', 'Other'];
+export const DEFAULT_LOST_GROUPS = Object.freeze({
+  'Junk Enquiry': 'Not qualified', 'Irrelevant Product Enquiry': 'Not qualified', 'Low/ Retail Quantity': 'Not qualified',
+  'Invalid Contact Number': 'Not qualified', 'Not Potential': 'Not qualified', 'Duplicate Leads': 'Not qualified',
+  'Client Is Not Responding': 'No response', 'Quoted But Delaying Decision': 'No response',
+  'Quoted Price Is High': 'Lost to price / terms', 'Freight Charged Are High': 'Lost to price / terms', 'Payment Term Is Out Of Scope': 'Lost to price / terms',
+  'Purchased From Local Vendor': 'Lost to price / terms', 'Payment Not Received': 'Lost to price / terms',
+  'Legal Issue': 'Other', 'Delivery Location Is Out Of Scope': 'Other', 'Client Dropped His Purchase Requirement': 'Other',
+});
+/** A lost reason's group (a reason not yet grouped, or "Other", is Other). */
+export const groupOfReason = (reason, map = DEFAULT_LOST_GROUPS) => (map && map[String(reason || '').trim()]) || 'Other';
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const same = (a, b) => !!a && !!b && String(a?._id || a) === String(b?._id || b);
 const text = (v) => String(v ?? '').trim();
@@ -66,7 +83,7 @@ export async function disciplineContext(companyId) {
   const d = s?.leadDiscipline || {};
   const settings = {
     ...DEFAULT_DISCIPLINE,
-    ...Object.fromEntries(Object.entries(d).filter(([k, v]) => v !== undefined && v !== null && !['industries', 'contactStage', 'quotationStage', 'productGroups'].includes(k))),
+    ...Object.fromEntries(Object.entries(d).filter(([k, v]) => v !== undefined && v !== null && !['industries', 'contactStage', 'quotationStage', 'productGroups', 'nurtureReasons', 'lostGroups'].includes(k))),
     industries: d.industries?.length ? d.industries : DEFAULT_INDUSTRIES,
   };
   const stages = [...(s?.leadStages || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((x) => x.name);
@@ -77,6 +94,11 @@ export async function disciplineContext(companyId) {
   settings.quotationStage = resolveStage(d.quotationStage, stages, 'quotation sent', /qu[oa]tation/i);
   settings.productGroups = d.productGroups?.length ? d.productGroups.map((g) => ({ name: g.name, keywords: [...(g.keywords || [])] })) : DEFAULT_PRODUCT_GROUPS.map((g) => ({ name: g.name, keywords: [...g.keywords] }));
   settings.productGroupsDefault = !d.productGroups?.length;
+  // Feature 54: the Nurture reasons (saved or the defaults) and the lost-reason groups (the defaults overlaid with the saved).
+  settings.nurtureReasons = d.nurtureReasons?.length ? [...d.nurtureReasons] : [...DEFAULT_NURTURE_REASONS];
+  settings.nurtureReasonsDefault = !d.nurtureReasons?.length;
+  settings.lostGroups = { ...DEFAULT_LOST_GROUPS, ...Object.fromEntries((d.lostGroups || []).filter((g) => g?.reason && LOST_GROUPS.includes(g.group)).map((g) => [g.reason, g.group])) };
+  settings.lostGroupsDefault = !d.lostGroups?.length;
   return { settings, reasons: await rejectReasons(companyId), stages };
 }
 
@@ -176,7 +198,7 @@ export async function applyLeadChange(lead, body, user, ctx, now = new Date()) {
   // Owner (decision E)
   if (body.assignedTo !== undefined && !same(body.assignedTo, lead.assignedTo) && !(body.assignedTo == null && !lead.assignedTo)) {
     const to = body.assignedTo || null;
-    const reason = text(body.assignReason);
+    const reason = text(body.assignReason) || (ctx.passesOn && to ? 'Passed on by the cruncher' : '');
     if (lead.assignedTo && to && reason.length < 3) throw new LeadRuleError(400, 'Say why the lead moves to someone else.');
     lead.assignments.push({ from: lead.assignedTo || null, to, by: user._id, byName: user.fullName || user.username || '', at: now, reason });
     lead.history.push({ action: 'Lead Assigned', notes: `${lead.assignedTo ? 'Moved' : 'Assigned'}${reason ? `: ${reason}` : ''}`, performedBy: user._id, timestamp: now });
@@ -184,7 +206,9 @@ export async function applyLeadChange(lead, body, user, ctx, now = new Date()) {
     lead.assignedAt = to ? now : null;
     lead.firstContactAt = null; lead.responseMinutes = null;
     lead.alerted = { lateContact: false, stale: false };
-    touched = true;
+    // Browser test, 9 Dec (the user): handing a lead out does NOT require a follow-up date: setting it is the
+    // salesperson's job. A missing / past date still shows as "No date" / "Overdue" (team panel, 9:32 bell), and the
+    // salesperson's stage or date change asks for it.
   }
   delete body.assignedTo; delete body.assignReason;
 
@@ -222,6 +246,15 @@ export async function applyLeadChange(lead, body, user, ctx, now = new Date()) {
   }
 
   if (touched) requireFollowUp(lead, reasons, today);
+
+  // Feature 55 (decision C): moving to the Contacted stage or later asks once for Hot / Warm / Cold. The screen sends it
+  // as the status with the stage. Not for Deal Won, nor a company without a contact stage.
+  if (body.stage && body.stage !== lead.stage && body.stage !== 'Deal Won' && ['Open', 'Nurture'].includes(resultOf(lead, reasons))) {
+    const from = stages.indexOf(settings.contactStage);
+    if (from > -1 && stages.indexOf(body.stage) >= from && !labelOf(body.status) && !latestLabel(lead)) {
+      throw new LeadRuleError(400, 'Pick Hot, Warm or Cold for this lead first.');
+    }
+  }
 }
 
 /** An open lead with an owner must have a follow-up date, today or later (decision: part 2). */
@@ -229,6 +262,11 @@ function requireFollowUp(lead, reasons, today = todayIndia()) {
   if (resultOf(lead, reasons) !== 'Open' || !lead.assignedTo) return;
   if (!lead.nextFollowUpDate) throw new LeadRuleError(400, 'An open lead needs its next follow-up date.');
   if (indiaDate(lead.nextFollowUpDate) < today) throw new LeadRuleError(400, 'The next follow-up date has passed: set a new one.');
+}
+
+/** Out of Lost: the status (the lost reason, also "Other") goes back to the lead's latest label, else Pending (feature 55). */
+function unlose(lead, reasons) {
+  if (reasons.includes(lead.status) || lead.status === OTHER) lead.status = latestLabel(lead) || 'Pending';
 }
 
 /**
@@ -253,16 +291,23 @@ export async function setLeadResult(lead, body, user, ctx, now = new Date()) {
     if (reason === OTHER && note.length < 3) throw new LeadRuleError(400, '"Other": write a short explanation.');
     lead.lostReason = reason; lead.lostNote = note.slice(0, 500);
     lead.status = reason; // older screens and reports read the reason from the status
-    lead.nurtureUntil = null;
+    lead.nurtureUntil = null; lead.nurtureReason = ''; lead.nurtureNote = ''; // feature 54
+    lead.nextFollowUpDate = null; // a lost lead has no open follow-up (part 2; browser test 9 Dec). Reopening asks for one.
     line = `Lost: ${reason}${note ? ` (${note})` : ''}`;
   } else if (to === 'Nurture') {
     const day = dayOf(body.nurtureUntil);
     if (!day || day <= today) throw new LeadRuleError(400, 'Nurture: pick the date to come back to it (after today).');
+    // Feature 54: a reason from the company's list is required ("Other" with a short note).
+    const nr = text(body.nurtureReason), nn = text(body.nurtureNote);
+    const list = ctx.settings?.nurtureReasons || DEFAULT_NURTURE_REASONS;
+    if (!nr || (nr !== OTHER && !list.includes(nr))) throw new LeadRuleError(400, 'Nurture: pick why it is parked.');
+    if (nr === OTHER && nn.length < 3) throw new LeadRuleError(400, '"Other": write a short explanation.');
+    lead.nurtureReason = nr; lead.nurtureNote = nn.slice(0, 500);
     lead.nurtureUntil = new Date(`${day}T00:00:00+05:30`);
     lead.nextFollowUpDate = lead.nurtureUntil;
     lead.lostReason = ''; lead.lostNote = '';
-    if (reasons.includes(lead.status)) lead.status = 'Pending';
-    line = `Nurture until ${day}${text(body.reason) ? `: ${text(body.reason)}` : ''}`;
+    unlose(lead, reasons);
+    line = `Nurture until ${day}: ${nr}${nn ? ` (${nn})` : ''}`;
   } else { // Open again
     const why = text(body.reason);
     if (from === 'Lost') {
@@ -274,8 +319,8 @@ export async function setLeadResult(lead, body, user, ctx, now = new Date()) {
       if (day && day < today) throw new LeadRuleError(400, "The next follow-up date can't be in the past.");
       lead.nextFollowUpDate = day ? new Date(`${day}T00:00:00+05:30`) : null;
     }
-    lead.lostReason = ''; lead.lostNote = ''; lead.nurtureUntil = null;
-    if (reasons.includes(lead.status)) lead.status = 'Pending';
+    lead.lostReason = ''; lead.lostNote = ''; lead.nurtureUntil = null; lead.nurtureReason = ''; lead.nurtureNote = ''; // feature 54
+    unlose(lead, reasons);
     line = `Reopened${why ? `: ${why}` : ''}`;
   }
   lead.result = to;

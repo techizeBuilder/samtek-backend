@@ -64,7 +64,30 @@ export function indiamartTime(v) {
 /** QUERY_MESSAGE comes with <br> line breaks: keep them as new lines, drop any other tags. */
 export const indiamartMessage = (v) => String(v || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '').replace(/\n{3,}/g, '\n\n').trim();
 
-const QUERY_TYPES = { W: 'Direct enquiry', B: 'Buy-lead', P: 'Call (PNS)', BIZ: 'Catalog view', WA: 'WhatsApp enquiry' };
+// Feature 52 (12 Dec 2026): the enquiry type, one spelling for this ERP and the old system (decision E/F).
+export const ENQUIRY_TYPES = { W: 'Direct enquiry', B: 'Buy-lead', P: 'Call (PNS)', BIZ: 'Catalog view', WA: 'WhatsApp enquiry' };
+const QUERY_TYPES = ENQUIRY_TYPES;
+/** IndiaMART's QUERY_TYPE code → the type ('' when none; an unknown code kept as sent). */
+export const enquiryTypeOf = (code) => { const c = String(code || '').trim(); return c ? ENQUIRY_TYPES[c.toUpperCase()] || c : ''; };
+// The old system's spellings (feature 45's history line "source IndiaMART Buy-leads (Buy-Lead)") and this ERP's.
+const SPELLINGS = {
+  'direct enquiry': 'Direct enquiry', 'direct enquiries': 'Direct enquiry', 'buy-lead': 'Buy-lead', 'buy-leads': 'Buy-lead',
+  'pns call': 'Call (PNS)', 'pns calls': 'Call (PNS)', 'call (pns)': 'Call (PNS)', 'catalog view': 'Catalog view', 'catalog-views': 'Catalog view',
+  'whatsapp enquiry': 'WhatsApp enquiry',
+};
+const spelled = (v) => { const t = String(v || '').trim(); return SPELLINGS[t.toLowerCase()] || (ENQUIRY_TYPES[t.toUpperCase()] || ''); };
+/** An older lead's type from its history notes ('' when not found). Pure. */
+export function enquiryTypeFromNotes(history = []) {
+  for (const h of history || []) {
+    const n = String(h?.notes || '');
+    // "(…, type: Call (PNS)) — …": the type may hold brackets, so read up to the bracket that closes the note.
+    const ours = n.match(/, type: (.+?)\)\s*(?:—|$)/) || n.match(/, type: ([^)]+)\)/);
+    if (ours) { const t = spelled(ours[1]); if (t) return t; }
+    const old = n.match(/source [^·\n]*?\(([^)]+)\)/i);
+    if (old) { const t = spelled(old[1]); if (t) return t; }
+  }
+  return '';
+}
 
 /**
  * Our Lead fields for one IndiaMART lead (pull or push). Always unassigned (Cruncher flow).
@@ -95,6 +118,7 @@ export function indiamartLeadFields(item, { apiName = 'Default', via, performedB
     country: !iso || iso === 'IN' ? 'India' : iso,
     pincode: item.SENDER_PINCODE || '',
     leadDate: indiamartTime(item.QUERY_TIME),
+    enquiryType: enquiryTypeOf(item.QUERY_TYPE) || undefined, // feature 52
     assignedTo: null,
     history: [{
       action: 'Lead Created',

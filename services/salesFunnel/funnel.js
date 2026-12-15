@@ -20,20 +20,25 @@ import User from '../../models/User.js';
 import LeadPayment from '../../models/LeadPayment.js';
 import LeadQuotationHistory from '../../models/LeadQuotationHistory.js';
 import { PAKKA_REAL } from '../finance/financeSummary.js';
-import { disciplineContext } from '../leads/leadDiscipline.js';
+import { disciplineContext, groupOfReason, LOST_GROUPS } from '../leads/leadDiscipline.js';
 import { funnelRange } from './ranges.js';
 import Campaign from '../../models/Campaign.js';
 import { spendByCampaign, monthsTouched } from '../campaigns/spend.js';
 import {
   NOT_GIVEN, NOT_ASSIGNED, OTHER, sourceKey, productGroupOf, stateOf, capacityKgHr, capacityRange, CAPACITY_RANGES, median, pct,
 } from './clean.js';
+import { keyOf } from '../leads/buyerKey.js'; // feature 51
+import { LABELS } from '../leads/warmth.js'; // feature 55
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const DAY = 86400000;
 export const DEAD_ORDER = ['cancelled', 'rejected', 'rejected_by_service'];
 // campaign / platform: feature 47 slice 3 (the lead's campaign, and that campaign's platform), with spend.
-export const DIMENSIONS = ['source', 'product', 'capacity', 'region', 'industry', 'salesperson', 'campaign', 'platform'];
+export const DIMENSIONS = ['source', 'product', 'capacity', 'region', 'industry', 'salesperson', 'campaign', 'platform', 'indiamartType']; // feature 52: + IndiaMART's enquiry type
 export const NO_CAMPAIGN = 'No campaign';
+// Feature 56 (14 Dec 2026): a lead now lost for one of these was never a real enquiry, so lead quality leaves it out.
+// docs/client-features-2026-12/56-valid-leads-report-footer-logic.md (decisions A, B, D).
+export const NOT_VALID_REASONS = ['Junk Enquiry', 'Duplicate Leads', 'Invalid Contact Number'];
 const r2 = (n) => Math.round((n || 0) * 100) / 100;
 const per = (a, b) => (b ? r2(a / b) : null);
 
@@ -77,9 +82,12 @@ function flagStages({ stages, settings, reasons }, orderLeadIds, quotedIds) {
   // No such stage → never (a bare false in $project would mean "leave the field out", so it is a literal).
   const atLeast = (name) => { const i = name ? stages.indexOf(name) : -1; return i < 0 ? { $literal: false } : { $gte: [at, i] }; };
   const noResult = { $eq: [{ $ifNull: ['$result', null] }, null] };
+  const notQualReasons = Object.keys(settings.lostGroups || {}).filter((r) => groupOfReason(r, settings.lostGroups) === 'Not qualified'); // feature 55
   return [
     { $project: {
-      createdAt: 1, source: 1, productRequired: 1, state: 1, city: 1, assignedTo: 1, responseMinutes: 1, campaignId: 1,
+      createdAt: 1, source: 1, productRequired: 1, state: 1, city: 1, assignedTo: 1, responseMinutes: 1, campaignId: 1, enquiryType: 1,
+      nurtureReason: 1, nurture: { $eq: ['$result', 'Nurture'] }, // feature 54
+      firstLabel: 1, lastLabel: 1, // feature 55
       // The qualification's industry / capacity (slice 1), else what the website form sent (lead.industry, lead.capacity).
       industry: { $cond: [{ $gt: ['$qualification.industry', ''] }, '$qualification.industry', { $ifNull: ['$industry', ''] }] },
       capQ: { $cond: [{ $gt: ['$qualification.capacity', ''] }, '$qualification.capacity', { $ifNull: ['$capacity', ''] }] },
@@ -95,6 +103,11 @@ function flagStages({ stages, settings, reasons }, orderLeadIds, quotedIds) {
     { $addFields: { quoted: { $or: ['$won', '$stageQuote', '$sent'] } } },
     { $addFields: { qualified: { $or: ['$quoted', '$stageQual'] } } },
     { $addFields: { contacted: { $or: ['$qualified', '$touched', '$stageContact'] }, lost: { $and: [{ $not: ['$won'] }, '$lostNow'] } } },
+    // Feature 55 (decision D): lost for a "Not qualified" reason counts as that only, whatever its label was.
+    { $addFields: {
+      notQual: { $and: ['$lost', { $in: [{ $trim: { input: { $ifNull: ['$reason', ''] } } }, notQualReasons] }] },
+      notValid: { $and: ['$lost', { $in: [{ $trim: { input: { $ifNull: ['$reason', ''] } } }, NOT_VALID_REASONS] }] }, // feature 56
+    } },
   ];
 }
 
@@ -105,7 +118,25 @@ const SUMS = {
   o: { $sum: { $cond: ['$quoted', 1, 0] } },
   w: { $sum: { $cond: ['$won', 1, 0] } },
   l: { $sum: { $cond: ['$lost', 1, 0] } },
+  // Feature 55: lead quality. nq = not qualified; f… / k… = the other leads by first / latest label; lb = labelled at all.
+  nq: { $sum: { $cond: ['$notQual', 1, 0] } },
+  lb: { $sum: { $cond: [{ $gt: ['$firstLabel', ''] }, 1, 0] } },
+  // Feature 56: nv = not valid; nvq = not valid, though it had reached Qualified.
+  nv: { $sum: { $cond: ['$notValid', 1, 0] } },
+  nvq: { $sum: { $cond: [{ $and: ['$notValid', '$qualified'] }, 1, 0] } },
+  ...Object.fromEntries(LABELS.flatMap((x) => [['f', '$firstLabel'], ['k', '$lastLabel']].map(([p, f]) => [p + x, { $sum: { $cond: [{ $and: [{ $not: ['$notQual'] }, { $eq: [f, x] }] }, 1, 0] } }]))),
 };
+/** Feature 55: one row's lead quality from its sums. Each view (first / current) + not qualified adds up to the leads. */
+const QUALITY_SUMS = ['nq', 'lb', 'nv', 'nvq', ...LABELS.flatMap((x) => ['f' + x, 'k' + x])];
+function qualityOf(s, leads) {
+  const view = (p) => { const v = Object.fromEntries(LABELS.map((x) => [x, s[p + x] || 0])); return { ...v, none: leads - (s.nq || 0) - LABELS.reduce((a, x) => a + v[x], 0) }; };
+  return { notQualified: s.nq || 0, labelled: s.lb || 0, first: view('f'), current: view('k') };
+}
+/** Feature 56: lead quality on the valid leads. The not-valid ones leave both sides, also those that had reached Qualified. */
+function validOf(s, leads, qualified) {
+  const validLeads = leads - (s.nv || 0), validQualified = qualified - (s.nvq || 0);
+  return { validLeads, validQualified, leadQuality: pct(validQualified, validLeads) };
+}
 // The raw key of each breakdown (cleaned in JS: a few thousand distinct texts at most).
 const RAW_KEY = {
   source: '$source',
@@ -116,6 +147,7 @@ const RAW_KEY = {
   salesperson: '$assignedTo',
   campaign: '$campaignId',
   platform: '$campaignId', // cleaned to the campaign's platform
+  indiamartType: '$enquiryType', // feature 52
 };
 
 /** The clean row label of a raw key, per breakdown. */
@@ -129,11 +161,13 @@ function cleaner(dim, ctx, names, camps = new Map()) {
     case 'region': return (k) => stateOf(k);
     case 'industry': return (k) => String(k || '').trim() || NOT_GIVEN;
     case 'salesperson': return (k) => (k ? (names.get(String(k)) ? String(k) : 'unknown') : 'none');
+    case 'indiamartType': return (k) => String(k || '').trim() || NOT_INDIAMART; // feature 52
     default: return () => OTHER;
   }
 }
 
-const emptyRow = (key, label) => ({ key, label, leads: 0, contacted: 0, qualified: 0, quotation: 0, won: 0, lost: 0, billed: 0, collected: 0, ordersBilled: 0, reasons: {} });
+const NOT_INDIAMART = 'Not IndiaMART / no type'; // feature 52
+const emptyRow = (key, label) => ({ key, label, leads: 0, contacted: 0, qualified: 0, quotation: 0, won: 0, lost: 0, billed: 0, collected: 0, ordersBilled: 0, reasons: {}, sums: {} });
 
 /**
  * The report. → { period, settings, funnel, kpis, breakdowns: { source: rows, … }, lostReasons, response, options }
@@ -177,7 +211,8 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
       // Platform groups by the same key as Campaign (the lead's campaign), so it is built from the campaign groups below.
       ...Object.fromEntries(DIMENSIONS.filter((d) => d !== 'platform').flatMap((d) => [[d, groupFacet(d)], [`${d}Lost`, lostFacet(d)]])),
       lostReasons: [{ $match: { lost: true } }, { $group: { _id: '$reason', n: { $sum: 1 } } }, { $sort: { n: -1 } }],
-      won: [{ $match: { won: true } }, { $project: { createdAt: 1, source: 1, productRequired: 1, state: 1, industry: 1, assignedTo: 1, capQ: 1, capU: 1, campaignId: 1 } }],
+      nurtureReasons: [{ $match: { nurture: true } }, { $group: { _id: '$nurtureReason', n: { $sum: 1 } } }, { $sort: { n: -1 } }], // feature 54
+      won: [{ $match: { won: true } }, { $project: { createdAt: 1, source: 1, productRequired: 1, state: 1, industry: 1, assignedTo: 1, capQ: 1, capU: 1, campaignId: 1, enquiryType: 1 } }],
       response: [{ $match: { responseMinutes: { $ne: null } } }, { $group: { _id: '$assignedTo', m: { $push: '$responseMinutes' } } }],
     } },
   ]).allowDiskUse(true);
@@ -226,6 +261,7 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
     for (const r of agg[src]) {
       const row = rowOf(r._id);
       row.leads += r.n; row.contacted += r.c; row.qualified += r.q; row.quotation += r.o; row.won += r.w; row.lost += r.l;
+      for (const k of QUALITY_SUMS) row.sums[k] = (row.sums[k] || 0) + r[k]; // feature 55
       if (dim === 'source') {
         const s = spell.get(row.key) || new Map();
         s.set(r._id ?? '', (s.get(r._id ?? '') || 0) + r.n); spell.set(row.key, s);
@@ -235,7 +271,7 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
     for (const l of agg.won) {
       const raw = dim === 'capacity' ? { q: l.capQ, u: l.capU, p: l.capQ ? null : l.productRequired }
         : dim === 'product' ? l.productRequired : dim === 'region' ? l.state : dim === 'salesperson' ? l.assignedTo
-          : dim === 'campaign' || dim === 'platform' ? l.campaignId : l[dim];
+          : dim === 'campaign' || dim === 'platform' ? l.campaignId : dim === 'indiamartType' ? l.enquiryType : l[dim];
       const row = rowOf(raw), k = String(l._id);
       row.billed += leadBilled.get(k) || 0; row.collected += leadPaid.get(k) || 0; row.ordersBilled += leadOrdersBilled.get(k) || 0;
     }
@@ -265,8 +301,12 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
         label = String(best || '').trim() || NOT_GIVEN;
       } else if (dim === 'salesperson') label = row.key === 'none' ? NOT_ASSIGNED : names.get(row.key) || 'Someone no longer here';
       const top = Object.entries(row.reasons).sort((a, b) => b[1] - a[1])[0];
-      const { reasons, ...rest } = row;
-      return { ...rest, ...money, label, leadToOrder: pct(row.won, row.leads), topLostReason: top ? { reason: top[0], count: top[1] } : null };
+      const { reasons, sums, ...rest } = row;
+      const quality = qualityOf(sums, row.leads); // feature 55
+      // Feature 54: the row's lost leads in the 4 groups.
+      const lostGroups = Object.fromEntries(LOST_GROUPS.map((x) => [x, 0]));
+      for (const [r, n] of Object.entries(reasons)) lostGroups[groupOfReason(r, ctx.settings.lostGroups)] += n;
+      return { ...rest, ...money, label, leadToOrder: pct(row.won, row.leads), topLostReason: top ? { reason: top[0], count: top[1] } : null, lostGroups, quality, hotPct: pct(quality.first.Hot, row.leads), ...validOf(sums, row.leads, row.qualified) };
     }).sort(dim === 'capacity'
       ? (a, b) => CAPACITY_RANGES.indexOf(a.key) - CAPACITY_RANGES.indexOf(b.key)
       : dim === 'campaign' || dim === 'platform'
@@ -282,12 +322,23 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
     billed += b; collected += p; ordersBilled += leadOrdersBilled.get(id) || 0;
     if (b) stillToCollect += Math.max(0, b - p); // never below 0, so a payment above the bill shows nothing
   }
+  // Feature 54: the lost reasons in their 4 groups (the company's map; a reason not grouped is Other), overall and per
+  // breakdown row; and the period's Nurture leads per reason.
+  const gmap = ctx.settings.lostGroups;
+  const toGroups = (pairs) => { const g = Object.fromEntries(LOST_GROUPS.map((x) => [x, 0])); for (const [r, n] of pairs) g[groupOfReason(r, gmap)] += n; return g; };
+  const lostGroupTotals = toGroups(agg.lostReasons.map((r) => [r._id || OTHER, r.n]));
+  // Feature 51: buyers = different buyers among the period's leads (the key, else the last 10 digits for a lead not yet
+  // given a key, else the lead itself). Bounded by the period; two fields per lead.
+  const buyerRows = await Lead.find(match).select('mobile mobileKey').lean();
+  const buyers = new Set(buyerRows.map((l) => l.mobileKey || keyOf(l.mobile) || String(l._id))).size; // keyOf skips the 0000000000 placeholder
   const daysToWin = median(agg.won.filter((l) => firstOrderAt.has(String(l._id)))
     .map((l) => Math.max(0, (new Date(firstOrderAt.get(String(l._id))).getTime() - new Date(l.createdAt).getTime()) / DAY)));
   const limit = (ctx.settings.firstContactHours || 4) * 60;
   const respOf = (list) => ({ median: median(list), within: list.filter((m) => m <= limit).length, count: list.length, withinPct: pct(list.filter((m) => m <= limit).length, list.length) });
   const allResp = agg.response.flatMap((r) => r.m);
 
+  const quality = qualityOf(t, t.n); // feature 55
+  const valid = validOf(t, t.n, t.q); // feature 56
   return {
     period: { key: range.key, start: range.start, end: range.end, from: range.from, to: range.to },
     settings: {
@@ -295,11 +346,11 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
       firstContactHours: ctx.settings.firstContactHours, productGroups: ctx.settings.productGroups.map((g) => g.name),
     },
     funnel: {
-      leads: t.n, contacted: t.c, qualified: t.q, quotation: t.o, won: t.w, lost: t.l, open: t.n - t.w - t.l,
+      leads: t.n, buyers, contacted: t.c, qualified: t.q, quotation: t.o, won: t.w, lost: t.l, open: t.n - t.w - t.l,
       billed: Math.round(billed * 100) / 100, ordersBilled, collected: Math.round(collected * 100) / 100, stillToCollect: Math.round(stillToCollect * 100) / 100,
     },
     kpis: {
-      contactRate: pct(t.c, t.n), leadQuality: pct(t.q, t.n), quotationRate: pct(t.o, t.q), quotationToOrder: pct(t.w, t.o),
+      contactRate: pct(t.c, t.n), leadQuality: valid.leadQuality, validLeads: valid.validLeads, validQualified: valid.validQualified, quotationRate: pct(t.o, t.q), quotationToOrder: pct(t.w, t.o),
       leadToOrder: pct(t.w, t.n), winRateClosed: pct(t.w, t.w + t.l), daysToWin,
       response: respOf(allResp),
       // Slice 3: campaign spend of the period (all leads in the "per lead" figures; Pakka billed for ROAS).
@@ -307,9 +358,12 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
       costPerOrder: spend.total ? per(spend.total, t.w) : null, roas: spend.total ? r2(billed / spend.total) : null,
     },
     generalSpend: spend.general,
+    quality, hotPct: pct(quality.first.Hot, t.n), // feature 55
     spendHidden,
     breakdowns,
-    lostReasons: agg.lostReasons.map((r) => ({ reason: r._id || OTHER, count: r.n, share: pct(r.n, t.l) })),
+    lostReasons: agg.lostReasons.map((r) => ({ reason: r._id || OTHER, count: r.n, share: pct(r.n, t.l), group: groupOfReason(r._id || OTHER, gmap) })),
+    lostGroups: LOST_GROUPS.map((g) => ({ group: g, count: lostGroupTotals[g], share: pct(lostGroupTotals[g], t.l) })), // feature 54
+    nurtureReasons: agg.nurtureReasons.map((r) => ({ reason: String(r._id || '').trim() || 'Not given', count: r.n })), // feature 54
     response: agg.response.map((r) => ({
       person: r._id ? String(r._id) : 'none',
       name: r._id ? names.get(String(r._id)) || 'Someone no longer here' : NOT_ASSIGNED,

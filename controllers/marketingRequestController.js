@@ -1,5 +1,6 @@
 import MarketingRequest from '../models/MarketingRequest.js';
 import MarketingAsset from '../models/MarketingAsset.js';
+import { APPROVED } from '../services/marketing/approval.js';
 import Lead from '../models/Lead.js';
 import notificationService from '../services/notificationService.js';
 
@@ -155,18 +156,18 @@ export const getMatchingAssets = async (req, res) => {
     const assetSelect = 'fileName fileType fileUrl thumbnail product description category subcategory';
 
     let matchLevel = 'none';
-    let assets = await MarketingAsset.find({ company, product: new RegExp(escaped, 'i') })
+    let assets = await MarketingAsset.find({ company, ...APPROVED, fileType: { $ne: 'LINK' }, product: new RegExp(escaped, 'i') })
       .select(assetSelect).populate('category subcategory', 'name').sort({ createdAt: -1 }).lean();
     if (assets.length) matchLevel = 'product';
 
     if (!assets.length && request.subcategory) {
-      assets = await MarketingAsset.find({ company, subcategory: request.subcategory })
+      assets = await MarketingAsset.find({ company, ...APPROVED, subcategory: request.subcategory })
         .select(assetSelect).populate('category subcategory', 'name').sort({ createdAt: -1 }).lean();
       if (assets.length) matchLevel = 'subcategory';
     }
 
     if (!assets.length && request.category) {
-      assets = await MarketingAsset.find({ company, category: request.category })
+      assets = await MarketingAsset.find({ company, ...APPROVED, category: request.category })
         .select(assetSelect).populate('category subcategory', 'name').sort({ createdAt: -1 }).lean();
       if (assets.length) matchLevel = 'category';
     }
@@ -190,7 +191,7 @@ export const approveRequest = async (req, res) => {
     if (request.status !== 'Pending') return res.status(400).json({ success: false, message: `Request is already ${request.status}` });
 
     // Sirf apni company ke valid assets hi attach ho
-    const validAssets = await MarketingAsset.find({ _id: { $in: assetIds }, company: cid(req) }).select('_id');
+    const validAssets = await MarketingAsset.find({ _id: { $in: assetIds }, company: cid(req), ...APPROVED }).select('_id'); // feature 60 slice 2
     if (!validAssets.length) return res.status(400).json({ success: false, message: 'No valid assets selected' });
 
     request.status = 'Approved';

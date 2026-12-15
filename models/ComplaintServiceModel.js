@@ -166,5 +166,6 @@ const ticketSchema = new mongoose.Schema({
 ticketSchema.index({ status: 1, 'priority.level': 1 });
 ticketSchema.index({ status: 1, 'sla.isBreached': 1 });
 ticketSchema.index({ 'assignment.technicianId': 1, status: 1 });
+ticketSchema.index({ companyId: 1, createdAt: -1 }); // feature 59: complaints by machine
 
 export default mongoose.model('ServiceTicket', ticketSchema);

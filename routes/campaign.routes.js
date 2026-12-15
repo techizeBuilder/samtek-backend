@@ -15,6 +15,8 @@ import { spreadAmount } from '../services/campaigns/spread.js';
 import { linkPastLeads, clearCampaignCache } from '../services/campaigns/match.js';
 import { funnelReport } from '../services/salesFunnel/funnel.js';
 import { checkBudgetBell, bellTo, companyAdmins } from '../services/campaigns/alerts.js'; // slice 4
+import User from '../models/User.js';
+import { campaignChanges, changesOwner, ownerOf, OWNER_ROLES, HISTORY_KEEP } from '../services/campaigns/editHistory.js'; // feature 53
 import { FUNNEL_PERIODS, RangeError400 } from '../services/salesFunnel/ranges.js';
 
 const router = express.Router();
@@ -105,6 +107,25 @@ router.get('/options', async (req, res) => {
   } catch (err) { fail(res, err, 'options'); }
 });
 
+// ── Feature 53: the owner ──
+/** The company's people a campaign can be owned by (active; the 4 roles). */
+const ownerCandidates = (cid) => User.find({ companyId: { $in: [cid, String(cid)] }, role: { $in: OWNER_ROLES }, isActive: { $ne: false } }).select('fullName username role').sort({ fullName: 1 }).lean();
+const nameOfUser = (u) => u?.fullName || u?.username || 'someone';
+/** A wanted owner id → the candidate, or a 400. */
+async function pickOwner(cid, id) {
+  const c = (await ownerCandidates(cid)).find((u) => String(u._id) === String(id));
+  if (!c) throw new Bad('Pick the owner from the list (a Marketing Head / Employee, Sales Head or Company Admin).');
+  return c;
+}
+
+// GET /owners: who a campaign can be owned by (feature 53)
+router.get('/owners', can('view'), async (req, res) => {
+  try {
+    const rows = await ownerCandidates(companyOf(req));
+    res.json({ success: true, owners: rows.map((u) => ({ id: String(u._id), name: nameOfUser(u), role: u.role })) });
+  } catch (err) { fail(res, err, 'owners'); }
+});
+
 // GET /sources: the lead sources to pick from (the company's list + those used on leads in the last 12 months)
 router.get('/sources', can('view'), async (req, res) => {
   try {
@@ -123,7 +144,11 @@ router.get('/sources', can('view'), async (req, res) => {
 router.get('/', can('view'), async (req, res) => {
   try {
     const rows = await Campaign.find({ companyId: companyOf(req) }).sort({ startDate: -1 }).lean();
-    res.json({ success: true, campaigns: rows.map((c) => ({ ...c, status: statusOf(c) })) });
+    // Feature 53: the owner's name (owner, else the creator), one query for the listed people.
+    const ids = [...new Set(rows.map((c) => ownerOf(c)).filter(Boolean).map(String))];
+    const people = ids.length ? await User.find({ _id: { $in: ids } }).select('fullName username').lean() : [];
+    const names = new Map(people.map((u) => [String(u._id), nameOfUser(u)]));
+    res.json({ success: true, campaigns: rows.map((c) => { const o = ownerOf(c); return { ...c, status: statusOf(c), ownerId: o ? String(o) : null, ownerName: o ? names.get(String(o)) || 'Someone no longer here' : '' }; }) });
   } catch (err) { fail(res, err, 'list'); }
 });
 
@@ -143,7 +168,9 @@ router.post('/', can('add'), async (req, res) => {
     const cid = companyOf(req);
     const f = readCampaign(req.body);
     const asked = f.monthlyBudget;
-    const c = new Campaign({ ...f, monthlyBudget: decides(req.user) ? asked : 0, companyId: cid, name: await nameFor(cid, f), createdBy: req.user._id });
+    // Feature 53: the owner is the creator, unless the Company Admin / Marketing Head picks someone.
+    const owner = changesOwner(req.user) && req.body.owner ? (await pickOwner(cid, req.body.owner))._id : req.user._id;
+    const c = new Campaign({ ...f, monthlyBudget: decides(req.user) ? asked : 0, companyId: cid, name: await nameFor(cid, f), createdBy: req.user._id, owner });
     const waits = !decides(req.user) && asked > 0 && await askBudget(c, asked, req.user);
     await c.save();
     clearCampaignCache(cid);
@@ -168,6 +195,21 @@ router.put('/:id', can('edit'), async (req, res) => {
         c.budgetRequest = { amount: null, status: null };
       }
       c.budgetHistory.push({ amount: asked, from: c.monthlyBudget, status: 'approved', reason: 'Set by the Company Admin', requestedByName: who(req.user), requestedAt: new Date(), decidedByName: who(req.user), decidedAt: new Date() });
+    }
+    // Feature 53: an owner change (the Company Admin / Marketing Head only), then the edit history (old → new).
+    const curOwner = ownerOf(c) ? String(ownerOf(c)) : '';
+    let ownerFrom = '', ownerTo = '';
+    if (req.body.owner !== undefined && req.body.owner !== null && req.body.owner !== '' && String(req.body.owner) !== curOwner) {
+      if (!changesOwner(req.user)) return res.status(403).json({ success: false, message: 'Only the Company Admin or Marketing Head can change the owner.' });
+      const next = await pickOwner(c.companyId, req.body.owner);
+      const prev = curOwner ? await User.findById(curOwner).select('fullName username').lean() : null;
+      ownerFrom = prev ? nameOfUser(prev) : ''; ownerTo = nameOfUser(next);
+      c.owner = next._id;
+    }
+    const changes = campaignChanges(c, f, { ownerFrom, ownerTo });
+    if (changes.length) {
+      c.editHistory.push({ at: new Date(), byName: who(req.user), changes });
+      if (c.editHistory.length > HISTORY_KEEP) c.editHistory.splice(0, c.editHistory.length - HISTORY_KEEP);
     }
     Object.assign(c, f, { name: await nameFor(c.companyId, f, c._id) });
     await c.save();

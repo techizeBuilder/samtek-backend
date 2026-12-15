@@ -1,13 +1,11 @@
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
 import { checkPermission } from '../middleware/permissions.js';
-import { marketingUpload } from '../middleware/marketingUpload.js';
 import { eventFlyerUpload } from '../middleware/eventFlyerUpload.js';
 import {
-  getDashboard, getAssets, getAsset, createAsset, updateAsset, deleteAsset, shareAsset,
+  getDashboard,
   getCategories, createCategory, updateCategory, deleteCategory,
   getReports, getAuditLogs, getNotifications,
-  getItemFilters, getMarketingItemFacets, getMarketingItems, uploadItemMedia,
 } from '../controllers/marketingController.js';
 import {
   createRequest, getMyRequests, getAllRequests,
@@ -27,12 +25,7 @@ router.use(authenticateToken);
 // roleModulesConfig.js MODULES['marketing'].features = library, upload,
 // categories, reports, auditLogs, notifications, lms. Only routes that map
 // onto one of those keys are gated below.
-const marketingLibraryView = checkPermission('marketing', 'library', 'view');
-const marketingLibraryEdit = checkPermission('marketing', 'library', 'edit');
-const marketingLibraryDelete = checkPermission('marketing', 'library', 'delete');
 
-const marketingUploadView = checkPermission('marketing', 'upload', 'view');
-const marketingUploadAdd = checkPermission('marketing', 'upload', 'add');
 
 const marketingCategoriesView = checkPermission('marketing', 'categories', 'view');
 const marketingCategoriesAdd = checkPermission('marketing', 'categories', 'add');
@@ -60,37 +53,17 @@ const marketingEventFlyerDelete = checkPermission('marketing', 'eventFlyer', 'de
 const marketingSalesRequestsView = checkPermission('marketing', 'salesRequests', 'view');
 const marketingSalesRequestsEdit = checkPermission('marketing', 'salesRequests', 'edit');
 
-// Dashboard — no 'dashboard' key exists in the marketing module's features
-// array (roleModulesConfig.js), so no grantable feature to gate this on.
-// Left as authenticateToken-only.
+// Dashboard — no 'dashboard' key exists in the marketing module's features array (roleModulesConfig.js), so the handler
+// checks the role (Marketing, the Company Admin) and sends each part by the person's ticks (feature 59).
 router.get('/dashboard', getDashboard);
 
-// Assets — browsing/editing/sharing existing library content maps to
-// 'library'; creating a new asset goes through the upload middleware, so it
-// maps to 'upload' (mirrors the "Upload Content" page).
-router.get('/assets', marketingLibraryView, getAssets);
-router.get('/assets/:id', marketingLibraryView, getAsset);
-router.post('/assets', marketingUploadAdd, marketingUpload.single('file'), createAsset);
-router.put('/assets/:id', marketingLibraryEdit, updateAsset);
-router.delete('/assets/:id', marketingLibraryDelete, deleteAsset);
-router.post('/assets/:id/share', marketingLibraryEdit, shareAsset);
+// The library (files, and a product's photo / brochure / video): routes/marketingLibrary.routes.js (feature 60).
 
-// Categories
+// Categories (Sales Requests still uses them)
 router.get('/categories', marketingCategoriesView, getCategories);
 router.post('/categories', marketingCategoriesAdd, createCategory);
 router.put('/categories/:id', marketingCategoriesEdit, updateCategory);
 router.delete('/categories/:id', marketingCategoriesDelete, deleteCategory);
-
-// Item media — Group/Category/SubCategory filtered product picker (same
-// filter as Sales > Send Quotation) + image/video/brochure upload per item
-router.get('/item-filters', marketingUploadView, getItemFilters);
-router.get('/items/facets', marketingUploadView, getMarketingItemFacets);
-router.get('/items', marketingUploadView, getMarketingItems);
-router.post('/items/:id/media', marketingUploadAdd, marketingUpload.fields([
-  { name: 'image', maxCount: 1 },
-  { name: 'video', maxCount: 1 },
-  { name: 'brochure', maxCount: 1 },
-]), uploadItemMedia);
 
 // Content Requests (Sales ↔ Marketing) — creating/viewing-own is the Sales
 // side (no matching feature key for them, left ungated so Sales users don't

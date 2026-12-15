@@ -12,9 +12,12 @@ import {
   updateLead,
   deleteLead,
   checkExistingLead,
+  getRelatedLeads, // feature 51
   getAssignableUsers,
   markLeadAsWon,
   setLeadResultHandler, getLeadDiscipline, saveLeadDiscipline, getTeamFollowups, // feature 47
+  getAutoAssign, saveAutoAssign, // feature 49
+  getFailedLeads, retryFailedLead, dismissFailedLead, // feature 50 (b)
   setLeadCampaign, // feature 47 slice 3
   getLeadProductWarranty,
   requestPaymentCheck,
@@ -78,6 +81,12 @@ router.get('/users',                      leadsView, getAssignableUsers);
 // (Sales Head / Company Admin, checked in the handler), and Mark as Lost / Nurture / Reopen.
 router.get('/discipline',                getLeadDiscipline);
 router.put('/discipline',                saveLeadDiscipline);
+router.get('/auto-assign',               getAutoAssign);   // feature 49
+router.put('/auto-assign',               saveAutoAssign);  // feature 49
+// Feature 50 (b): Failed leads (the Company Admin and the Sales Head, checked in the handlers). :fid, not :id (not a lead id).
+router.get('/failed',                    getFailedLeads);
+router.post('/failed/:fid/retry',        retryFailedLead);
+router.post('/failed/:fid/dismiss',      dismissFailedLead);
 router.get('/team-followups',            getTeamFollowups);
 
 // Feature 37 (1 Dec 2026): /api-settings removed. Any Sales user could read every integration secret
@@ -109,6 +118,7 @@ router.post('/:id/result',                leadsEdit, setLeadResultHandler); // f
 router.put('/:id/campaign',               setLeadCampaign); // feature 47 slice 3: the heads (checked in the handler)
 router.delete('/:id',                     leadsDelete, deleteLead);
 router.get('/:id/call-logs',              leadsView, getCallLogs);
+router.get('/:id/related',                leadsView, getRelatedLeads); // feature 51
 
 // Meeting routes
 router.post('/:id/meeting',              leadsAdd, scheduleMeeting);

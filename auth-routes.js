@@ -136,7 +136,7 @@ router.post('/auth/login', async (req, res) => {
         { username: username },
         { email: username }
       ]
-    }).populate('companyId', 'name unitName city state country locationPin address');
+    }).populate('companyId', 'name unitName city state country locationPin address').populate('designationId', 'name');
 
     console.log('Found user:', user ? 'Yes' : 'No');
     if (user) {
@@ -249,6 +249,7 @@ router.post('/auth/login', async (req, res) => {
       profilePicture: user.profilePicture ? `/uploads/profiles/${user.profilePicture}` : null,
       role: user.role,
       customRoleName: user.customRoleName || undefined, // feature 34: shown instead of the role
+      designation: user.designationId?.name || undefined, // the Leads page knows a Cruncher by it (14 Dec 2026)
       permissions: filteredPermissions,
       unit: user.unit || user.companyId?.unitName || 'Main Unit',
       companyId: user.companyId?._id,
@@ -290,7 +291,7 @@ router.get('/auth/me', authenticateToken, async (req, res) => {
     console.log('=== AUTH/ME ROUTE HIT ===');
 
     const userId = req.user.userId || req.user._id;
-    const user = await User.findById(userId).select('-password').populate('companyId', 'name unitName city state country locationPin address');
+    const user = await User.findById(userId).select('-password').populate('companyId', 'name unitName city state country locationPin address').populate('designationId', 'name');
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -305,6 +306,7 @@ router.get('/auth/me', authenticateToken, async (req, res) => {
       profilePicture: user.profilePicture ? `/uploads/profiles/${user.profilePicture}` : null,
       role: user.role,
       customRoleName: user.customRoleName || undefined, // feature 34: shown instead of the role
+      designation: user.designationId?.name || undefined, // the Leads page knows a Cruncher by it (14 Dec 2026)
       permissions: user.permissions,
       unit: user.unit || user.companyId?.unitName || 'Main Unit',
       companyId: user.companyId?._id,

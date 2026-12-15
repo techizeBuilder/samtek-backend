@@ -26,6 +26,10 @@ const campaignSchema = new mongoose.Schema({
   },
   notes: { type: String, default: '' },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  // Feature 53 (12 Dec 2026): the accountable person (null = the creator, for campaigns made before), and every saved
+  // change but the budget (which has budgetHistory), last 100. services/campaigns/editHistory.js
+  owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  editHistory: { type: [{ _id: false, at: Date, byName: String, changes: [String] }], default: [] },
   // Feature 47 slice 4 (decision B): a Marketing Head's budget waits for the Company Admin; monthlyBudget stays the
   // approved one meanwhile. History keeps every request and decision.
   budgetRequest: {
@@ -35,7 +39,8 @@ const campaignSchema = new mongoose.Schema({
   budgetHistory: { type: [{ _id: false, amount: Number, from: Number, status: String, reason: String, requestedByName: String, requestedAt: Date, decidedByName: String, decidedAt: Date }], default: [] },
   // Bells already sent (services/campaigns/alerts.js): the months whose budget bell rang, the date the "no leads"
   // bell counted from, the month the CPL jump was checked for.
-  alerts: { budgetMonths: { type: [String], default: [] }, noLeadsFor: { type: Date, default: null }, cplMonth: { type: String, default: null } },
+  alerts: { budgetMonths: { type: [String], default: [] }, noLeadsFor: { type: Date, default: null }, cplMonth: { type: String, default: null },
+    cplJump: { type: new mongoose.Schema({ month: String, text: String }, { _id: false }), default: null } }, // feature 59: last month's jump, for the Marketing Dashboard
 }, { timestamps: true });
 
 campaignSchema.index({ companyId: 1, name: 1 }, { unique: true });

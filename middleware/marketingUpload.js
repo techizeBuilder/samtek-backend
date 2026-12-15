@@ -14,9 +14,8 @@ const ALLOWED_MIMES = {
   'video/quicktime': 'MOV',
 };
 
-const storage = multer.diskStorage({
+const storageIn = (dir) => multer.diskStorage({
   destination(req, file, cb) {
-    const dir = 'uploads/marketing/';
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     cb(null, dir);
   },
@@ -26,13 +25,17 @@ const storage = multer.diskStorage({
   },
 });
 
-export const marketingUpload = multer({
-  storage,
+const uploadTo = (dir) => multer({
+  storage: storageIn(dir),
   limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB
   fileFilter(req, file, cb) {
     if (ALLOWED_MIMES[file.mimetype]) return cb(null, true);
     cb(new Error('Unsupported file type. Allowed: PDF, DOC, DOCX, JPG, PNG, WEBP, MP4, MOV'));
   },
 });
+
+export const marketingUpload = uploadTo('uploads/marketing/');
+/** Feature 60 slice 2: the library's uploads start in the closed folder (index.js), until they are approved. */
+export const marketingDraftUpload = uploadTo('uploads/marketing-drafts/');
 
 export const getFileType = (mimetype) => ALLOWED_MIMES[mimetype] || 'PDF';
