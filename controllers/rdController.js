@@ -7,6 +7,8 @@ import RDToolProcess from '../models/RDToolProcess.js';
 import RDQualityParam from '../models/RDQualityParam.js';
 import RDDocument from '../models/RDDocument.js';
 import RDMasterOption from '../models/RDMasterOption.js';
+// 15 Dec 2026 (client): a power requirement's phase; anything else is saved as none.
+const phaseOf = (v) => (['Single phase', 'Three phase'].includes(v) ? v : '');
 import RDCustomFieldTemplate from '../models/RDCustomFieldTemplate.js';
 import RDPlant from '../models/RDPlant.js';
 import ProductionOrder from '../models/ProductionOrder.js';
@@ -200,7 +202,7 @@ const toMachineItemFields = (body) => {
   if (body.powerRequirements !== undefined) {
     md.powerRequirements = Array.isArray(body.powerRequirements)
       ? body.powerRequirements.map(pr => ({
-          powerSource: pr.powerSource || '',
+          powerSource: pr.powerSource || '', phase: phaseOf(pr.phase),
           hp: pr.hp !== undefined && pr.hp !== '' ? Number(pr.hp) : null,
           kwh: pr.kwh !== undefined && pr.kwh !== '' ? Number(pr.kwh) : null,
           rpm: pr.rpm !== undefined && pr.rpm !== '' ? Number(pr.rpm) : null,
@@ -622,7 +624,7 @@ export const createMachine = async (req, res) => {
         productionRate: productionRate || '',
         powerRequirements: Array.isArray(powerRequirements)
           ? powerRequirements.map(pr => ({
-              powerSource: pr.powerSource || '',
+              powerSource: pr.powerSource || '', phase: phaseOf(pr.phase),
               hp: pr.hp !== undefined && pr.hp !== '' ? Number(pr.hp) : null,
               kwh: pr.kwh !== undefined && pr.kwh !== '' ? Number(pr.kwh) : null,
               rpm: pr.rpm !== undefined && pr.rpm !== '' ? Number(pr.rpm) : null,

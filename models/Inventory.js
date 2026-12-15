@@ -278,6 +278,7 @@ const itemSchema = new mongoose.Schema({
     powerRequiredRPM: { type: Number, default: null },
     powerRequirements: [{
       powerSource: { type: String, default: '', trim: true },
+      phase: { type: String, default: '', trim: true }, // 15 Dec 2026 (client): Single phase / Three phase, optional
       hp: { type: Number, default: null },
       kwh: { type: Number, default: null },
       rpm: { type: Number, default: null },

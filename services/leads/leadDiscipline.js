@@ -5,6 +5,7 @@
 import mongoose from 'mongoose';
 import Lead from '../../models/Lead.js';
 import AdminSettings from '../../models/AdminSettings.js';
+import RDMasterOption from '../../models/RDMasterOption.js'; // 15 Dec: the industries are the Product Master's
 import GlobalAdminSettings from '../../models/GlobalAdminSettings.js';
 import { calendarFor, todayIndia, addDays } from '../kraTasks/kraCalendar.js';
 import { indiaDate } from '../deviceSync/deviceProcess.js';
@@ -79,12 +80,21 @@ export async function rejectReasons(companyId = null) {
 
 /** { settings, reasons, stages } for one company. stages: names in their order. */
 export async function disciplineContext(companyId) {
-  const s = await AdminSettings.findOne({ companyId }).select('leadDiscipline leadStages').lean();
+  const [s, pm] = await Promise.all([
+    AdminSettings.findOne({ companyId }).select('leadDiscipline leadStages').lean(),
+    // 15 Dec 2026 (client): the lead's Industry is the Product Master's Industry (its top level, "P-Type"). One list,
+    // kept in R&D → Product Master → Manage Classifications. While it is empty, the lead rules card's list is used.
+    companyId ? RDMasterOption.find({ company: companyId, field: 'P-Type' }).select('value').sort({ _id: 1 }).limit(200).lean() : [],
+  ]);
   const d = s?.leadDiscipline || {};
+  const seen = new Map(); // the first spelling of each industry (any letter case)
+  for (const o of pm) { const v = String(o.value || '').trim(); if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v); }
+  const pmIndustries = [...seen.values()];
   const settings = {
     ...DEFAULT_DISCIPLINE,
     ...Object.fromEntries(Object.entries(d).filter(([k, v]) => v !== undefined && v !== null && !['industries', 'contactStage', 'quotationStage', 'productGroups', 'nurtureReasons', 'lostGroups'].includes(k))),
-    industries: d.industries?.length ? d.industries : DEFAULT_INDUSTRIES,
+    industries: pmIndustries.length ? pmIndustries : d.industries?.length ? d.industries : DEFAULT_INDUSTRIES,
+    industriesFrom: pmIndustries.length ? 'productMaster' : 'leadRules',
   };
   const stages = [...(s?.leadStages || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((x) => x.name);
   // Feature 47 slice 2: what was saved ('' = found by name) and what applies.
