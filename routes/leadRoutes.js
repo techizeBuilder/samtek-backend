@@ -4,6 +4,7 @@ import { ownLeadParam } from '../middleware/salesOwnRecords.js'; // security S9
 import {
   createLead,
   getLeads,
+  getLeadSourcesInUse, // 16 Dec: the Source filter's choices
   getLeadDashboardStats,
   getLeadById,
   getLeadQuotation,
@@ -77,6 +78,7 @@ router.post('/',                          leadsAdd, createLead);
 router.get('/',                           leadsViewOrAccountsSales, getLeads);
 router.get('/dashboard-stats',            leadsView, getLeadDashboardStats);
 router.get('/check',                      leadsView, checkExistingLead);
+router.get('/sources-in-use',             leadsView, getLeadSourcesInUse); // 16 Dec: before '/:id'
 router.get('/users',                      leadsView, getAssignableUsers);
 // Feature 47 slice 1: the discipline settings (the Company Admin saves; checked in the handler), the team panel
 // (Sales Head / Company Admin, checked in the handler), and Mark as Lost / Nurture / Reopen.

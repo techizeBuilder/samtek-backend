@@ -296,6 +296,8 @@ leadSchema.index({ companyId: 1, result: 1, assignedTo: 1, nextFollowUpDate: 1 }
 leadSchema.index({ companyId: 1, result: 1, assignedAt: 1, firstContactAt: 1 });
 // Feature 47 slice 2 (9 Dec 2026): the period's leads (the Sales Funnel; also the Company Admin dashboard's new leads).
 leadSchema.index({ companyId: 1, createdAt: -1 });
+// 16 Dec 2026: the sources written on a company's leads (the Leads list's Source filter, one index walk).
+leadSchema.index({ companyId: 1, source: 1 });
 // Feature 47 slice 3 (9 Dec 2026): the leads of a campaign (slice 4: and its latest lead, for the "no leads" bell).
 leadSchema.index({ companyId: 1, campaignId: 1, createdAt: -1 });
 // Feature 51: one buyer's leads.

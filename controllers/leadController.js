@@ -264,6 +264,30 @@ export const createLead = async (req, res) => {
 };
 
 // Get all leads for a company with filtering
+// 16 Dec 2026 (the client: "YouTube source doesn't filter"): the list's filters, checked one by one.
+//   Source: the lead's source with case and spaces ignored (sourceKey, as the Sales Funnel and campaigns compare) —
+//   production's list says "Youtube" / "IndiaMART" while its leads say "YouTube" / "IndiaMart".
+//   Dates: whole days in India time (a picked day was taken as 05:30 India time, so one day found nothing).
+//   Search / state / city: typed text is plain text (a "+" or a bracket gave a server error); a mobile with +91 also
+//   finds the 10-digit number.
+const escRe = (s) => String(s ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const sourceRe = (s) => new RegExp(`^\\s*${String(s).trim().split(/\s+/).map(escRe).join('\\s+')}\\s*$`, 'i');
+const IST_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const dayStartIST = (v) => (IST_DAY.test(String(v)) ? new Date(`${v}T00:00:00+05:30`) : new Date(v));
+const dayEndIST = (v) => (IST_DAY.test(String(v)) ? new Date(`${v}T23:59:59.999+05:30`) : new Date(v));
+
+// GET /api/leads/sources-in-use: every source written on the company's leads (for the list's Source filter, next to
+// the company's source list). One index walk (companyId + source).
+export const getLeadSourcesInUse = async (req, res) => {
+  try {
+    const list = await Lead.distinct('source', { companyId: req.user.companyId });
+    res.json({ success: true, sources: list.map((s) => String(s ?? '').trim()).filter(Boolean) });
+  } catch (error) {
+    console.error('Error fetching lead sources in use:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
 export const getLeads = async (req, res) => {
   try {
     const {
@@ -402,9 +426,9 @@ export const getLeads = async (req, res) => {
     }
 
     // Advanced filters
-    if (state) query.state = { $regex: state, $options: 'i' };
-    if (city) query.city = { $regex: city, $options: 'i' };
-    if (source) query.source = source;
+    if (state) query.state = { $regex: escRe(state), $options: 'i' };
+    if (city) query.city = { $regex: escRe(city), $options: 'i' };
+    if (source && String(source).trim()) query.source = sourceRe(source); // any case / spaces (16 Dec)
     if (customerType) query.customerType = customerType;
     // Feature 65: one import's leads (the import page's "See in Leads"), whatever their result.
     const importFilter = /^[0-9a-f]{24}$/i.test(String(req.query.leadImport || '')) ? new mongoose.Types.ObjectId(String(req.query.leadImport)) : null;
@@ -426,26 +450,30 @@ export const getLeads = async (req, res) => {
     // schema's leadDate field (there is no separate enquiryDate field).
     if (enquiryDateFrom || enquiryDateTo) {
       query.leadDate = {};
-      if (enquiryDateFrom) query.leadDate.$gte = new Date(enquiryDateFrom);
-      if (enquiryDateTo) query.leadDate.$lte = new Date(enquiryDateTo);
+      if (enquiryDateFrom) query.leadDate.$gte = dayStartIST(enquiryDateFrom); // whole days, India time (16 Dec)
+      if (enquiryDateTo) query.leadDate.$lte = dayEndIST(enquiryDateTo);
     }
 
     if (nextFollowUpDateFrom || nextFollowUpDateTo) {
       query.nextFollowUpDate = {};
-      if (nextFollowUpDateFrom) query.nextFollowUpDate.$gte = new Date(nextFollowUpDateFrom);
-      if (nextFollowUpDateTo) query.nextFollowUpDate.$lte = new Date(nextFollowUpDateTo);
+      if (nextFollowUpDateFrom) query.nextFollowUpDate.$gte = dayStartIST(nextFollowUpDateFrom); // whole days, India time (16 Dec)
+      if (nextFollowUpDateTo) query.nextFollowUpDate.$lte = dayEndIST(nextFollowUpDateTo);
     }
 
     if (search) {
+      // Plain text, never a pattern (16 Dec); a mobile typed with +91 / spaces also finds its last 10 digits.
+      const s = escRe(String(search).trim());
+      const digits = String(search).replace(/\D/g, '');
       andConditions.push({
         $or: [
-          { companyName: { $regex: search, $options: 'i' } },
-          { contactPerson: { $regex: search, $options: 'i' } },
-          { mobile: { $regex: search, $options: 'i' } },
-          { email: { $regex: search, $options: 'i' } },
-          { leadCode: { $regex: search, $options: 'i' } },
+          { companyName: { $regex: s, $options: 'i' } },
+          { contactPerson: { $regex: s, $options: 'i' } },
+          { mobile: { $regex: s, $options: 'i' } },
+          ...(digits.length >= 10 ? [{ mobile: { $regex: escRe(digits.slice(-10)) } }] : []),
+          { email: { $regex: s, $options: 'i' } },
+          { leadCode: { $regex: s, $options: 'i' } },
           ...(/^\d+$/.test(String(search).trim()) ? [{ legacyLeadId: Number(String(search).trim()) }] : []), // the old system's lead number (feature 45)
-          { productRequired: { $regex: search, $options: 'i' } }
+          { productRequired: { $regex: s, $options: 'i' } }
         ]
       });
     }
