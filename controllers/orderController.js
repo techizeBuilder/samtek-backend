@@ -354,7 +354,7 @@ const getOrders = async (req, res) => {
     // Get orders with population
     const orders = await Order.find(filter)
       .populate('customer', 'name email mobile')
-      .populate('products.product', 'name salePrice purchaseCost mrp brand category subCategory image')
+      .populate('products.product', 'name salePrice purchaseCost mrp brand category subCategory image machineDetails.variant')
       .populate('salesPerson', 'username fullName email role companyId')
       .sort(sort)
       .skip(skip)
@@ -405,7 +405,7 @@ const getOrderById = async (req, res) => {
 
     const order = await Order.findById(id)
       .populate('customer', 'name email mobile address city state')
-      .populate('products.product', 'name specifications salePrice purchaseCost mrp brand category subCategory image');
+      .populate('products.product', 'name specifications salePrice purchaseCost mrp brand category subCategory image machineDetails.variant');
 
     if (!order) {
       return res.status(404).json({
@@ -560,7 +560,7 @@ const updateOrder = async (req, res) => {
     console.log('🔍 Fetching updated order with populated data...');
     const updatedOrder = await Order.findById(id)
       .populate('customer', 'name email mobile address city state')
-      .populate('products.product', 'name salePrice purchaseCost mrp brand category subCategory image');
+      .populate('products.product', 'name salePrice purchaseCost mrp brand category subCategory image machineDetails.variant');
 
     console.log('📊 Final order data:', {
       id: updatedOrder._id,
@@ -752,7 +752,7 @@ const updateOrderStatus = async (req, res) => {
     // Populate the updated order
     const updatedOrder = await Order.findById(id)
       .populate('customer', 'name email mobile address city state')
-      .populate('products.product', 'name price brand image')
+      .populate('products.product', 'name price brand image machineDetails.variant')
       .populate('salesPerson', 'username fullName email')
       .populate('approvedBy', 'username fullName');
 
@@ -1053,7 +1053,7 @@ const getOrderTracking = async (req, res) => {
         path: 'order',
         populate: {
           path: 'products.product',
-          select: 'name specifications'
+          select: 'name specifications machineDetails.variant'
         }
       })
       .populate('customer', 'name mobile outstandingAmount')
@@ -1108,7 +1108,7 @@ const getOrderTracking = async (req, res) => {
     const pendingOrders = await Order.find(orderQuery)
       .populate('customer', 'name mobile outstandingAmount')
       .populate('leadId', 'leadCode dealValue')
-      .populate('products.product', 'name specifications')
+      .populate('products.product', 'name specifications machineDetails.variant')
       .lean();
 
     // Batch-resolve Sale records for uncovered orders in one query instead of
@@ -1814,6 +1814,7 @@ const getNOCRequests = async (req, res) => {
           contactNumber: sale.gatePass?.contactNumber || '',
           gatePassGeneratedAt: sale.gatePass?.generatedAt || null,
           machineName: job.machineName,
+          machineVariant: job.machineVariant || '', // feature 68
           machineCode: job.machineCode,
           serialNumber: job.serialNumber,
           invoiceType: sale.invoiceType || 'Pakka',
@@ -2049,6 +2050,7 @@ const getNOCDetails = async (req, res) => {
         customerEmail: order.customer?.email || '',
         customerAddress: [custMaster?.address, custMaster?.city, custMaster?.state].filter(Boolean).join(', '),
         machineName: job?.machineName || prodOrder?.machineName || 'N/A',
+        machineVariant: job?.machineVariant || prodOrder?.machineVariant || '', // feature 68
         machineCode: job?.machineCode || prodOrder?.machineCode || 'N/A',
         serialNumber: job?.serialNumber || 'N/A',
         invoiceType: sale.invoiceType || 'Pakka',
@@ -2232,7 +2234,7 @@ const getDealVerifications = async (req, res) => {
     const [dealOrders, totalOrders] = await Promise.all([
       Order.find(filter)
         .populate('customer', 'name email mobile address city state contactPerson category')
-        .populate('products.product', 'name salePrice purchaseCost mrp brand category subCategory image warranty')
+        .populate('products.product', 'name salePrice purchaseCost mrp brand category subCategory image warranty machineDetails.variant')
         .populate('salesPerson', 'username fullName email role companyId')
         .populate('leadId', 'leadCode dealValue')
         .sort(sort)

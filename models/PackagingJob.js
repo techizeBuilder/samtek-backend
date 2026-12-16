@@ -7,6 +7,7 @@ const PackagingJobSchema = new mongoose.Schema({
   orderId: { type: String, required: true },
   machineCode: { type: String, required: true, trim: true },
   machineName: { type: String, required: true, trim: true },
+  machineVariant: { type: String, default: '', trim: true }, // feature 68 slice 2: the machine's variant beside its name (services/productVariant.js)
   serialNumber: { type: String },  // uniqueness enforced via compound index: { company, serialNumber }
   // Which specific Sale item (Sale.items._id) this job packs — used to verify
   // full-order packing coverage before dispatch. Null on legacy jobs.

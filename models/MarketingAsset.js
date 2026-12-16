@@ -25,6 +25,15 @@ const MarketingAssetSchema = new mongoose.Schema({
   tags:          [{ type: String, trim: true }],
   versionNumber: { type: String, default: '1.0' },
   shareCount:    { type: Number, default: 0 },
+  lastSharedAt:  { type: Date, default: null }, // slice 3: sent to a buyer (services/marketing/material.js)
+  // Slice 4: a Testimonial's customer agreed to be shown publicly (set by linking it to a happy customer,
+  // services/marketing/happyCustomers.js). Without it, Sales isn't offered it and it can't be marked as posted.
+  consent:       { type: Boolean, default: false },
+  happyCustomer: { type: mongoose.Schema.Types.ObjectId, ref: 'MarketingHappyCustomer', default: null },
+  customerName:  { type: String, default: '' },
+  // Feature 62: made by this agency, delivering this line of its monthly scope (counted once approved).
+  agency:        { type: mongoose.Schema.Types.ObjectId, ref: 'MarketingAgency', default: null },
+  agencyLine:    { type: mongoose.Schema.Types.ObjectId, default: null },
   // Slice 2: approval (services/marketing/approval.js). No status = approved (a file from before it).
   status:        { type: String, enum: ['Draft', 'Waiting', 'Sent back', 'Approved'], default: undefined },
   waitingFor:    { type: String, enum: ['head', 'admin', null], default: null },
@@ -43,5 +52,6 @@ MarketingAssetSchema.index({ company: 1, kind: 1, createdAt: -1 });
 MarketingAssetSchema.index({ company: 1, createdAt: -1 });
 MarketingAssetSchema.index({ company: 1, products: 1 });
 MarketingAssetSchema.index({ company: 1, status: 1, waitingFor: 1, sentAt: 1 });
+MarketingAssetSchema.index({ company: 1, agencyLine: 1 }); // feature 62: a scope line's delivered files
 
 export default mongoose.model('MarketingAsset', MarketingAssetSchema);

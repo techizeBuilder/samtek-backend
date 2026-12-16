@@ -3,6 +3,7 @@
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
 import { checkPermission } from '../middleware/permissions.js';
+import { listHappy, setStatus, linkTestimonial } from '../services/marketing/happyCustomers.js'; // slice 4
 import { marketingDraftUpload } from '../middleware/marketingUpload.js';
 import { sendFile, approveFile, sendBackFile, addPost, removePost, adminKinds, saveAdminKinds, PLATFORMS } from '../services/marketing/approval.js'; // slice 2
 import { LibraryError, MAX_FILES, ACCEPTS, listFiles, searchProducts, productFiles, addFiles, markFile, editFile, removeFile, replaceFile, fileOnDisk, own, view as show, dropFiles } from '../services/marketing/library.js';
@@ -31,6 +32,10 @@ const take = (req, res, next) => marketingDraftUpload.array('files', MAX_FILES)(
   return res.status(400).json({ success: false, message });
 });
 
+// Feature 60 slice 4 (15 Dec 2026): happy customers → testimonials. Seen with the Library View, changed with its Edit.
+router.get('/happy', view, handle((req) => listHappy(req.user, req.query)));
+router.post('/happy/:source/:id', edit, handle((req) => setStatus(req.user, req.params.source, req.params.id, req.body || {})));
+router.post('/happy/:source/:id/link', edit, handle((req) => linkTestimonial(req.user, req.params.source, req.params.id, req.body || {})));
 router.get('/', view, handle((req) => listFiles(req.user, req.query)));
 router.get('/kinds', view, handle(async (req) => ({
   kinds: Object.entries(ACCEPTS).map(([name, accepts]) => ({ name, accepts })), platforms: PLATFORMS,

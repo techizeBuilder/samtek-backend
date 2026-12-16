@@ -104,6 +104,20 @@ const apiSettingsSchema = new mongoose.Schema({
     phoneNumberId: { type: String, default: '' },
     accessToken: { type: String, default: '' },
     lastSyncedAt: { type: Date }
+  },
+
+  // ─── Feature 66 (15 Dec 2026): Google Ads reporting (read only) ───────────
+  // The account number(s) the Company Admin gives, and what Test connection / the pulls learned. The ERP's own key is
+  // in AdsPlatformKey (Super Admin). Not a lead source: services/ads/googleAdsReporting.js handles it, not CHANNELS.
+  googleAdsReporting: {
+    enabled: { type: Boolean, default: false },
+    customerId: { type: String, default: '' },
+    managerId: { type: String, default: '' },
+    accountName: String, currency: String, timeZone: String, testAccount: Boolean,
+    lastTestAt: Date, lastTestOk: Boolean, lastTestMessage: String,
+    lastPullAt: Date, lastPullFrom: String, lastPullTo: String,
+    lastPullCounts: { campaigns: Number, adGroups: Number, ads: Number, rows: Number },
+    backfilledAt: Date, pullNowAt: Date,
   }
 
 }, { timestamps: true });

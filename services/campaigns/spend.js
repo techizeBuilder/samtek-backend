@@ -2,7 +2,7 @@
 // One grouped query (index company + campaign + date / company + date). Expenses with no campaign are "general"
 // marketing cost: reported on their own, never in a campaign's figures.
 import mongoose from 'mongoose';
-import MarketingExpense from '../../models/MarketingExpense.js';
+import MarketingExpense, { COUNTED } from '../../models/MarketingExpense.js'; // feature 62 slice 2: waiting agency bills don't count
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const r2 = (n) => Math.round((n || 0) * 100) / 100;
@@ -15,7 +15,7 @@ const endOfDayIndia = (d) => new Date(Math.floor((new Date(d).getTime() + IST) /
 /** → { byCampaign: Map(campaignId → ₹), general: ₹, total: ₹ (campaign spend only) } */
 export async function spendByCampaign(companyId, start, end) {
   const rows = await MarketingExpense.aggregate([
-    { $match: { companyId: oid(companyId), date: { $gte: start, $lte: endOfDayIndia(end) } } },
+    { $match: { companyId: oid(companyId), date: { $gte: start, $lte: endOfDayIndia(end) }, ...COUNTED } },
     { $group: { _id: '$campaignId', s: { $sum: '$amount' } } },
   ]);
   const byCampaign = new Map();

@@ -6,6 +6,7 @@
 //   - a stickered made part (PartLabel, §5.4)
 // Each move sets the record's current `place` and adds a `trail` event — never
 // overwritten, so a return and a re-issue both stay visible.
+import { variantByCode } from './productVariant.js'; // feature 68 slice 2
 import mongoose from 'mongoose';
 import PurchasedUnit from '../models/PurchasedUnit.js';
 import PartLabel from '../models/PartLabel.js';
@@ -227,8 +228,9 @@ export async function registerStockCarriers({ order, itemId, qty, by = '' }) {
     }
     const made = await PartLabel.countDocuments({ companyId: order.company, 'builtIn.order': order._id });
     const hint = await holdsHint(order, cand.count);
+    const itemVariant = await variantByCode(order.company, item.code); // feature 68
     const docs = Array.from({ length: n }, (_, i) => ({
-      companyId: order.company, item: item._id, itemCode: item.code, itemName: item.name, productKind: item.productKind || '',
+      companyId: order.company, item: item._id, itemCode: item.code, itemName: item.name, itemVariant, productKind: item.productKind || '',
       status: 'Unlabelled', holdsCount: hint,
       builtIn: { order: order._id, orderNo: order.orderId, unitIndex: made + i + 1 },
       place: { kind: 'Stock' },
@@ -262,8 +264,9 @@ export async function addCarrierEntry({ companyId, order, item, qty, contains = 
   if (!(n > 0) || !order?._id || !item?._id) return 0;
   const made = await PartLabel.countDocuments({ companyId: oid(companyId), 'builtIn.order': order._id });
   const units = ids(contains.units).map(oid); const labels = ids(contains.labels).map(oid);
+  const itemVariant = await variantByCode(companyId, item.code); // feature 68
   await PartLabel.insertMany(Array.from({ length: n }, (_, i) => ({
-    companyId: oid(companyId), item: item._id, itemCode: item.code, itemName: item.name, productKind: item.productKind || '',
+    companyId: oid(companyId), item: item._id, itemCode: item.code, itemName: item.name, itemVariant, productKind: item.productKind || '',
     status: 'Unlabelled', holdsCount: Math.max(1, units.length + labels.length),
     contains: i === 0 ? { units, labels } : { units: [], labels: [] },
     builtIn: { order: order._id, orderNo: order.orderNo || order.orderId || '', unitIndex: made + i + 1 },

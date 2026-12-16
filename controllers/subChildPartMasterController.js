@@ -7,6 +7,7 @@
 // subChildPartDetails). Not machine-scoped, not Child-Part-scoped — created
 // once, referenced by code wherever a Child Part uses it (that reference
 // wiring is the next build pass, not this one).
+import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
 import { Item } from '../models/Inventory.js';
 import { findCodeHolder, codeTakenMessage, nextSequentialCode, exactRe, duplicateKeyMessage } from '../services/itemCodeService.js';
 import { buildFabricationBomDimensions, resolveFabricationWeight, discontinuedSizeError } from '../services/fabricationDemandService.js';
@@ -54,7 +55,7 @@ export async function computeSourceMetrics(sourceItem, sourceQty, sourceUnit, so
     const resolved = await resolveFabricationWeight(sourceItem, bomDimensions);
     const weightPerPieceKg = resolved?.weightPerPieceKg ?? null;
     return {
-      materialsCost: weightPerPieceKg != null ? weightPerPieceKg * (sourceItem.weightUnitPrice || 0) : 0,
+      materialsCost: weightPerPieceKg != null ? weightPerPieceKg * (sizePricePerKg(sourceItem, sourceDimensionVariantId) || 0) : 0, // feature 70: the size's ₹/kg
       unitWeightKg: weightPerPieceKg || 0,
     };
   }

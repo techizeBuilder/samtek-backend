@@ -1,3 +1,4 @@
+import { productLabel } from '../utils/productLabel.js'; // feature 68 slice 2: one line in customer messages
 import DispatchOrder from '../models/DispatchOrder.js';
 import Order from '../models/Order.js';
 import Customer from '../models/Customer.js';
@@ -360,7 +361,7 @@ export const updateInstallationSchedule = async (req, res) => {
                     to: resolvedEmail,
                     name: order.customerName || 'Customer',
                     data: {
-                        machineName: order.machineName,
+                        machineName: productLabel({ name: order.machineName, variant: order.machineVariant }),
                         technicianName: joinedTechnicianName,
                         link: feedbackLink
                     }
@@ -480,7 +481,7 @@ export const bulkUpdateInstallationSchedule = async (req, res) => {
                     to: resolvedEmail,
                     name: existingOrder.customerName || 'Customer',
                     data: {
-                        machineName: ids.length > 1 ? `${existingOrder.machineName} (+${ids.length - 1} more)` : existingOrder.machineName,
+                        machineName: ids.length > 1 ? `${productLabel({ name: existingOrder.machineName, variant: existingOrder.machineVariant })} (+${ids.length - 1} more)` : productLabel({ name: existingOrder.machineName, variant: existingOrder.machineVariant }),
                         technicianName: joinedTechnicianName,
                         link: feedbackLink
                     }
@@ -577,7 +578,7 @@ export const getFeedbackByToken = async (req, res) => {
             return res.status(400).json({ success: false, message: 'This feedback link has expired.' });
         }
 
-        const machineNames = orders.map(o => o.machineName).filter(Boolean).join(', ');
+        const machineNames = orders.filter(o => o.machineName).map(o => productLabel({ name: o.machineName, variant: o.machineVariant })).join(', '); // feature 68
 
         if (order.feedback.rating) {
             return res.status(200).json({
@@ -654,7 +655,7 @@ export const submitFeedbackByToken = async (req, res) => {
             message: 'Thank you for your feedback!',
             data: {
                 customerName: order.customerName,
-                machineName: orders.map(o => o.machineName).filter(Boolean).join(', ') || order.machineName,
+                machineName: orders.filter(o => o.machineName).map(o => productLabel({ name: o.machineName, variant: o.machineVariant })).join(', ') || productLabel({ name: order.machineName, variant: order.machineVariant }),
                 rating,
                 comments: comments || ''
             }

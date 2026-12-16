@@ -3,6 +3,9 @@ import MarketingAsset from '../models/MarketingAsset.js';
 import { APPROVED } from '../services/marketing/approval.js';
 import Lead from '../models/Lead.js';
 import notificationService from '../services/notificationService.js';
+import { askMarketing, leadFor, MaterialError } from '../services/marketing/material.js'; // feature 60 slice 3
+import { addressOf } from '../services/marketing/library.js';
+import { ownRecordsOnly, isCruncher } from '../middleware/salesOwnRecords.js';
 
 const cid = (req) => req.user.companyId;
 const uid = (req) => req.user._id;
@@ -13,44 +16,25 @@ const REQUEST_POPULATE = [
   { path: 'subcategory', select: 'name' },
   { path: 'requestedBy', select: 'username fullName' },
   { path: 'resolvedBy', select: 'username fullName' },
-  { path: 'sentAssets', select: 'fileName fileType fileUrl thumbnail product description' },
+  { path: 'sentAssets', select: 'fileName fileType fileUrl link kind thumbnail product description' },
 ];
 
 // ─── CREATE (Sales → Marketing) ───────────────────────────────────────────────
+// Feature 60 slice 3 (15 Dec 2026): "Ask Marketing" in the lead's Material window (the window uses
+// POST /api/leads/:id/material/ask; this older address does the same). Only on a lead the asker may open: a Sales
+// Employee their own or observed leads, a Cruncher every lead (as ownLeadParam). Before, any login could ask on
+// any lead of the company. services/marketing/material.js askMarketing makes the request and rings the Head.
 export const createRequest = async (req, res) => {
   try {
-    const { leadId, category, subcategory, productName, notes } = req.body;
+    const { leadId, product, productName, notes } = req.body || {};
     if (!leadId) return res.status(400).json({ success: false, message: 'Lead is required' });
-    if (!productName?.trim()) return res.status(400).json({ success: false, message: 'Product name is required' });
-
-    const lead = await Lead.findOne({ _id: leadId, companyId: cid(req) });
-    if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
-
-    const request = await MarketingRequest.create({
-      lead: lead._id,
-      category: category || null,
-      subcategory: subcategory || null,
-      productName: productName.trim(),
-      notes: notes || '',
-      requestedBy: uid(req),
-      company: cid(req),
-    });
-
-    // Notify Marketing Head (bell + pusher, company scoped) — failure yahan request ko block na kare
-    try {
-      await notificationService.createNotification({
-        title: 'New Marketing Content Request',
-        message: `${req.user.username || 'Sales'} requested content for "${productName.trim()}" (Lead ${lead.leadCode})`,
-        type: 'marketing', icon: 'megaphone', priority: 'high',
-        targetRole: 'Marketing Head', targetCompanyId: cid(req),
-        data: { requestId: request._id, leadId: lead._id, leadCode: lead.leadCode, productName: productName.trim() },
-      });
-    } catch (notifErr) {
-      console.error('Marketing request notification failed:', notifErr.message);
-    }
-
-    res.status(201).json({ success: true, data: request, message: 'Marketing request sent' });
+    const lead = await leadFor(req.user, leadId);
+    const mine = [lead.assignedTo, lead.observer].some((x) => x && String(x) === String(uid(req)));
+    if (ownRecordsOnly(req.user) && !mine && !(await isCruncher(req.user))) return res.status(404).json({ success: false, message: 'Lead not found' });
+    const out = await askMarketing(req.user, lead, { product, productName, notes });
+    res.status(201).json({ success: true, data: out.request, message: 'Marketing request sent' });
   } catch (err) {
+    if (err instanceof MaterialError) return res.status(err.status).json({ success: false, message: err.message });
     res.status(500).json({ success: false, message: err.message });
   }
 };
@@ -145,34 +129,25 @@ export const getAllRequests = async (req, res) => {
 };
 
 // ─── MATCHING ASSETS (for approve flow) ───────────────────────────────────────
-// Product name se match karo; na mile to subcategory, fir category pe fallback.
+// Feature 60 slice 3: the product's approved files (the product picked with the request), else those whose products'
+// names match the request's product; YouTube / Drive links included. The category fallback went with slice 1.
 export const getMatchingAssets = async (req, res) => {
   try {
     const request = await MarketingRequest.findOne({ _id: req.params.id, company: cid(req) });
     if (!request) return res.status(404).json({ success: false, message: 'Request not found' });
-
     const company = cid(req);
-    const escaped = request.productName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const assetSelect = 'fileName fileType fileUrl thumbnail product description category subcategory';
-
-    let matchLevel = 'none';
-    let assets = await MarketingAsset.find({ company, ...APPROVED, fileType: { $ne: 'LINK' }, product: new RegExp(escaped, 'i') })
-      .select(assetSelect).populate('category subcategory', 'name').sort({ createdAt: -1 }).lean();
-    if (assets.length) matchLevel = 'product';
-
-    if (!assets.length && request.subcategory) {
-      assets = await MarketingAsset.find({ company, ...APPROVED, subcategory: request.subcategory })
-        .select(assetSelect).populate('category subcategory', 'name').sort({ createdAt: -1 }).lean();
-      if (assets.length) matchLevel = 'subcategory';
+    const select = 'fileName fileType fileUrl link kind thumbnail product description';
+    let matchLevel = 'none', assets = [];
+    if (request.productId) {
+      assets = await MarketingAsset.find({ company, ...APPROVED, products: request.productId }).select(select).sort({ createdAt: -1 }).limit(100).lean();
+      if (assets.length) matchLevel = 'product';
     }
-
-    if (!assets.length && request.category) {
-      assets = await MarketingAsset.find({ company, ...APPROVED, category: request.category })
-        .select(assetSelect).populate('category subcategory', 'name').sort({ createdAt: -1 }).lean();
-      if (assets.length) matchLevel = 'category';
+    if (!assets.length && request.productName) {
+      const escaped = request.productName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      assets = await MarketingAsset.find({ company, ...APPROVED, product: new RegExp(escaped, 'i') }).select(select).sort({ createdAt: -1 }).limit(100).lean();
+      if (assets.length) matchLevel = 'name';
     }
-
-    res.json({ success: true, data: { matchLevel, assets } });
+    res.json({ success: true, data: { matchLevel, assets: assets.map((a) => ({ ...a, url: addressOf(a) })) } });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -199,6 +174,9 @@ export const approveRequest = async (req, res) => {
     request.resolvedBy = uid(req);
     request.resolvedAt = new Date();
     await request.save();
+    // Feature 60 slice 3: on the lead's history; the files show at the top of the lead's Material window.
+    await Lead.updateOne({ _id: request.lead?._id || request.lead, companyId: cid(req) }, { $push: { history: { action: 'Material From Marketing',
+      notes: `Marketing sent ${validAssets.length} file(s) for "${request.productName}": open Material on this lead to send them.`, performedBy: uid(req), byName: req.user.fullName || req.user.username || '', timestamp: new Date() } } });
 
     // Personal notification — sirf request karne wale sales user ko
     try {

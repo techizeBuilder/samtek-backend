@@ -74,6 +74,7 @@ import {
   getPurchaseInventoryItems,
   updatePurchaseItemCost,
   updateWeightUnitPrice,
+  updateSizeWeightUnitPrice, // feature 70
   updateUsualDaysToBuy,
   getJobWorkTime,
   setJobWorkTime,
@@ -317,6 +318,13 @@ accountsRouter.put(
   authorizeRoles('Unit Manager', 'Unit Head', 'Superadmin', 'Admin', 'Accounts', 'Accounts Head'),
   purchasesEdit,
   updateWeightUnitPrice
+);
+// Feature 70: one size's ₹/kg.
+accountsRouter.put(
+  '/purchases/inventory/:id/sizes/:variantId/weight-unit-price',
+  authorizeRoles('Unit Manager', 'Unit Head', 'Superadmin', 'Admin', 'Accounts', 'Accounts Head'),
+  purchasesEdit,
+  updateSizeWeightUnitPrice
 );
 // Delivery estimate (19 Nov 2026, §13): Purchase owns the usual days to buy and job-work time.
 accountsRouter.put(

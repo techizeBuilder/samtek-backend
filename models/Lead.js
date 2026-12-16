@@ -56,6 +56,10 @@ const leadSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  // Feature 68 (16 Dec 2026): what the product picker picked, by id (decision B): the variant / plant meant, which the
+  // productRequired text (the labels joined) can't say. Rebuilt by services/leads/productPicks.js. Empty on leads made
+  // before, or by IVR / website / import.
+  productPicks: { type: [{ _id: false, kind: { type: String, enum: ['Product', 'Plant'] }, id: mongoose.Schema.Types.ObjectId, label: String }], default: undefined },
   describeRequirements: String,
   // Website inquiry-form extras (Feature: website webhook capture, not yet
   // surfaced on the Leads/Sales UI — stored now so they're available once
@@ -69,6 +73,8 @@ const leadSchema = new mongoose.Schema({
   // that brought it (scripts/importPhpLeads.mjs; the undo removes by it).
   legacyLeadId: { type: Number, default: null },
   importBatch: { type: String, default: null },
+  // Feature 65 (15 Dec 2026): the Excel / CSV import that made this lead (models/LeadImport.js; no undo).
+  leadImport: { type: mongoose.Schema.Types.ObjectId, ref: 'LeadImport', default: undefined },
   // Feature 48 (10 Dec 2026): the run that gave an old-system lead to its old salesperson (scripts/assignOldLeads.mjs;
   // its undo finds the leads by it).
   assignRun: { type: String, default: null },
@@ -294,6 +300,8 @@ leadSchema.index({ companyId: 1, createdAt: -1 });
 leadSchema.index({ companyId: 1, campaignId: 1, createdAt: -1 });
 // Feature 51: one buyer's leads.
 leadSchema.index({ companyId: 1, mobileKey: 1, createdAt: 1 });
+// Feature 65: one import's leads.
+leadSchema.index({ companyId: 1, leadImport: 1 }, { sparse: true });
 // Feature 51: the buyer key and the cleaning (decision C: new leads and edits only), then the link to earlier leads.
 // Registered before the hook below, so auto-assign sees the clean mobile. A failure never stops the save.
 leadSchema.pre('save', async function buyerKeyAndRepeat() {
@@ -332,6 +340,8 @@ leadSchema.pre('save', async function setResultOnCreate() {
   }
 });
 leadSchema.post('save', function autoAssignBells(doc) {
+  // Feature 65: an import's saves send no bell each; the import sends one per owner at the end (decision O).
+  if (doc.$locals?.quietBells) { delete doc.$locals.autoAssigned; delete doc.$locals.autoAssignNone; return; }
   if (!doc.$locals?.autoAssigned && !doc.$locals?.autoAssignNone) return;
   import('../services/leads/autoAssign.js').then(({ autoAssignBells: send }) => send(doc))
     .catch((e) => console.error('[leads] auto-assign bell failed:', e.message))

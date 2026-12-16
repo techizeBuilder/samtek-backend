@@ -18,6 +18,11 @@ import { ownerOf } from '../campaigns/editHistory.js';
 import { monthKey, addMonth } from '../campaigns/alerts.js';
 import { healthView } from '../integrations/integrationHealth.js';
 import { disciplineContext } from '../leads/leadDiscipline.js';
+import MarketingAsset from '../../models/MarketingAsset.js'; // feature 60 slice 4
+import { notAskedCount } from './happyCustomers.js';
+import { shortLastMonth } from './agencies.js'; // feature 62
+import MarketingExpense from '../../models/MarketingExpense.js'; // feature 62 slice 2
+import { userHasPermission } from '../../middleware/permissions.js';
 import { listTasks } from '../kraTasks/kraTaskService.js';
 import { todayIndia, addDays, dayEnd } from '../kraTasks/kraCalendar.js';
 
@@ -36,7 +41,10 @@ export const mayOpen = (user) => !!user?.companyId && (MARKETING.includes(user.r
 export function partsFor(user) {
   const admin = user.role === 'Company Admin', head = user.role === 'Marketing Head';
   const funnel = admin || hasSalesFunnelAccess(user), campaigns = admin || hasCampaignAccess(user);
-  return { funnel, campaigns, spend: funnel || campaigns, head: head || admin, team: head, mine: MARKETING.includes(user.role) };
+  // Feature 60 slice 4: the Library (approval waiting, happy customers): the Company Admin, or the Library View tick.
+  const library = admin || userHasPermission(user, 'marketing', 'library', 'view');
+  const agencies = admin || userHasPermission(user, 'marketing', 'agencies', 'view'); // feature 62
+  return { funnel, campaigns, spend: funnel || campaigns, head: head || admin, team: head, mine: MARKETING.includes(user.role), library, agencies };
 }
 
 const campaignsOf = (C) => Campaign.find({ companyId: C }).select('name platform startDate endDate paused monthlyBudget owner createdBy alerts budgetRequest.status').lean();
@@ -80,6 +88,24 @@ async function attentionFor(user, parts, { C, camps, spend, now }) {
   if (settings?.qualityBellMonth === last) for (const text of settings.qualityBellLines || []) out.push({ kind: 'quality', tone: 'amber', text: `Last month, ${text}`, link: 'funnel' });
   if (team?.counts?.overdue) out.push({ kind: 'tasks', tone: 'red', text: `${team.counts.overdue} of the team's tasks ${team.counts.overdue === 1 ? 'is' : 'are'} overdue.`, link: 'tasks' });
   if (team?.counts?.blocked) out.push({ kind: 'tasks', tone: 'amber', text: `${team.counts.blocked} of the team's tasks ${team.counts.blocked === 1 ? 'is' : 'are'} blocked.`, link: 'tasks' });
+  // Feature 60 slice 4: the Library. Files waiting for this person's approval (the Marketing Head's step, or the Company
+  // Admin's), and happy customers of the last 30 days nobody has asked for a testimonial.
+  if (parts.library && ['Marketing Head', 'Company Admin'].includes(user.role)) {
+    const admin = user.role === 'Company Admin';
+    const n = await MarketingAsset.countDocuments({ company: C, status: 'Waiting', waitingFor: admin ? 'admin' : 'head' });
+    if (n) out.push({ kind: 'approval', tone: 'amber', text: `${n} marketing file${n === 1 ? '' : 's'} waiting for ${admin ? 'you (Company Admin)' : 'your approval'}.`, link: 'approval' });
+  }
+  // Feature 62: last month's scope lines an agency didn't deliver in full.
+  if (parts.agencies && parts.head) for (const text of await shortLastMonth(C, now)) out.push({ kind: 'agency', tone: 'amber', text, link: 'agencies' });
+  // Feature 62 slice 2: agency bills waiting for the Company Admin (the Marketing Head; the Company Admin has their queue).
+  if (parts.agencies && user.role === 'Marketing Head') {
+    const [w] = await MarketingExpense.aggregate([{ $match: { companyId: C, 'bill.status': 'Waiting' } }, { $group: { _id: null, n: { $sum: 1 }, s: { $sum: '$amount' } } }]);
+    if (w?.n) out.push({ kind: 'agencyBills', tone: 'slate', text: `${w.n} agency bill${w.n === 1 ? '' : 's'} waiting for the Company Admin (${inr(w.s)}).`, link: 'agencies' });
+  }
+  if (parts.library && parts.head) {
+    const n = await notAskedCount(C, new Date(now.getTime() - 30 * DAY), now);
+    if (n) out.push({ kind: 'happy', tone: 'slate', text: `${n} happy customer${n === 1 ? '' : 's'} from the last 30 days not asked for a testimonial yet.`, link: 'happy' });
+  }
   return out;
 }
 
@@ -97,7 +123,13 @@ async function myWork(user, { C, camps, spend, R, now }) {
     mine.length ? mongoose.model('Lead').aggregate([{ $match: { companyId: C, campaignId: { $in: mine.map((c) => c._id) }, createdAt: { $gte: R.start, $lte: R.end } } }, { $group: { _id: '$campaignId', n: { $sum: 1 } } }]) : [],
   ]);
   const n = new Map(leads.map((r) => [String(r._id), r.n]));
+  // Feature 60 slice 4: my library files sent back, and my drafts not sent.
+  const [sentBack, drafts] = await Promise.all([
+    MarketingAsset.countDocuments({ company: C, uploadedBy: me, status: 'Sent back' }),
+    MarketingAsset.countDocuments({ company: C, uploadedBy: me, status: 'Draft' }),
+  ]);
   return {
+    files: { sentBack, drafts },
     tasks: { overdue, today: dueToday, week, rows: tasks.map((t) => ({ id: String(t._id), title: t.title, dueAt: t.dueAt, status: t.status, priority: t.priority || '', blocked: !!t.blocker?.open, when: new Date(t.dueAt) < now ? 'overdue' : new Date(t.dueAt) <= endToday ? 'today' : 'week' })) },
     campaigns: mine.map((c) => ({ id: String(c._id), name: c.name, status: statusOf(c, now), leads: n.get(String(c._id)) || 0, spend: spend.get(String(c._id)) || 0, budget: c.monthlyBudget || 0 })),
   };
@@ -125,7 +157,7 @@ export async function marketingDashboard(user, now = new Date()) {
   const budget = liveBudget(camps, now);
   return {
     period: { start: R.start, end: R.end },
-    can: { funnel: parts.funnel, campaigns: parts.campaigns, tasks: parts.team },
+    can: { funnel: parts.funnel, campaigns: parts.campaigns, tasks: parts.team, library: parts.library, approval: parts.library, happy: parts.library, agencies: parts.agencies },
     ...(parts.funnel ? {
       leads: { ...pair(cur.funnel.leads, prev.funnel.leads), qualified: cur.funnel.qualified },
       quality: { ...points(cur.kpis.leadQuality, prev.kpis.leadQuality), validLeads: cur.kpis.validLeads, validQualified: cur.kpis.validQualified },

@@ -4,7 +4,7 @@ import { Item } from '../models/Inventory.js';
 import { reapplyItemPricingFormula } from '../services/itemPricingService.js';
 import { TYPES, MAX_MONTHS, validMonths, warrantyOf } from '../services/warranty/productWarranty.js';
 
-const PRICING_FIELDS = 'code name category subCategory unit costSource stdCost purchaseCost mrp salePrice profitPercent discountPercent billAmountPercent warranty';
+const PRICING_FIELDS = 'code name machineDetails.variant category subCategory unit costSource stdCost purchaseCost mrp salePrice profitPercent discountPercent billAmountPercent warranty';
 
 // Same pool as the "Product / Service Required" dropdown in Add Lead (step 2)
 // — see salesController.js's getSalespersonItems, which forces type:'Product'

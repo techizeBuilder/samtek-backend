@@ -24,6 +24,7 @@ import { openLeadsByOwner } from '../services/salesFunnel/dashboard.js'; // feat
 import { autoAssignSettings, clearAutoAssignCache, crunchersOf, hasLeadsPage, DOORS, MODES as AUTO_ASSIGN_MODES, ALL as AUTO_ASSIGN_ALL, ELSE as AUTO_ASSIGN_ELSE } from '../services/leads/autoAssign.js'; // feature 49
 import { onLeave, todayIndia } from '../services/kraTasks/kraCalendar.js'; // feature 49
 import { isCruncher as isCruncherUser } from '../middleware/salesOwnRecords.js'; // who may move a lead
+import { cleanProductPicks, PicksError } from '../services/leads/productPicks.js'; // feature 68
 import { HEAD_ROLES, LeadRuleError, disciplineContext, applyLeadChange, setLeadResult, resultFilter, resultOf, rejectReasons, markContact, stampAssigned, DEFAULT_DISCIPLINE, DEFAULT_INDUSTRIES, LOST_GROUPS } from '../services/leads/leadDiscipline.js';
 // Using global fetch (Node 18+)
 
@@ -145,9 +146,15 @@ const notFailed = (ids, failed) => (ids || []).filter((c) => !failed.has(String(
 // Create new lead
 export const createLead = async (req, res) => {
   try {
-    // Feature 47 slice 3: the campaign and the ad ids are never taken from the form (the save hook / a head sets them).
-    // Feature 55: nor the first / latest label (the save hook sets them from the status).
-    const { campaignId: _cId, campaignBy: _cBy, campaignAt: _cAt, adRef: _adRef, firstLabel: _fl, firstLabelAt: _fla, lastLabel: _ll, labelBatch: _lb, ...leadData } = req.body || {};
+    // Security row 16 (V2, 15 Dec 2026): only the Add Lead form's fields (pickCreate). Before, the whole body was kept, so a
+    // Sales Employee could send "paid", "Won", amounts, another company's owner, import marks … The campaign, the ad ids
+    // and the labels (features 47 / 55) were never taken and still aren't (the save hook sets them).
+    const leadData = pickCreate(req.body);
+    // Feature 68: the picker's picks by id, rebuilt from the database (a wrong one → 400).
+    if (leadData.productPicks !== undefined) {
+      try { leadData.productPicks = await cleanProductPicks(req.user.companyId?._id || req.user.companyId, leadData.productPicks); }
+      catch (e) { if (e instanceof PicksError) return res.status(400).json({ success: false, message: e.message }); throw e; }
+    }
 
     // ─── Server-side Validation ──────────────────────────────────
     const errors = [];
@@ -207,6 +214,15 @@ export const createLead = async (req, res) => {
 
     if (errors.length > 0) {
       return res.status(400).json({ success: false, message: errors[0], errors });
+    }
+    // Security row 16 (V2): the owner is someone the form's list offers: an active person of this company in the list's
+    // roles (getAssignableUsers), or with the Leads page. No owner sent = the person adding it, as before.
+    if (leadData.assignedTo) {
+      const owner = /^[0-9a-f]{24}$/i.test(String(leadData.assignedTo))
+        ? await User.collection.findOne({ _id: new mongoose.Types.ObjectId(String(leadData.assignedTo)), companyId: { $in: [new mongoose.Types.ObjectId(String(req.user.companyId)), String(req.user.companyId)] }, isActive: true }, { projection: { role: 1, permissions: 1 } }) : null;
+      if (!owner || !(OWNER_ROLES.includes(owner.role) || hasLeadsPage(owner))) {
+        return res.status(400).json({ success: false, message: 'Pick the owner from the list.' });
+      }
     }
     // ─────────────────────────────────────────────────────────────
 
@@ -390,6 +406,9 @@ export const getLeads = async (req, res) => {
     if (city) query.city = { $regex: city, $options: 'i' };
     if (source) query.source = source;
     if (customerType) query.customerType = customerType;
+    // Feature 65: one import's leads (the import page's "See in Leads"), whatever their result.
+    const importFilter = /^[0-9a-f]{24}$/i.test(String(req.query.leadImport || '')) ? new mongoose.Types.ObjectId(String(req.query.leadImport)) : null;
+    if (importFilter) query.leadImport = importFilter;
     // Advanced Filters' Lead Status (Hot/Warm/Cold/Pending/Star Lead/Followup)
     // — independent of the tab bar's status special-cases above, and takes
     // precedence over whatever tab set query.status if both are active.
@@ -399,7 +418,7 @@ export const getLeads = async (req, res) => {
     // would be mostly dead leads). They stay in the Disqualified tab; a search still finds any lead.
     const OPEN_TABS = ['All Active Leads', 'Unassigned Leads', "Today's Follow-up", 'Pending Follow-up', 'Upcoming Follow-up'];
     // Feature 47: "open" is the lead's result (Open), so Lost, Nurture and Won leads stay out of these tabs.
-    if ((!status || OPEN_TABS.includes(status)) && query.status === undefined && !String(search || '').trim()) {
+    if ((!status || OPEN_TABS.includes(status)) && query.status === undefined && !String(search || '').trim() && !importFilter) {
       andConditions.push(resultFilter('Open', await getDisqualifyReasons(req.user.companyId)));
     }
 
@@ -701,8 +720,15 @@ const LEAD_EDITABLE = [
   'cin', 'website', 'profile', 'reference', 'productRequired', 'describeRequirements', 'industry', 'capacity', 'budget',
   'purchaseTimeline', 'source', 'assignedTo', 'assignReason', 'observer', 'status', 'stage', 'nextFollowUpDate', 'notes',
   'contacts', 'closureDate', 'dealValue', 'leadDate', 'qualification', 'quotationItems', 'quotationCharges',
+  'productPicks', // feature 68: checked and rebuilt by cleanProductPicks before saving
 ];
 const pickEditable = (body = {}) => Object.fromEntries(LEAD_EDITABLE.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+// Security row 16 (V2, 15 Dec 2026): a new lead's fields — the edit's list without the outcome / money / second-owner
+// fields the Add Lead form never sends, plus its enquiry date (saved as the lead date).
+const NOT_ON_CREATE = ['status', 'stage', 'closureDate', 'dealValue', 'observer', 'assignReason', 'qualification', 'quotationItems', 'quotationCharges', 'leadDate'];
+const LEAD_CREATE = [...LEAD_EDITABLE.filter((k) => !NOT_ON_CREATE.includes(k)), 'enquiryDate'];
+const pickCreate = (body) => { const b = body && typeof body === 'object' ? body : {}; return Object.fromEntries(LEAD_CREATE.filter((k) => b[k] !== undefined).map((k) => [k, b[k]])); };
+const OWNER_ROLES = ['Sales', 'Sales Employee', 'Sales Head', 'Manager', 'HR-Admin']; // the Add Lead owner list (getAssignableUsers)
 const ruleError = (res, e) => res.status(e.status).json({ success: false, message: e.message });
 
 export const updateLead = async (req, res) => {
@@ -711,6 +737,11 @@ export const updateLead = async (req, res) => {
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
 
     const updates = pickEditable(req.body);
+    // Feature 68: the picker's picks by id, rebuilt from the database (a wrong one → 400).
+    if (updates.productPicks !== undefined) {
+      try { updates.productPicks = await cleanProductPicks(lead.companyId, updates.productPicks); }
+      catch (e) { if (e instanceof PicksError) return res.status(400).json({ success: false, message: e.message }); throw e; }
+    }
 
     // Browser test 14 Dec (the user): only a head or a Cruncher gives a lead to someone (the lead card's list is theirs
     // only). The same owner sent back is fine.
@@ -1083,17 +1114,7 @@ export const getTeamFollowups = async (req, res) => {
   }
 };
 
-// Delete lead
-export const deleteLead = async (req, res) => {
-  try {
-    const lead = await Lead.findByIdAndDelete(req.params.id);
-    if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
-    res.json({ success: true, message: 'Lead deleted successfully' });
-  } catch (error) {
-    console.error('Error deleting lead:', error);
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
-  }
-};
+// Feature 64 (15 Dec 2026, security row 16): deleteLead removed with its route. A lead is only ever marked Lost.
 
 // Feature 51 (12 Dec 2026): hand entry's check — the company's leads with this mobile (by its last 10 digits) or this
 // real email. Only what the warning shows (decision F): before, it sent back the WHOLE lead of any owner.

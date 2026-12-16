@@ -1,3 +1,4 @@
+import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from './fabricationPrice.js'; // feature 70
 import { Item } from '../models/Inventory.js';
 import PurchaseInvoice from '../models/PurchaseInvoice.js';
 import PurchaseRequest from '../models/PurchaseRequest.js';
@@ -44,9 +45,10 @@ export function computeSheetMetalPlanCostBreakdown(plan, matItem) {
   const { weightPerPieceKg: sheetWeightKg } = calculateFabricationWeight('sheet_plate', { thickness, area: plan.sheetAreaMm2 }, densityValue, densityUnit);
   const { weightPerPieceKg: scrapWeightKg } = calculateFabricationWeight('sheet_plate', { thickness, area: scrapAreaMm2 }, densityValue, densityUnit);
   const { weightPerPieceKg: leftoverWeightKg } = calculateFabricationWeight('sheet_plate', { thickness, area: leftoverAreaMm2 }, densityValue, densityUnit);
-  const sheetCost = (sheetWeightKg || 0) * (plan.sheetsNeededPerUnit || 0) * (matItem.weightUnitPrice || 0);
-  const scrapCost = (scrapWeightKg || 0) * (matItem.weightUnitPrice || 0);
-  const leftoverValue = (leftoverWeightKg || 0) * (matItem.weightUnitPrice || 0);
+  const perKg = Number(variant?.weightUnitPrice) || 0; // feature 70: the sheet size's own ₹/kg (0 = pending)
+  const sheetCost = (sheetWeightKg || 0) * (plan.sheetsNeededPerUnit || 0) * perKg;
+  const scrapCost = (scrapWeightKg || 0) * perKg;
+  const leftoverValue = (leftoverWeightKg || 0) * perKg;
   return { sheetCost, scrapAreaMm2, scrapCost, leftoverAreaMm2, leftoverValue };
 }
 
@@ -285,7 +287,7 @@ export async function applyPricingToItem(item, cost, source, rawPurchaseUnitPric
  * so the price is that line's own cost (poLineUnitCost), not the newest bill's
  * rate (2026-10-26). Without it (a manual bill), the newest bill as before.
  */
-export async function recalculateItemPricing(item, { visiting = new Set(), depth = 0, knownConversionFactor = null, fromPoLine = null } = {}) {
+export async function recalculateItemPricing(item, { visiting = new Set(), depth = 0, knownConversionFactor = null, fromPoLine = null, receivedSizes = null } = {}) {
   // Make or buy (2026-10-28): a part now made here that receives an old PO
   // only updates its bought cost — the price in use (its made cost) doesn't
   // move (docs/make-or-buy-parts-2026-10.md §3).
@@ -322,6 +324,15 @@ export async function recalculateItemPricing(item, { visiting = new Set(), depth
     const cost = perPurchaseUnit * (knownConversionFactor > 0 ? knownConversionFactor : 1);
     // A real purchase replaces any estimate and clears "price pending".
     if (cost > 0) Object.assign(item, { purchaseCostKind: 'actual', purchaseCostAt: new Date(), pricePending: false });
+    // Feature 70: a fabrication receive prices the size(s) it bought — ₹/kg from the line's rate (a Mass purchase unit),
+    // else the rate per piece ÷ that size's kg per piece.
+    if (item.fabricationRef && receivedSizes?.length && perPurchaseUnit > 0) {
+      const perKgMass = priceToPerKg(perPurchaseUnit, item.purchaseUnit);
+      for (const v of sizesOfValues(item, receivedSizes)) {
+        const perKg = perKgMass > 0 ? perKgMass : (Number(v.weightPerPieceKg) > 0 ? perPurchaseUnit / Number(v.weightPerPieceKg) : null);
+        if (perKg > 0) setSizePrice(item, v._id, perKg, { source: 'Purchase', ref: fromPoLine.po.purchaseOrderNumber || '' });
+      }
+    }
     updated = await applyPricingToItem(item, cost, 'Purchase', perPurchaseUnit);
   } else {
     const { cost, rawPurchaseUnitPrice } = await resolvePurchaseItemCost(item, knownConversionFactor);

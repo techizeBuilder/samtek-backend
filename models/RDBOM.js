@@ -85,6 +85,7 @@ const MaterialSchema = new mongoose.Schema({
   fabricationCategory: { type: String, default: '' },
   bomDimensions: { type: mongoose.Schema.Types.Mixed, default: {} },
   computedWeightPerPieceKg: { type: Number, default: null },
+  pricePending: { type: Boolean, default: false }, // feature 70: its size has no ₹/kg yet (price not set from it)
   // Fabrication Master materials only — which catalog Item.dimensionVariants[]
   // entry this line draws from (its _id as a string), so downstream (Store
   // transfer) knows exactly which stock size to cut from instead of

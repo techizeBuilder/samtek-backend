@@ -8,7 +8,7 @@ export const LOG_DAYS = 90;
 
 const integrationLogSchema = new mongoose.Schema({
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true },
-  channel: { type: String, enum: INTEGRATION_CHANNELS, required: true },
+  channel: { type: String, enum: [...INTEGRATION_CHANNELS, 'googleAdsReporting'], required: true }, // feature 66: the figures pull's runs too
   account: { type: String, default: '' },            // an IndiaMART account's name / mobile; '' for the others
   how: { type: String, enum: ['pull', 'push', 'button', 'retry'], required: true },
   ok: { type: Boolean, required: true },

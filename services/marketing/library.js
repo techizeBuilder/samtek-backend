@@ -11,6 +11,8 @@ import MarketingShareLog from '../../models/MarketingShareLog.js';
 import { Item } from '../../models/Inventory.js';
 import { getFileType } from '../../middleware/marketingUpload.js';
 import { APPROVED, PUBLIC_DIR, DRAFT_DIR, isApproved, moveFile, nextState, approvesNow, tellNext, adminKinds } from './approval.js'; // slice 2
+import { agencyForFile, AgencyError } from './agencies.js'; // feature 62
+import MarketingAgency from '../../models/MarketingAgency.js';
 
 export class LibraryError extends Error { constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; } }
 const bad = (m) => { throw new LibraryError(400, m); };
@@ -50,6 +52,10 @@ function readLink(v) {
 }
 const listOf = (v) => { if (Array.isArray(v)) return v; const s = text(v, 5000); if (!s) return []; if (s.startsWith('[')) { try { const a = JSON.parse(s); if (Array.isArray(a)) return a; } catch { /* a plain text */ } } return s.split(','); };
 const tagsOf = (v) => [...new Set(listOf(v).map((t) => text(t, 40)).filter(Boolean))].slice(0, 20);
+/** Feature 62: the agency and its scope line (checked: the company's, a library line of that agency). */
+async function agencyOf(user, agency, line) {
+  try { return await agencyForFile(companyOf(user), agency, line); } catch (e) { if (e instanceof AgencyError) bad(e.message); throw e; }
+}
 /** The own company's products of these ids. */
 async function productsOf(user, raw) {
   const ids = [...new Set(listOf(raw).map((x) => String(x).trim()).filter(Boolean))];
@@ -75,6 +81,9 @@ export async function view(user, rows) {
   const ids = [...new Set(rows.flatMap((r) => (r.products || []).map(String)))];
   const items = ids.length ? await Item.find({ _id: { $in: ids }, store: storeOf(user) }).select('name code image brochureUrl videoUrl').lean() : [];
   const byId = new Map(items.map((i) => [String(i._id), i]));
+  // Feature 62: the agency that made it.
+  const agIds = [...new Set(rows.map((r) => r.agency).filter(Boolean).map(String))];
+  const agNames = new Map((agIds.length ? await MarketingAgency.find({ _id: { $in: agIds } }).select('name').lean() : []).map((x) => [String(x._id), x.name]));
   const decides = new Set();
   for (const r of rows) if (r.status === 'Waiting' && await approvesNow(user, r)) decides.add(String(r._id));
   return rows.map((r) => {
@@ -88,6 +97,9 @@ export async function view(user, rows) {
       canApprove: decides.has(String(r._id)), canSend: ['Draft', 'Sent back'].includes(r.status) && (String(r.uploadedBy?._id || r.uploadedBy) === String(user._id) || user.role === 'Marketing Head'), general: !!r.general, tags: r.tags || [], note: r.description || '',
       products: mine.map((i) => ({ id: String(i._id), name: i.name, code: i.code, marked: !!as && i[MARKS[as].field] === url })),
       markAs: as, uploadedBy: r.uploadedBy?.fullName || '', createdAt: r.createdAt,
+      sentCount: r.shareCount || 0, lastSentAt: r.lastSharedAt || null, // slice 3: sent to buyers
+      consent: !!r.consent, customerName: r.customerName || '', // slice 4: a testimonial's customer agreed
+      agency: r.agency ? { id: String(r.agency), name: agNames.get(String(r.agency)) || '' } : null, agencyLine: r.agencyLine ? String(r.agencyLine) : null, // feature 62
     };
   });
 }
@@ -134,7 +146,8 @@ export async function addFiles(user, body = {}, files = []) {
   if (!ASSET_KINDS.includes(kind)) bad('Pick what kind of file it is.');
   const items = await productsOf(user, body.products), general = body.general === true || body.general === 'true' || body.general === '1';
   if (!items.length && !general) bad('Pick the product(s), or General.');
-  const title = text(body.title, 120), common = { kind, products: items.map((i) => i._id), product: items.map((i) => i.name).join(', ').slice(0, 1000), general, tags: tagsOf(body.tags), description: text(body.note, 500), uploadedBy: user._id, company: companyOf(user) };
+  const ag = await agencyOf(user, body.agency || undefined, body.agencyLine || undefined); // feature 62: made by an agency
+  const title = text(body.title, 120), common = { ...ag, kind, products: items.map((i) => i._id), product: items.map((i) => i.name).join(', ').slice(0, 1000), general, tags: tagsOf(body.tags), description: text(body.note, 500), uploadedBy: user._id, company: companyOf(user) };
   let docs;
   if (text(body.link, 500)) {
     if (files.length) bad('Give a file or a link, not both.');
@@ -207,6 +220,7 @@ export async function editFile(user, id, body = {}) {
     a.products = items.map((i) => i._id); a.product = items.map((i) => i.name).join(', ').slice(0, 1000); a.general = general;
   }
   if (body.tags !== undefined) a.tags = tagsOf(body.tags);
+  if (body.agency !== undefined || body.agencyLine !== undefined) Object.assign(a, await agencyOf(user, body.agency !== undefined ? body.agency : (a.agency ? String(a.agency) : ''), body.agencyLine)); // feature 62
   if (body.note !== undefined) a.description = text(body.note, 500);
   if (again) { Object.assign(a, { status: 'Waiting', waitingFor: 'admin', sentAt: new Date() }); if (a.fileUrl) a.fileUrl = moveFile(a.fileUrl, DRAFT_DIR); }
   await a.save(); log(user, 'Edit', a.fileName, a._id);

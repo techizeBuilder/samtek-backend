@@ -1,5 +1,6 @@
 import express from 'express';
 import User from './models/User.js';
+import { recordLogin } from './services/access/loginLog.js'; // feature 64: every sign-in attempt
 import { generateToken, authenticateToken, authorizeRoles } from './middleware/auth.js';
 import { checkPermission } from './middleware/permissions.js';
 
@@ -179,11 +180,13 @@ router.post('/auth/login', async (req, res) => {
 
     if (!user) {
       console.log('User not found');
+      await recordLogin(req, { loginName: username, result: 'Unknown login' }); // feature 64
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
     // Manpower (2026-11-06): in the system for work only, with no password to check.
     if (user.canLogin === false) {
+      await recordLogin(req, { user, loginName: username, result: 'No login allowed' }); // feature 64
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
@@ -193,12 +196,17 @@ router.post('/auth/login', async (req, res) => {
 
     if (!isValidPassword) {
       console.log('Invalid password');
+      await recordLogin(req, { user, loginName: username, result: 'Wrong password' }); // feature 64
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
     if (!user.isActive) {
       // Feature 31: a new Head from HR, waiting for the Company Admin.
-      if (user.headApproval?.status === 'pending') return res.status(401).json({ message: "Your account is waiting for the Company Admin's approval." });
+      if (user.headApproval?.status === 'pending') {
+        await recordLogin(req, { user, loginName: username, result: 'Waiting for approval' }); // feature 64
+        return res.status(401).json({ message: "Your account is waiting for the Company Admin's approval." });
+      }
+      await recordLogin(req, { user, loginName: username, result: 'Disabled' }); // feature 64
       return res.status(401).json({ message: 'Account is disabled' });
     }
 
@@ -278,6 +286,7 @@ router.post('/auth/login', async (req, res) => {
       token
     };
 
+    await recordLogin(req, { user, loginName: username, result: 'Success' }); // feature 64: also sets lastLogin
     res.status(200).json(response);
   } catch (error) {
     console.error('Login error:', error);

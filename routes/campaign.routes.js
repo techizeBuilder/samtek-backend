@@ -9,7 +9,7 @@ import { isObjectIdString } from '../middleware/validIds.js';
 import Campaign, { CAMPAIGN_PLATFORMS, CAMPAIGN_OBJECTIVES } from '../models/Campaign.js';
 import Lead from '../models/Lead.js';
 import AdminSettings from '../models/AdminSettings.js';
-import MarketingExpense, { MARKETING_EXPENSE_CATEGORIES } from '../models/MarketingExpense.js';
+import MarketingExpense, { MARKETING_EXPENSE_CATEGORIES, COUNTED } from '../models/MarketingExpense.js';
 import { campaignName, uniqueName } from '../services/campaigns/naming.js';
 import { spreadAmount } from '../services/campaigns/spread.js';
 import { linkPastLeads, clearCampaignCache } from '../services/campaigns/match.js';
@@ -18,6 +18,11 @@ import { checkBudgetBell, bellTo, companyAdmins } from '../services/campaigns/al
 import User from '../models/User.js';
 import { campaignChanges, changesOwner, ownerOf, OWNER_ROLES, HISTORY_KEEP } from '../services/campaigns/editHistory.js'; // feature 53
 import { FUNNEL_PERIODS, RangeError400 } from '../services/salesFunnel/ranges.js';
+import { agencyForCampaign, AgencyError } from '../services/marketing/agencies.js'; // feature 62
+import MarketingAgency from '../models/MarketingAgency.js';
+// Feature 66 slice 2: Google Ads linked to campaigns (spend, figures, reconciliation).
+import { linkGoogle, unlinkGoogle, refuseHandAdsCost, hasLinks, clearLinksOf, AdsError, LINKABLE_PLATFORMS } from '../services/ads/adsSpend.js';
+import { adsByCampaign, googleCampaignsFor, campaignDaily, notLinked, adsOverview, reconciliation } from '../services/ads/adsReport.js';
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -30,6 +35,7 @@ const can = (action) => (req, res, next) => (hasCampaignAccess(req.user, action)
 class Bad extends Error {}
 const fail = (res, err, what) => {
   if (err instanceof Bad || err instanceof RangeError400) return res.status(400).json({ success: false, message: err.message });
+  if (err instanceof AdsError) return res.status(err.status).json({ success: false, message: err.message }); // feature 66 slice 2
   if (err?.code === 11000) return res.status(400).json({ success: false, message: 'A campaign with this name already exists.' });
   console.error(`[campaigns] ${what}`, err);
   return res.status(500).json({ success: false, message: 'Something went wrong.' });
@@ -70,6 +76,10 @@ function readCampaign(b = {}) {
     region: text(b.region, 60, 'Region') || 'All India',
     paused: !!b.paused, notes: text(b.notes, 500, 'Notes'), match: { source, adIds },
   };
+}
+/** Feature 62: the campaign's agency (an active one of the company, '' to clear). */
+async function agencyOf(cid, v, current = null) {
+  try { return await agencyForCampaign(cid, v, current); } catch (e) { if (e instanceof AgencyError) throw new Bad(e.message); throw e; }
 }
 async function nameFor(cid, fields, exceptId = null) {
   const others = await Campaign.find({ companyId: cid, ...(exceptId ? { _id: { $ne: exceptId } } : {}) }).select('name').lean();
@@ -148,7 +158,10 @@ router.get('/', can('view'), async (req, res) => {
     const ids = [...new Set(rows.map((c) => ownerOf(c)).filter(Boolean).map(String))];
     const people = ids.length ? await User.find({ _id: { $in: ids } }).select('fullName username').lean() : [];
     const names = new Map(people.map((u) => [String(u._id), nameOfUser(u)]));
-    res.json({ success: true, campaigns: rows.map((c) => { const o = ownerOf(c); return { ...c, status: statusOf(c), ownerId: o ? String(o) : null, ownerName: o ? names.get(String(o)) || 'Someone no longer here' : '' }; }) });
+    // Feature 62: the agency's name (one query for the listed agencies).
+    const agIds = [...new Set(rows.map((c) => c.agency).filter(Boolean).map(String))];
+    const agNames = new Map((agIds.length ? await MarketingAgency.find({ _id: { $in: agIds } }).select('name').lean() : []).map((a) => [String(a._id), a.name]));
+    res.json({ success: true, campaigns: rows.map((c) => { const o = ownerOf(c); return { ...c, status: statusOf(c), ownerId: o ? String(o) : null, ownerName: o ? names.get(String(o)) || 'Someone no longer here' : '', agencyName: c.agency ? agNames.get(String(c.agency)) || '' : '' }; }) });
   } catch (err) { fail(res, err, 'list'); }
 });
 
@@ -158,8 +171,45 @@ router.get('/results', can('view'), async (req, res) => {
     const period = req.query.period === undefined ? 'month' : String(req.query.period);
     if (!FUNNEL_PERIODS.includes(period)) throw new Bad('Unknown period.');
     const rep = await funnelReport(String(companyOf(req)), { period, from: req.query.from, to: req.query.to, hideOld: req.query.hideOld === '1' });
-    res.json({ success: true, period: rep.period, rows: rep.breakdowns.campaign, platforms: rep.breakdowns.platform, kpis: rep.kpis, funnel: rep.funnel, generalSpend: rep.generalSpend });
+    const ads = await adsByCampaign(companyOf(req), rep.period.start, rep.period.end); // feature 66 slice 2: the Google columns
+    res.json({ success: true, period: rep.period, rows: rep.breakdowns.campaign, platforms: rep.breakdowns.platform, kpis: rep.kpis, funnel: rep.funnel, generalSpend: rep.generalSpend, ads });
   } catch (err) { fail(res, err, 'results'); }
+});
+
+// ── Feature 66 slice 2: Google Ads (the Ads tab, Not linked, the reconciliation; Campaigns view) ──
+const periodOf = (q) => { const period = q.period === undefined ? 'month' : String(q.period); if (!FUNNEL_PERIODS.includes(period)) throw new Bad('Unknown period.'); return period; };
+// GET /ads/overview?period=&from=&to=&platform=&campaign=
+router.get('/ads/overview', can('view'), async (req, res) => {
+  try {
+    res.json({ success: true, ...(await adsOverview(companyOf(req), { period: periodOf(req.query), from: req.query.from, to: req.query.to, platform: String(req.query.platform || 'all'), campaign: String(req.query.campaign || '') })) });
+  } catch (err) { fail(res, err, 'ads overview'); }
+});
+// GET /ads/not-linked?period=…
+router.get('/ads/not-linked', can('view'), async (req, res) => {
+  try {
+    const rep = await adsOverview(companyOf(req), { period: periodOf(req.query), from: req.query.from, to: req.query.to });
+    res.json({ success: true, period: rep.period, rows: rep.notLinked, total: rep.cards.notLinkedSpend });
+  } catch (err) { fail(res, err, 'ads not linked'); }
+});
+// GET /ads/reconciliation?month=YYYY-MM
+router.get('/ads/reconciliation', can('view'), async (req, res) => {
+  try { res.json({ success: true, ...(await reconciliation(companyOf(req), req.query.month)) }); } catch (err) { fail(res, err, 'ads reconciliation'); }
+});
+// GET /:id/google-campaigns: the link dialog's list
+router.get('/:id/google-campaigns', can('view'), async (req, res) => {
+  try { res.json({ success: true, ...(await googleCampaignsFor(companyOf(req), req.params.id)) }); } catch (err) { fail(res, err, 'google campaigns'); }
+});
+// POST /:id/google-links { extIds: [...], move }: link (moving from another campaign only when asked)
+router.post('/:id/google-links', can('edit'), async (req, res) => {
+  try { res.json({ success: true, ...(await linkGoogle(companyOf(req), req.user, req.params.id, req.body?.extIds, { move: req.body?.move === true })) }); } catch (err) { fail(res, err, 'google link'); }
+});
+// DELETE /:id/google-links/:extId: unlink (its locked spend entries go)
+router.delete('/:id/google-links/:extId', can('edit'), async (req, res) => {
+  try { res.json({ success: true, ...(await unlinkGoogle(companyOf(req), req.params.id, req.params.extId)) }); } catch (err) { fail(res, err, 'google unlink'); }
+});
+// GET /:id/ads?days=30: the day-by-day view, its ad groups and ads
+router.get('/:id/ads', can('view'), async (req, res) => {
+  try { res.json({ success: true, ...(await campaignDaily(companyOf(req), req.params.id, { days: req.query.days })) }); } catch (err) { fail(res, err, 'campaign ads'); }
 });
 
 // POST /: a new campaign (its name is built)
@@ -170,7 +220,8 @@ router.post('/', can('add'), async (req, res) => {
     const asked = f.monthlyBudget;
     // Feature 53: the owner is the creator, unless the Company Admin / Marketing Head picks someone.
     const owner = changesOwner(req.user) && req.body.owner ? (await pickOwner(cid, req.body.owner))._id : req.user._id;
-    const c = new Campaign({ ...f, monthlyBudget: decides(req.user) ? asked : 0, companyId: cid, name: await nameFor(cid, f), createdBy: req.user._id, owner });
+    const agency = req.body.agency !== undefined ? await agencyOf(cid, req.body.agency) : null; // feature 62
+    const c = new Campaign({ ...f, monthlyBudget: decides(req.user) ? asked : 0, companyId: cid, name: await nameFor(cid, f), createdBy: req.user._id, owner, agency });
     const waits = !decides(req.user) && asked > 0 && await askBudget(c, asked, req.user);
     await c.save();
     clearCampaignCache(cid);
@@ -184,6 +235,8 @@ router.put('/:id', can('edit'), async (req, res) => {
   try {
     const c = await own(req, res); if (!c) return;
     const f = readCampaign(req.body);
+    // Feature 66 slice 2: Google campaigns are linked only to Google Ads / YouTube campaigns.
+    if (f.platform !== c.platform && !LINKABLE_PLATFORMS.includes(f.platform) && await hasLinks(c.companyId, c._id)) throw new Bad('This campaign has linked Google campaigns: unlink them first (Google campaigns button), then change the platform.');
     const asked = f.monthlyBudget;
     let waits = false;
     if (asked !== c.monthlyBudget && !decides(req.user)) {
@@ -211,6 +264,7 @@ router.put('/:id', can('edit'), async (req, res) => {
       c.editHistory.push({ at: new Date(), byName: who(req.user), changes });
       if (c.editHistory.length > HISTORY_KEEP) c.editHistory.splice(0, c.editHistory.length - HISTORY_KEEP);
     }
+    if (req.body.agency !== undefined) c.agency = await agencyOf(c.companyId, req.body.agency, c.agency); // feature 62
     Object.assign(c, f, { name: await nameFor(c.companyId, f, c._id) });
     await c.save();
     clearCampaignCache(c.companyId);
@@ -225,6 +279,7 @@ router.delete('/:id', can('delete'), async (req, res) => {
   try {
     const c = await own(req, res); if (!c) return;
     if (await MarketingExpense.exists({ companyId: c.companyId, campaignId: c._id })) throw new Bad('This campaign has spend: give it an end date instead of deleting it.');
+    await clearLinksOf(c.companyId, c._id); // feature 66 slice 2
     const r = await Lead.updateMany({ companyId: c.companyId, campaignId: c._id }, { $unset: { campaignId: '', campaignBy: '', campaignAt: '' } });
     await c.deleteOne();
     clearCampaignCache(c.companyId);
@@ -249,6 +304,7 @@ router.post('/:id/spend', can('edit'), async (req, res) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ''))) throw new Bad('Give the date.');
       rows = [{ date: new Date(`${b.date}T12:00:00+05:30`), amount: Math.round(amount * 100) / 100 }];
     }
+    await refuseHandAdsCost(c.companyId, c._id, category, rows.map((r) => r.date)); // feature 66 slice 2: Google brings its ad cost
     const spreadGroup = rows.length > 1 ? String(new mongoose.Types.ObjectId()) : undefined;
     const saved = await MarketingExpense.insertMany(rows.map((r) => ({
       companyId: c.companyId, campaignId: c._id, category, amount: r.amount, date: r.date, addedBy: req.user._id,
@@ -268,7 +324,7 @@ router.get('/:id/spend', can('view'), async (req, res) => {
     const [rows, total, sum] = await Promise.all([
       MarketingExpense.find(q).sort({ date: -1 }).skip((page - 1) * 50).limit(50).populate('addedBy', 'fullName username').lean(),
       MarketingExpense.countDocuments(q),
-      MarketingExpense.aggregate([{ $match: q }, { $group: { _id: null, s: { $sum: '$amount' } } }]),
+      MarketingExpense.aggregate([{ $match: { ...q, ...COUNTED } }, { $group: { _id: null, s: { $sum: '$amount' } } }]), // feature 62 slice 2: approved spend only
     ]);
     res.json({ success: true, expenses: rows, total, amount: Math.round((sum[0]?.s || 0) * 100) / 100, page, pages: Math.ceil(total / 50) });
   } catch (err) { fail(res, err, 'spend list'); }

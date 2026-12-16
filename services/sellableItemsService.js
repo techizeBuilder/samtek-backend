@@ -80,7 +80,7 @@ export async function getSellableItems({ companyId, search }) {
 
   if (search) {
     const re = new RegExp(escapeRegex(search), 'i');
-    itemQuery.$or = [{ name: re }, { code: re }, { category: re }];
+    itemQuery.$or = [{ name: re }, { code: re }, { category: re }, { 'machineDetails.variant': re }]; // feature 68: + the variant
   }
 
   const items = await Item.find(itemQuery).sort({ category: 1, name: 1 }).lean();

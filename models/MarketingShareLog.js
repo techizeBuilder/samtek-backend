@@ -11,6 +11,7 @@ const MarketingShareLogSchema = new mongoose.Schema({
   customerPhone:  { type: String, default: '' },
   customerEmail:  { type: String, default: '' },
   company:        { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true },
+  lead:           { type: mongoose.Schema.Types.ObjectId, ref: 'Lead', default: null }, // feature 60 slice 3: sent from a lead
 }, { timestamps: true });
 
 MarketingShareLogSchema.index({ company: 1, action: 1 });

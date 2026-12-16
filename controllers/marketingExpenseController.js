@@ -1,7 +1,8 @@
 import mongoose from 'mongoose';
-import MarketingExpense, { MARKETING_EXPENSE_CATEGORIES } from '../models/MarketingExpense.js';
+import MarketingExpense, { MARKETING_EXPENSE_CATEGORIES, COUNTED } from '../models/MarketingExpense.js';
 import Campaign from '../models/Campaign.js';
 import { checkBudgetBell } from '../services/campaigns/alerts.js'; // feature 47 slice 4
+import { refuseHandAdsCost, AdsError } from '../services/ads/adsSpend.js'; // feature 66 slice 2
 
 const cid = (req) => req.user.companyId;
 
@@ -14,6 +15,13 @@ async function campaignFrom(req, raw) {
   const c = await Campaign.findOne({ _id: raw, companyId: cid(req) }).select('_id').lean();
   return c ? c._id : 'bad';
 }
+
+// Feature 62 slice 2: an agency's bill is changed and decided on the Agencies page only (its approval rules live there).
+const isBill = (e) => !!(e.agency || e.bill?.status);
+const BILL_HERE = 'This is an agency bill: change or delete it on the Agencies page.';
+// Feature 66 slice 2: an entry from Google Ads changes with Google (each pull); unlinking on Campaigns removes it.
+const ADS_HERE = 'From Google Ads: it changes with Google. Unlink the Google campaign on Campaigns to remove it.';
+const adsRefused = (res, e) => { if (e instanceof AdsError) { res.status(e.status).json({ success: false, message: e.message }); return true; } return false; };
 
 const canManage = (req, expense) => {
   const role = req.user.role;
@@ -41,11 +49,14 @@ export const createMarketingExpense = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Amount must be greater than 0' });
     }
 
+    const when = date ? new Date(date) : new Date();
+    try { await refuseHandAdsCost(cid(req), campaignId, category, [when]); } catch (e) { if (adsRefused(res, e)) return; throw e; } // feature 66 slice 2
+
     const expense = await MarketingExpense.create({
       companyId: cid(req),
       category,
       amount: amountNum,
-      date: date ? new Date(date) : new Date(),
+      date: when,
       notes: notes || '',
       addedBy: req.user._id,
       ...(campaignId ? { campaignId } : {}),
@@ -91,18 +102,21 @@ export const getMarketingExpenses = async (req, res) => {
       MarketingExpense.find(query)
         .populate('addedBy', 'fullName username')
         .populate('campaignId', 'name platform')
+        .populate('agency', 'name') // feature 62 slice 2
         .sort({ date: -1, createdAt: -1 })
         .skip(skip)
         .limit(limitNum)
         .lean(),
       MarketingExpense.countDocuments(query),
       MarketingExpense.aggregate([
-        { $match: query },
+        { $match: { ...query, ...COUNTED } }, // feature 62 slice 2: approved spend only
         { $group: { _id: null, total: { $sum: '$amount' } } },
       ]),
     ]);
+    const [waitingAgg] = await MarketingExpense.aggregate([{ $match: { ...query, 'bill.status': 'Waiting' } }, { $group: { _id: null, total: { $sum: '$amount' }, n: { $sum: 1 } } }]);
 
     res.json({
+      waiting: { total: waitingAgg?.total || 0, count: waitingAgg?.n || 0 }, // feature 62 slice 2
       success: true,
       data: expenses,
       pagination: {
@@ -134,12 +148,12 @@ export const getMarketingExpenseSummary = async (req, res) => {
 
     const [byCategory, byMonth, grandTotal] = await Promise.all([
       MarketingExpense.aggregate([
-        { $match: query },
+        { $match: { ...query, ...COUNTED } }, // feature 62 slice 2
         { $group: { _id: '$category', total: { $sum: '$amount' }, count: { $sum: 1 } } },
         { $sort: { total: -1 } },
       ]),
       MarketingExpense.aggregate([
-        { $match: { companyId: cid(req) } },
+        { $match: { companyId: cid(req), ...COUNTED } },
         {
           $group: {
             _id: { year: { $year: '$date' }, month: { $month: '$date' } },
@@ -151,7 +165,7 @@ export const getMarketingExpenseSummary = async (req, res) => {
         { $limit: 12 },
       ]),
       MarketingExpense.aggregate([
-        { $match: query },
+        { $match: { ...query, ...COUNTED } },
         { $group: { _id: null, total: { $sum: '$amount' } } },
       ]),
     ]);
@@ -176,6 +190,8 @@ export const updateMarketingExpense = async (req, res) => {
     const expense = await MarketingExpense.findOne({ _id: req.params.id, companyId: cid(req) });
     if (!expense) return res.status(404).json({ success: false, message: 'Expense not found' });
 
+    if (isBill(expense)) return res.status(400).json({ success: false, message: BILL_HERE });
+    if (expense.ads?.extId) return res.status(400).json({ success: false, message: ADS_HERE }); // feature 66 slice 2
     if (!canManage(req, expense)) {
       return res.status(403).json({ success: false, message: 'You can only edit your own expense entries' });
     }
@@ -197,6 +213,10 @@ export const updateMarketingExpense = async (req, res) => {
     const campaignId = await campaignFrom(req, req.body.campaignId);
     if (campaignId === 'bad') return res.status(400).json({ success: false, message: 'Not one of your company’s campaigns.' });
     if (campaignId !== undefined) expense.campaignId = campaignId || undefined;
+    // Feature 66 slice 2: a change of category, date or campaign may not put hand "Ads Cost" on a day Google covers.
+    if (expense.isModified('category') || expense.isModified('date') || expense.isModified('campaignId')) {
+      try { await refuseHandAdsCost(cid(req), expense.campaignId, expense.category, [expense.date]); } catch (e) { if (adsRefused(res, e)) return; throw e; }
+    }
 
     await expense.save();
     if (expense.campaignId) await checkBudgetBell(expense.campaignId, [expense.date]).catch(() => {}); // slice 4, after the save
@@ -214,6 +234,8 @@ export const deleteMarketingExpense = async (req, res) => {
     const expense = await MarketingExpense.findOne({ _id: req.params.id, companyId: cid(req) });
     if (!expense) return res.status(404).json({ success: false, message: 'Expense not found' });
 
+    if (isBill(expense)) return res.status(400).json({ success: false, message: BILL_HERE });
+    if (expense.ads?.extId) return res.status(400).json({ success: false, message: ADS_HERE }); // feature 66 slice 2
     if (!canManage(req, expense)) {
       return res.status(403).json({ success: false, message: 'You can only delete your own expense entries' });
     }

@@ -112,6 +112,26 @@ export const CAMPAIGNS_GRANTS = [
   { roles: ['Marketing Head'], module: 'marketing', actions: { view: true, add: true, edit: true, delete: true } },
 ];
 
+// Feature 62 slice 2 (15 Dec 2026, security row 16): the Marketing Expenses addresses now check the tick; Marketing
+// people who had no Expenses tick at all keep today's page (a tick someone turned off stays off).
+export const EXPENSES_GRANTS = [
+  { roles: ['Marketing Head'], module: 'marketing', actions: { view: true, add: true, edit: true, delete: true } },
+  { roles: ['Marketing Employee'], module: 'marketing', actions: { view: true, add: true, edit: true, delete: true } },
+];
+
+// Security row 16 (V1, 15 Dec 2026): the Event Flyer addresses now check the tick; Marketing people who had no Event Flyer
+// tick at all keep today's page (the defaults: both roles all four; a tick someone turned off stays off).
+export const EVENT_FLYER_GRANTS = [
+  { roles: ['Marketing Head'], module: 'marketing', actions: { view: true, add: true, edit: true, delete: true } },
+  { roles: ['Marketing Employee'], module: 'marketing', actions: { view: true, add: true, edit: true, delete: true } },
+];
+
+// Feature 62 (15 Dec 2026): the Agencies page: the Marketing Head all, a Marketing Employee View (decision A).
+export const AGENCIES_GRANTS = [
+  { roles: ['Marketing Head'], module: 'marketing', actions: { view: true, add: true, edit: true, delete: true } },
+  { roles: ['Marketing Employee'], module: 'marketing', actions: { view: true } },
+];
+
 // Feature 12's grant, kept here so the suite can call exactly what the server runs.
 export const ORDER_TRACKING_GRANTS = [
   { roles: ['Complaint Management Head'], module: 'complaints', actions: { view: true, add: true, edit: true, delete: true } },

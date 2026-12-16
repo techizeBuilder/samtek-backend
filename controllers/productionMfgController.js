@@ -1,3 +1,5 @@
+import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
+import { variantByCode } from '../services/productVariant.js'; // feature 68 slice 2
 import ProductionOrder, { PROCESS_STEPS, PROCESS_TYPE_MAP, buildStepsFromList, stepsForKind } from '../models/ProductionOrder.js';
 import { lostBetween, lostTotal } from '../utils/lostAtVendor.js';
 import ProductionTeam from '../models/ProductionTeam.js';
@@ -190,6 +192,7 @@ export async function ensureQCJobForOrder(order, sentBy, userId) {
     sentBy: sentBy || 'Production Dept',
     itemName: order.machineName,
     itemCode: order.machineCode,
+    itemVariant: order.machineVariant || await variantByCode(order.company, order.machineCode), // feature 68
     category: qcCategory,
     // A Sub Child Part batch less any pieces lost at a vendor (2026-10-27).
     quantity: Math.max(1, (order.orderQuantity || 1) - (order.orderKind === 'SubChildPart' ? lostTotal(order) : 0)),
@@ -933,14 +936,14 @@ export const getTeamOrderHistory = async (req, res) => {
     const limitNum = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const [out] = await ProductionOrder.aggregate([
       { $match: { company: new mongoose.Types.ObjectId(String(companyId)), $or: [{ 'processes.assignedTeam': team }, { 'extraUnits.processes.assignedTeam': team }] } },
-      { $project: { orderId: 1, machineName: 1, priority: 1, createdAt: 1, units: { $concatArrays: [[{ processes: '$processes' }], { $ifNull: ['$extraUnits', []] }] } } },
+      { $project: { orderId: 1, machineName: 1, machineVariant: 1, priority: 1, createdAt: 1, units: { $concatArrays: [[{ processes: '$processes' }], { $ifNull: ['$extraUnits', []] }] } } },
       { $unwind: { path: '$units', includeArrayIndex: 'unitIndex' } },
       { $unwind: { path: '$units.processes', includeArrayIndex: 'stepIndex' } },
       { $match: { 'units.processes.assignedTeam': team } },
       { $sort: { createdAt: -1, _id: -1, unitIndex: 1, stepIndex: 1 } },
       { $facet: {
         rows: [{ $skip: (pageNum - 1) * limitNum }, { $limit: limitNum }, { $project: {
-          _id: 0, order: '$_id', orderId: 1, machineName: 1, priority: 1, unit: { $add: ['$unitIndex', 1] },
+          _id: 0, order: '$_id', orderId: 1, machineName: 1, machineVariant: 1, priority: 1, unit: { $add: ['$unitIndex', 1] },
           step: '$units.processes.step', startDate: '$units.processes.startDate', endDate: '$units.processes.endDate', status: '$units.processes.status',
         } }],
         total: [{ $count: 'n' }],
@@ -1828,7 +1831,7 @@ export const addMaterialDemand = async (req, res) => {
         bomDimensions,
         fabricationCategory: fabWeight.fabricationCategory,
         computedWeightPerPieceKg: fabWeight.weightPerPieceKg,
-        unitPrice: Math.round(fabWeight.weightPerPieceKg * (sourceItem.weightUnitPrice || 0) * 100) / 100,
+        unitPrice: Math.round(fabWeight.weightPerPieceKg * (sizePricePerKg(sourceItem, dimensionVariantId) || 0) * 100) / 100, // feature 70
         dimensionVariantId,
         amountValue: Number(amountValue),
         amountUnit,

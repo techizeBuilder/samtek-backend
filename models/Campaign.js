@@ -29,6 +29,7 @@ const campaignSchema = new mongoose.Schema({
   // Feature 53 (12 Dec 2026): the accountable person (null = the creator, for campaigns made before), and every saved
   // change but the budget (which has budgetHistory), last 100. services/campaigns/editHistory.js
   owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  agency: { type: mongoose.Schema.Types.ObjectId, ref: 'MarketingAgency', default: null }, // feature 62: run by this agency
   editHistory: { type: [{ _id: false, at: Date, byName: String, changes: [String] }], default: [] },
   // Feature 47 slice 4 (decision B): a Marketing Head's budget waits for the Company Admin; monthlyBudget stays the
   // approved one meanwhile. History keeps every request and decision.
@@ -45,5 +46,6 @@ const campaignSchema = new mongoose.Schema({
 
 campaignSchema.index({ companyId: 1, name: 1 }, { unique: true });
 campaignSchema.index({ companyId: 1, startDate: 1 });
+campaignSchema.index({ companyId: 1, agency: 1 }); // feature 62: an agency's campaigns
 
 export default mongoose.model('Campaign', campaignSchema);

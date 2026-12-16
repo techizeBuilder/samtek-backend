@@ -4,6 +4,7 @@ const orderFormItemSchema = new mongoose.Schema({
   sNo: { type: Number },
   mcCode: { type: String, trim: true },
   itemName: { type: String, trim: true },
+  variant: { type: String, trim: true, default: '' }, // feature 68 slice 2: the product's variant (from the quotation line)
   specification: { type: String, trim: true },
   hsnCode: { type: String, trim: true },
   qty: { type: Number, default: 0, min: 0 },

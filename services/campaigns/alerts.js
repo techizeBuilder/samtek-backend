@@ -11,7 +11,7 @@
 // Settings: the Company Admin's lead rules card (campaignNoLeadDays 7, cplJumpPct 50, cplJumpMinLeads 5).
 import mongoose from 'mongoose';
 import Campaign from '../../models/Campaign.js';
-import MarketingExpense from '../../models/MarketingExpense.js';
+import MarketingExpense, { COUNTED } from '../../models/MarketingExpense.js';
 import User from '../../models/User.js';
 import notificationService from '../notificationService.js';
 import { indiaDate } from '../deviceSync/deviceProcess.js';
@@ -55,7 +55,7 @@ export async function checkBudgetBell(campaignId, dates = [], { now = new Date()
   const months = [...new Set(dates.map((d) => monthKey(d)))].filter((m) => m <= thisMonth && !(c.alerts?.budgetMonths || []).includes(m));
   for (const m of months) {
     const [s] = await MarketingExpense.aggregate([
-      { $match: { companyId: c.companyId, campaignId: c._id, date: { $gte: monthStart(m), $lt: monthStart(addMonth(m, 1)) } } },
+      { $match: { companyId: c.companyId, campaignId: c._id, date: { $gte: monthStart(m), $lt: monthStart(addMonth(m, 1)) }, ...COUNTED } }, // feature 62 slice 2
       { $group: { _id: null, s: { $sum: '$amount' } } },
     ]);
     const spent = s?.s || 0;
@@ -100,7 +100,7 @@ export async function runCampaignMorning(C, settings = {}, { now = new Date(), s
   const ids = toCheck.map((c) => c._id);
   const [spend, leads] = await Promise.all([
     MarketingExpense.aggregate([
-      { $match: { companyId: C, campaignId: { $in: ids }, date: { $gte: from, $lt: to } } },
+      { $match: { companyId: C, campaignId: { $in: ids }, date: { $gte: from, $lt: to }, ...COUNTED } }, // feature 62 slice 2
       { $group: { _id: { c: '$campaignId', m: { $dateToString: { format: '%Y-%m', date: '$date', timezone: TZ } } }, s: { $sum: '$amount' } } },
     ]),
     Lead.aggregate([

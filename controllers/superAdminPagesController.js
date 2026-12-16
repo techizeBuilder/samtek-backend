@@ -80,7 +80,7 @@ export const getOrderById = handle(async (req) => {
     .populate('customer', 'name contactPerson email mobile address city')
     .populate('salesPerson', 'username fullName email')
     .populate('companyId', 'name unitName city')
-    .populate('products.product', 'name code category price').lean() : null;
+    .populate('products.product', 'name code category price machineDetails.variant').lean() : null;
   if (!order) throw new SaError(404, 'Order not found.');
   return order;
 });

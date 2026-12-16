@@ -1,3 +1,4 @@
+import { variantByCode } from './productVariant.js'; // feature 68 slice 2
 import mongoose from 'mongoose';
 import Sale, { ITEM_READY_STATUSES } from '../models/Sale.js';
 import Order from '../models/Order.js';
@@ -332,6 +333,7 @@ export async function applyStoreDecisionToItem({ sale, order, saleItem, decision
         sourceDepartment: 'Store',
         sentBy: user.fullName || user.username || 'Store Dept',
         itemName: saleItem.productName,
+        itemVariant: await variantByCode(companyId, invItem?.code), // feature 68
         // itemCode as the inventory item's ObjectId string → QC reject can
         // restore the exact item's qty (existing lookup handles this format)
         itemCode: invItem?._id?.toString() || orderCode,
@@ -374,6 +376,7 @@ export async function applyStoreDecisionToItem({ sale, order, saleItem, decision
         orderCode,
         machineCode: invItem?.code || orderCode,
         machineName: saleItem.productName,
+        machineVariant: await variantByCode(companyId, invItem?.code), // feature 68
         priority: order?.priority === 'High' ? 'Urgent' : 'Normal',
         receivedDate: today(),
         deliveryDate: (await promisedDeliveryDate(order)) || today(),

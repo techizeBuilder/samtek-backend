@@ -21,6 +21,7 @@
 // the OLD model embedded copies of a shared part across machines; a Child
 // Part Master's subChildParts[] line is a reference to the single canonical
 // Sub Child Part Master record, so there's nothing to keep in sync.
+import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
 import { Item } from '../models/Inventory.js';
 import ChildPartBOM from '../models/ChildPartBOM.js';
 import { findCodeHolder, codeTakenMessage, nextSequentialCode, exactRe, duplicateKeyMessage } from '../services/itemCodeService.js';
@@ -532,7 +533,7 @@ export const addChildPartMasterMaterial = async (req, res) => {
       return res.status(400).json({ success: false, message: `An amount (in ${sourceItem.unit}) is required for this material.` });
     }
     const unitPrice = fabWeight
-      ? Math.round(fabWeight.weightPerPieceKg * (sourceItem.weightUnitPrice || 0) * 100) / 100
+      ? Math.round(fabWeight.weightPerPieceKg * (sizePricePerKg(sourceItem, dimensionVariantId) || 0) /* feature 70: the size's ₹/kg */ * 100) / 100
       : (sourceItem.purchaseCost || 0);
     const totalPrice = Math.round(unitPrice * Number(quantity) * 100) / 100;
 
@@ -541,6 +542,7 @@ export const addChildPartMasterMaterial = async (req, res) => {
       materialKind: /tool/i.test(sourceItem.itemType || '') ? 'tool' : 'raw',
       isSheetMetal: !!sourceItem.isSheetMetal,
       quantity: Number(quantity), unit, unitPrice, totalPrice,
+      pricePending: !!fabWeight && sizePricePerKg(sourceItem, dimensionVariantId) == null, // feature 70
       fabricationCategory: fabWeight?.fabricationCategory || '',
       bomDimensions,
       computedWeightPerPieceKg: fabWeight?.weightPerPieceKg ?? null,
@@ -628,9 +630,10 @@ export const updateChildPartMasterMaterial = async (req, res) => {
     mat.fabricationCategory = fabWeight?.fabricationCategory || '';
     mat.computedWeightPerPieceKg = fabWeight?.weightPerPieceKg ?? null;
     mat.unitPrice = fabWeight
-      ? Math.round(fabWeight.weightPerPieceKg * (sourceItem.weightUnitPrice || 0) * 100) / 100
+      ? Math.round(fabWeight.weightPerPieceKg * (sizePricePerKg(sourceItem, mat.dimensionVariantId) || 0) /* feature 70: the size's ₹/kg */ * 100) / 100
       : (sourceItem.purchaseCost || 0);
     mat.totalPrice = Math.round(mat.unitPrice * (mat.quantity || 0) * 100) / 100;
+    mat.pricePending = !!fabWeight && sizePricePerKg(sourceItem, mat.dimensionVariantId) == null; // feature 70
     mat.category = sourceItem.category || '';
     mat.subCategory = sourceItem.subCategory || '';
     mat.inventoryItemType = sourceItem.itemType || '';

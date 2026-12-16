@@ -10,7 +10,6 @@ import {
   getLeadQuotationHistory,
   getLeadQuotationHistoryItem,
   updateLead,
-  deleteLead,
   checkExistingLead,
   getRelatedLeads, // feature 51
   getAssignableUsers,
@@ -40,6 +39,7 @@ import {
 import { scheduleMeeting, getMeeting, getMeetings, completeMeeting } from '../controllers/meetingController.js';
 import { leadDocumentUpload } from '../middleware/leadDocumentUpload.js';
 import { checkPermission, checkAnyPermission } from '../middleware/permissions.js';
+import { leadMaterial, leadMaterialSend, leadMaterialAsk, materialProducts } from '../controllers/materialController.js'; // feature 60 slice 3
 
 const router = express.Router();
 
@@ -59,7 +59,8 @@ router.param('id', ownLeadParam);
 const leadsView = checkPermission('sales', 'leads', 'view');
 const leadsAdd = checkPermission('sales', 'leads', 'add');
 const leadsEdit = checkPermission('sales', 'leads', 'edit');
-const leadsDelete = checkPermission('sales', 'leads', 'delete');
+// Feature 64 (15 Dec 2026, security row 16): DELETE /:id removed — it erased a lead with no record, and no screen used it.
+// A lead is only ever marked Lost.
 
 // GET / (getLeads) and the payment-check update are also used by Accounts —
 // the Payment Verifications page (module 'accounts', feature 'sales', same
@@ -98,6 +99,11 @@ router.post('/sync-ivr',                 leadsAdd, syncIvrLeads);
 router.post('/click-to-call',            leadsEdit, clickToCall);
 
 // Lead-specific routes
+// Feature 60 slice 3 (15 Dec 2026): the lead's Material window (ownLeadParam: a salesperson only their own leads).
+router.get('/:id/material',               leadsView, leadMaterial);
+router.get('/:id/material/products',      leadsView, materialProducts);
+router.post('/:id/material/send',         leadsView, leadMaterialSend);
+router.post('/:id/material/ask',          leadsView, leadMaterialAsk);
 router.get('/:id/product-warranty',       leadsView, getLeadProductWarranty); // feature 43
 router.get('/:id/quotation',              leadsView, getLeadQuotation);
 router.get('/:id/quotation-history',      leadsView, getLeadQuotationHistory);
@@ -116,7 +122,6 @@ router.post('/:id/add-document',          leadsEdit, leadDocumentUpload.single('
 router.post('/:id/won',                   leadsEdit, markLeadAsWon);
 router.post('/:id/result',                leadsEdit, setLeadResultHandler); // feature 47
 router.put('/:id/campaign',               setLeadCampaign); // feature 47 slice 3: the heads (checked in the handler)
-router.delete('/:id',                     leadsDelete, deleteLead);
 router.get('/:id/call-logs',              leadsView, getCallLogs);
 router.get('/:id/related',                leadsView, getRelatedLeads); // feature 51
 

@@ -150,6 +150,8 @@ export async function sendBackFile(user, a, comment) {
 /** An approved file posted somewhere: where, when, the web address. */
 export async function addPost(user, a, { platform, url, date } = {}) {
   if (!isApproved(a)) refuse(400, 'Only an approved file can be marked as posted.');
+  // Slice 4 (decision E): a testimonial goes out only with its customer's agreement.
+  if (a.kind === 'Testimonial' && !a.consent) refuse(400, "The customer's agreement isn't recorded: link this testimonial to its happy customer first (Library → Happy customers).");
   if (!PLATFORMS.includes(platform)) refuse(400, 'Pick where it was posted.');
   let link = '';
   if (text(url, 500)) {

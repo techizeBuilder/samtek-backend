@@ -1265,7 +1265,7 @@ export const getSalesPlants = async (req, res) => {
       ];
     }
 
-    const itemSelect = 'code name category subCategory isDiscontinued mrp productKind machineDetails.forwardToNextPhase machineDetails.releaseStatus';
+    const itemSelect = 'code name category subCategory isDiscontinued mrp productKind machineDetails.forwardToNextPhase machineDetails.releaseStatus machineDetails.variant'; // feature 68: + the variant
     const plants = await RDPlant.find(query)
       .populate([
         { path: 'machines.item', select: itemSelect },
@@ -1479,7 +1479,7 @@ export const getSalesRecentOrders = async (req, res) => {
     const recentOrders = await Order.find(filter)
       .populate('customer', 'name contactPerson email mobile')
       .populate('salesPerson', 'fullName username')
-      .populate('products.product', 'name code category')
+      .populate('products.product', 'name code category machineDetails.variant')
       .sort({ createdAt: -1 })
       .limit(parseInt(limit))
       .lean();
@@ -1607,7 +1607,7 @@ export const getSalesOrders = async (req, res) => {
       Order.find(filter)
         .populate('customer', 'name contactPerson email mobile address city state')
         .populate('salesPerson', 'fullName username email role')
-        .populate('products.product', 'name code category salePrice brand')
+        .populate('products.product', 'name code category salePrice brand machineDetails.variant')
         .sort({ [sortField]: sortDirection })
         .skip(skip)
         .limit(limitNum)

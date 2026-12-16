@@ -167,5 +167,6 @@ ticketSchema.index({ status: 1, 'priority.level': 1 });
 ticketSchema.index({ status: 1, 'sla.isBreached': 1 });
 ticketSchema.index({ 'assignment.technicianId': 1, status: 1 });
 ticketSchema.index({ companyId: 1, createdAt: -1 }); // feature 59: complaints by machine
+ticketSchema.index({ companyId: 1, 'closure.closedAt': -1 }); // feature 60 slice 4: happy customers by date
 
 export default mongoose.model('ServiceTicket', ticketSchema);

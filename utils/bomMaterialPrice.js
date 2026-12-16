@@ -5,6 +5,7 @@
 // else is the item's purchase cost. Before this, the completion refresh
 // (recalculateChildPartCost) priced every line at purchaseCost — wrong for a
 // fabrication line.
+import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
 import { Item } from '../models/Inventory.js';
 import { resolveFabricationWeight } from '../services/fabricationDemandService.js';
 
@@ -13,7 +14,9 @@ const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 export function materialLineUnitPrice(line, rawItem) {
   if (!rawItem) return null;
   if (line.fabricationCategory && line.computedWeightPerPieceKg != null) {
-    return round2(Number(line.computedWeightPerPieceKg) * (Number(rawItem.weightUnitPrice) || 0));
+    // Feature 70: the line's own size's ₹/kg; none → null (price pending: the line keeps its price, flagged).
+    const perKg = sizePricePerKg(rawItem, line.dimensionVariantId);
+    return perKg == null ? null : round2(Number(line.computedWeightPerPieceKg) * perKg);
   }
   return Number(rawItem.purchaseCost) || 0;
 }
@@ -38,6 +41,9 @@ export async function refreshBomMaterialLines(bom, companyId) {
       }
     }
     const unitPrice = materialLineUnitPrice(m, raw);
+    // Feature 70: a fabrication line whose size has no ₹/kg is flagged "price pending" (its price is kept).
+    const pending = !!(raw?.fabricationRef && m.fabricationCategory) && unitPrice == null;
+    if (!!m.pricePending !== pending) { m.pricePending = pending; changed = true; }
     if (!(unitPrice > 0)) continue;
     const totalPrice = round2(unitPrice * (Number(m.quantity) || 0));
     if (m.unitPrice !== unitPrice || m.totalPrice !== totalPrice) {

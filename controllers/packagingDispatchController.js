@@ -1,3 +1,4 @@
+import { variantByCode } from '../services/productVariant.js'; // feature 68 slice 2
 import mongoose from 'mongoose';
 import PackagingJob from '../models/PackagingJob.js';
 import DispatchOrder from '../models/DispatchOrder.js';
@@ -361,6 +362,7 @@ export const getReadyForPackaging = async (req, res) => {
         salesOrderCode: salesOrderCode,
         machineCode: machineCodeVal,
         machineName: job.itemName || 'Store Item',
+        machineVariant: job.itemVariant || '', // feature 68
         quantity: qty,
         unitsTotal,
         unitsCreated,
@@ -640,6 +642,7 @@ export const createPackagingJob = async (req, res) => {
         orderId: resolvedOrderId,   // ← sales orderCode (e.g. "ORD-..."), resolved above
         machineCode,
         machineName,
+        machineVariant: await variantByCode(req.user.companyId, machineCode), // feature 68: by the code, never from the page
         serialNumber,
         unitIndex: existingCount + u + 1,
         quantity: jobQuantity,
@@ -964,6 +967,7 @@ export const createDispatchOrder = async (req, res) => {
         orderId,
         machineCode: (useOverrides && machineCode) || j.machineCode,
         machineName: (useOverrides && machineName) || j.machineName,
+        machineVariant: await variantByCode(req.user.companyId, (useOverrides && machineCode) || j.machineCode), // feature 68
         serialNumber: (useOverrides && serialNumber) || j.serialNumber,
         saleItemId: j.saleItemId || null,
         quantity: j.quantity || 1,

@@ -93,6 +93,7 @@ export const upsertOrderForm = async (req, res) => {
       sNo: idx + 1,
       mcCode: it.mcCode || '',
       itemName: it.itemName || '',
+      variant: String(it.variant || '').slice(0, 200), // feature 68 slice 2
       specification: it.specification || '',
       hsnCode: it.hsnCode || '',
       qty: Number(it.qty) || 0,

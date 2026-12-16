@@ -2709,7 +2709,7 @@ export const createDirectOrder = async (req, res) => {
     await order.populate([
       { path: 'customer', select: 'name email mobile' },
       { path: 'salesPerson', select: 'username fullName email' },
-      { path: 'products.product', select: 'name code category unit' }
+      { path: 'products.product', select: 'name code category unit machineDetails.variant' }
     ]);
 
     console.log('📦 Order created, now creating dispatch entries for products...');
@@ -3159,7 +3159,7 @@ export const getTodayOrderItems = async (req, res) => {
     })
       .populate({
         path: 'products.product',
-        select: 'name code category unit batch salePrice'
+        select: 'name code category unit batch salePrice machineDetails.variant'
       })
       .lean();
 

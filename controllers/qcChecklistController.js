@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { isBuiltMachine } from '../utils/machineSource.js'; // 16 Dec 2026
 import QCMasterChecklist, { QC_MODULES, QC_MODULE_STAGES } from '../models/QCMasterChecklist.js';
 import QCItemChecklist from '../models/QCItemChecklist.js';
 import { Item } from '../models/Inventory.js';
@@ -551,7 +552,7 @@ export const getProductQCParts = async (req, res) => {
     if (machineBOM) {
       return res.json({
         success: true,
-        data: { productSourceType: product.productSourceType || '', hasBOM: true, hasMachineBOM: true, childParts: [] },
+        data: { productSourceType: product.productSourceType || '', built: isBuiltMachine(product), hasBOM: true, hasMachineBOM: true, childParts: [] },
       });
     }
 
@@ -596,7 +597,7 @@ export const getProductQCParts = async (req, res) => {
 
     res.json({
       success: true,
-      data: { productSourceType: product.productSourceType || '', hasBOM: !!bom, childParts: data },
+      data: { productSourceType: product.productSourceType || '', built: isBuiltMachine(product), hasBOM: !!bom, childParts: data },
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

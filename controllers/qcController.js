@@ -1,3 +1,4 @@
+import { variantByCode } from '../services/productVariant.js'; // feature 68 slice 2
 import mongoose from 'mongoose';
 import QCJob from '../models/QCJob.js';
 import User from '../models/User.js';
@@ -630,6 +631,7 @@ export const createQCJob = async (req, res) => {
       qcJobId,
       source, sourceRefId, sourceDepartment, sentBy,
       itemName, itemCode, category,
+      itemVariant: await variantByCode(req.user.companyId, itemCode), // feature 68
       quantity: quantity || 1,
       unit: unit || 'pcs',
       receivedDate,

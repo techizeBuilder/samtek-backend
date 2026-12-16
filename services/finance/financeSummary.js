@@ -14,7 +14,7 @@ import Sale from '../../models/Sale.js';
 import Return from '../../models/Return.js';
 import Expense from '../../models/Expense.js';
 import OrderForm from '../../models/OrderForm.js';
-import MarketingExpense from '../../models/MarketingExpense.js';
+import MarketingExpense, { COUNTED as MARKETING_COUNTED } from '../../models/MarketingExpense.js';
 import PackagingDispatchExpense from '../../models/PackagingDispatchExpense.js';
 import PurchaseExpense from '../../models/PurchaseExpense.js';
 import HrExpense from '../../models/HrExpense.js';
@@ -31,7 +31,7 @@ import TenderExpense from '../../models/TenderExpense.js';
 // companyId alone — see deptExpenseQuery, mirrored from the kacchaQuery
 // pattern already used for the Kaccha revenue aggregate.
 export const DEPARTMENT_EXPENSE_MODELS = [
-  { key: 'marketing', label: 'Marketing Expenses', model: MarketingExpense },
+  { key: 'marketing', label: 'Marketing Expenses', model: MarketingExpense, match: MARKETING_COUNTED }, // feature 62 slice 2: an agency bill counts once approved
   { key: 'packagingDispatch', label: 'Packing & Dispatch Expenses', model: PackagingDispatchExpense },
   { key: 'purchase', label: 'Purchase Expenses', model: PurchaseExpense },
   { key: 'hr', label: 'HR Expenses', model: HrExpense },
@@ -87,8 +87,8 @@ export async function computeFinanceSummary({ query = {}, start, end }) {
   // `unit` field, so scope by companyId only — same pattern as kacchaQuery.
   const deptExpenseQuery = {};
   if (query.companyId) deptExpenseQuery.companyId = query.companyId;
-  const deptExpensePromises = DEPARTMENT_EXPENSE_MODELS.map(({ model }) => model.aggregate([
-    { $match: { ...deptExpenseQuery, date: dateQuery } },
+  const deptExpensePromises = DEPARTMENT_EXPENSE_MODELS.map(({ model, match }) => model.aggregate([
+    { $match: { ...deptExpenseQuery, date: dateQuery, ...(match || {}) } },
     { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
   ]));
 

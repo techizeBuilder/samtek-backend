@@ -13,6 +13,7 @@ const partLabelSchema = new mongoose.Schema({
   item: { type: mongoose.Schema.Types.ObjectId, ref: 'Item', required: true },
   itemCode: { type: String, default: '' },
   itemName: { type: String, default: '' },
+  itemVariant: { type: String, default: '' }, // feature 68 slice 2: the machine's variant beside its name (services/productVariant.js)
   productKind: { type: String, default: '' },               // SubChildPart / ChildPart / Machine
   labelNo: { type: String, default: '', trim: true },       // as typed from the sticker
   labelKey: { type: String, default: '' },                  // upper-cased, for duplicates / search
