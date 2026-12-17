@@ -173,7 +173,7 @@ export const getInvoiceDetail = async (req, res) => {
     const order = await Order.findById(invoiceId)
       .populate('customer')
       .populate('salesPerson', 'fullName username email phone')
-      .populate('products.product', 'name code price');
+      .populate('products.product', 'name code price machineDetails.variant');
 
     if (!order) {
       return res.status(404).json({

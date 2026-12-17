@@ -305,7 +305,7 @@ export const getSalesInvoices = async (req, res) => {
 
         const pendingOrders = await Order.find(pendingOrdersQuery)
             .populate('customer', 'name mobile email gstin address1 city state pin contactPerson')
-            .populate('products.product', 'name price brand unit')
+            .populate('products.product', 'name price brand unit machineDetails.variant')
             .sort({ orderDate: -1 });
 
         // This list is filtered to one invoiceType (`type` query param) at a
@@ -405,7 +405,7 @@ export const getPendingAccountOrders = async (req, res) => {
         const [orders, total, statsAgg] = await Promise.all([
             Order.find(query)
                 .populate('customer', 'name mobile email gstin address1 city state pin contactPerson customerCode')
-                .populate('products.product', 'name price brand unit')
+                .populate('products.product', 'name price brand unit machineDetails.variant')
                 .sort({ orderDate: -1 })
                 .skip(skip)
                 .limit(parseInt(limit))
@@ -1042,6 +1042,7 @@ export const getPackedOrders = async (req, res) => {
                     orderCode: order.orderCode,
                     packedDate: job.packingCompleteTime || job.updatedAt,
                     machineName: job.machineName,
+                    machineVariant: job.machineVariant || '', // feature 68
                     machineCode: job.machineCode,
                     serialNumber: job.serialNumber,
                     packedJobs: [],
@@ -1085,6 +1086,7 @@ export const getPackedOrders = async (req, res) => {
                 jobId: job._id,
                 jobCode: job.jobId,
                 machineName: job.machineName,
+                machineVariant: job.machineVariant || '', // feature 68
                 machineCode: job.machineCode,
                 serialNumber: job.serialNumber,
                 quantity: job.quantity || 1,

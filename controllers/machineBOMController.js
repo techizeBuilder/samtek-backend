@@ -24,8 +24,10 @@
 // Production/Store/QC/Delivery-Estimate integration, automatic Purchase/
 // Production-triggered recalculation, and cost cascading to consumers are
 // all explicitly deferred — see the plan's "Explicitly out of scope" section.
+import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
 import { Item } from '../models/Inventory.js';
 import MachineBOM from '../models/MachineBOM.js';
+import { isBuiltMachine } from '../utils/machineSource.js'; // 16 Dec 2026
 import { refreshAndComputeChildPart } from './childPartBOMController.js';
 import { buildFabricationBomDimensions, resolveFabricationWeight, discontinuedSizeError } from '../services/fabricationDemandService.js';
 import { activeCost } from '../services/makeBuyService.js';
@@ -203,11 +205,12 @@ export const createMachineBOM = async (req, res) => {
     if (!item) return res.status(404).json({ success: false, message: 'Machine not found' });
 
     if (item.productKind === 'Machine') {
-      const validSources = ['In House Manufacturing', 'Out Source Manufactured'];
-      if (!validSources.includes(item.productSourceType)) {
+      // 16 Dec 2026: the product's make choice / forward setting decides, not the exact Source Type text (each
+      // company names its own Source Types, e.g. "INHOUSE MANUFACTURING").
+      if (!isBuiltMachine(item)) {
         return res.status(400).json({
           success: false,
-          message: `BOM creation blocked. P-Source Type must be In House or Out Source. Current: ${item.productSourceType}`,
+          message: `BOM creation blocked: ${item.name} is bought (Purchasable, not forwarded to Design). To give it a BOM, choose Internal Manufacturing on Product Master.`,
         });
       }
     } else if (!item.internalManufacturing) {
@@ -389,7 +392,7 @@ export const addMachineBOMMaterial = async (req, res) => {
       return res.status(400).json({ success: false, message: `An amount (in ${sourceItem.unit}) is required for this material.` });
     }
     const unitPrice = fabWeight
-      ? Math.round(fabWeight.weightPerPieceKg * (sourceItem.weightUnitPrice || 0) * 100) / 100
+      ? Math.round(fabWeight.weightPerPieceKg * (sizePricePerKg(sourceItem, dimensionVariantId) || 0) /* feature 70: the size's ₹/kg */ * 100) / 100
       : (sourceItem.purchaseCost || 0);
     const totalPrice = Math.round(unitPrice * Number(quantity) * 100) / 100;
 
@@ -398,6 +401,7 @@ export const addMachineBOMMaterial = async (req, res) => {
       materialKind: /tool/i.test(sourceItem.itemType || '') ? 'tool' : 'raw',
       isSheetMetal: !!sourceItem.isSheetMetal,
       quantity: Number(quantity), unit, unitPrice, totalPrice,
+      pricePending: !!fabWeight && sizePricePerKg(sourceItem, dimensionVariantId) == null, // feature 70
       fabricationCategory: fabWeight?.fabricationCategory || '',
       bomDimensions,
       computedWeightPerPieceKg: fabWeight?.weightPerPieceKg ?? null,
@@ -485,9 +489,10 @@ export const updateMachineBOMMaterial = async (req, res) => {
     mat.fabricationCategory = fabWeight?.fabricationCategory || '';
     mat.computedWeightPerPieceKg = fabWeight?.weightPerPieceKg ?? null;
     mat.unitPrice = fabWeight
-      ? Math.round(fabWeight.weightPerPieceKg * (sourceItem.weightUnitPrice || 0) * 100) / 100
+      ? Math.round(fabWeight.weightPerPieceKg * (sizePricePerKg(sourceItem, mat.dimensionVariantId) || 0) /* feature 70: the size's ₹/kg */ * 100) / 100
       : (sourceItem.purchaseCost || 0);
     mat.totalPrice = Math.round(mat.unitPrice * (mat.quantity || 0) * 100) / 100;
+    mat.pricePending = !!fabWeight && sizePricePerKg(sourceItem, mat.dimensionVariantId) == null; // feature 70
     mat.category = sourceItem.category || '';
     mat.subCategory = sourceItem.subCategory || '';
     mat.inventoryItemType = sourceItem.itemType || '';

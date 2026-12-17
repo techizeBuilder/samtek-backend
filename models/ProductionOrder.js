@@ -429,6 +429,7 @@ const ProductionOrderSchema = new mongoose.Schema({
   subChildPartItem: { type: mongoose.Schema.Types.ObjectId, ref: 'Item', default: null },
   machineCode: { type: String, required: true, trim: true },
   machineName: { type: String, required: true, trim: true },
+  machineVariant: { type: String, default: '', trim: true }, // feature 68 slice 2: the machine's variant beside its name (services/productVariant.js)
   priority: { type: String, enum: ['Urgent', 'Normal'], default: 'Normal' },
   source: {
     type: String,

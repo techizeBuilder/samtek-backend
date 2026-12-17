@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 import { pickCampaign } from '../services/campaigns/match.js'; // feature 47 slice 3
+import { keyOf, cleanMobile, cleanEmail } from '../services/leads/buyerKey.js'; // feature 51
+import { applyLabel } from '../services/leads/warmth.js'; // feature 55
 
 const leadHistorySchema = new mongoose.Schema({
   action: {
@@ -54,6 +56,10 @@ const leadSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  // Feature 68 (16 Dec 2026): what the product picker picked, by id (decision B): the variant / plant meant, which the
+  // productRequired text (the labels joined) can't say. Rebuilt by services/leads/productPicks.js. Empty on leads made
+  // before, or by IVR / website / import.
+  productPicks: { type: [{ _id: false, kind: { type: String, enum: ['Product', 'Plant'] }, id: mongoose.Schema.Types.ObjectId, label: String }], default: undefined },
   describeRequirements: String,
   // Website inquiry-form extras (Feature: website webhook capture, not yet
   // surfaced on the Leads/Sales UI — stored now so they're available once
@@ -67,6 +73,11 @@ const leadSchema = new mongoose.Schema({
   // that brought it (scripts/importPhpLeads.mjs; the undo removes by it).
   legacyLeadId: { type: Number, default: null },
   importBatch: { type: String, default: null },
+  // Feature 65 (15 Dec 2026): the Excel / CSV import that made this lead (models/LeadImport.js; no undo).
+  leadImport: { type: mongoose.Schema.Types.ObjectId, ref: 'LeadImport', default: undefined },
+  // Feature 48 (10 Dec 2026): the run that gave an old-system lead to its old salesperson (scripts/assignOldLeads.mjs;
+  // its undo finds the leads by it).
+  assignRun: { type: String, default: null },
   googleAdsLeadId: { type: String, default: null }, // for dedup of Google Ads Lead Form leads
   facebookLeadId: { type: String, default: null }, // for dedup of Facebook/Meta Lead Ads leads
   source: {
@@ -119,6 +130,8 @@ const leadSchema = new mongoose.Schema({
   lostNote: { type: String, default: '' },
   resultAt: { type: Date, default: null },
   nurtureUntil: { type: Date, default: null },
+  nurtureReason: { type: String, default: '' }, // feature 54: from the company's Nurture list (or 'Other' + nurtureNote)
+  nurtureNote: { type: String, default: '' },
   resultBatch: { type: String, default: null }, // scripts/splitLeadResults.mjs (its undo finds these)
   assignedAt: { type: Date, default: null },
   firstContactAt: { type: Date, default: null },
@@ -143,6 +156,24 @@ const leadSchema = new mongoose.Schema({
   campaignBy: { type: String, enum: ['auto', 'hand'], default: undefined },
   campaignAt: { type: Date, default: undefined },
   adRef: { campaignId: String, campaignName: String, formId: String, adId: String },
+  // Feature 51 (12 Dec 2026): the buyer — the mobile's last 10 digits ('' = none / a placeholder), and, set once when
+  // the lead is made, how many earlier leads of the company the same buyer had and the latest of them.
+  // services/leads/buyerKey.js; scripts/backfillMobileKeys.mjs fills old leads (mobileKeyBatch = its undo).
+  mobileKey: { type: String, default: undefined }, // no default: an old lead without one is filled by its next save or the backfill
+  repeatOf: { type: new mongoose.Schema({ count: Number, leadId: { type: mongoose.Schema.Types.ObjectId, ref: 'Lead' }, leadCode: String }, { _id: false }), default: undefined },
+  mobileKeyBatch: { type: String, default: undefined }, // the backfill run that wrote mobileKey (its undo)
+  // Feature 52 (12 Dec 2026): IndiaMART's enquiry type (Direct enquiry / Buy-lead / Call (PNS) / Catalog view / WhatsApp
+  // enquiry); scripts/backfillEnquiryType.mjs fills old leads from their history notes (enquiryTypeBatch = its undo).
+  enquiryType: { type: String, default: undefined },
+  enquiryTypeBatch: { type: String, default: undefined },
+  repeatBatch: { type: String, default: undefined },    // the backfill run that wrote repeatOf (its undo)
+  // Feature 55 (14 Dec 2026): the first Hot / Warm / Cold given (with its date) and the latest one, kept when Won / Lost
+  // writes over the status. Set only by the save hook below (services/leads/warmth.js) and scripts/backfillFirstLabels.mjs
+  // (labelBatch = its undo).
+  firstLabel: { type: String, default: undefined },
+  firstLabelAt: { type: Date, default: undefined },
+  lastLabel: { type: String, default: undefined },
+  labelBatch: { type: String, default: undefined },
   
   // Buyer / Company Details
   companyName: {
@@ -265,16 +296,58 @@ leadSchema.index({ companyId: 1, result: 1, assignedTo: 1, nextFollowUpDate: 1 }
 leadSchema.index({ companyId: 1, result: 1, assignedAt: 1, firstContactAt: 1 });
 // Feature 47 slice 2 (9 Dec 2026): the period's leads (the Sales Funnel; also the Company Admin dashboard's new leads).
 leadSchema.index({ companyId: 1, createdAt: -1 });
+// 16 Dec 2026: the sources written on a company's leads (the Leads list's Source filter, one index walk).
+leadSchema.index({ companyId: 1, source: 1 });
 // Feature 47 slice 3 (9 Dec 2026): the leads of a campaign (slice 4: and its latest lead, for the "no leads" bell).
 leadSchema.index({ companyId: 1, campaignId: 1, createdAt: -1 });
+// Feature 51: one buyer's leads.
+leadSchema.index({ companyId: 1, mobileKey: 1, createdAt: 1 });
+// Feature 65: one import's leads.
+leadSchema.index({ companyId: 1, leadImport: 1 }, { sparse: true });
+// Feature 51: the buyer key and the cleaning (decision C: new leads and edits only), then the link to earlier leads.
+// Registered before the hook below, so auto-assign sees the clean mobile. A failure never stops the save.
+leadSchema.pre('save', async function buyerKeyAndRepeat() {
+  try {
+    if (this.isNew || this.isModified('mobile')) { this.mobile = cleanMobile(this.mobile); this.mobileKey = keyOf(this.mobile); }
+    else if (this.mobileKey === undefined) this.mobileKey = keyOf(this.mobile); // an old lead, saved before the backfill
+    if (this.isNew || this.isModified('email')) this.email = cleanEmail(this.email);
+    if (this.isNew && this.mobileKey && this.companyId) {
+      const q = { companyId: this.companyId, mobileKey: this.mobileKey, _id: { $ne: this._id } };
+      const [count, latest] = await Promise.all([
+        this.constructor.countDocuments(q),
+        this.constructor.findOne(q).sort({ createdAt: -1 }).select('_id leadCode').lean(),
+      ]);
+      if (count && latest) this.repeatOf = { count, leadId: latest._id, leadCode: latest.leadCode };
+    }
+  } catch (e) { console.error('[leads] buyer key failed:', e.message); }
+});
+// Feature 55: the first and latest Hot / Warm / Cold, whatever changed the status. A failure never stops the save.
+leadSchema.pre('save', function keepLabels() {
+  try { if (this.isNew || this.isModified('status')) applyLabel(this); }
+  catch (e) { console.error('[leads] label failed:', e.message); }
+});
 // A new lead starts Open (and, if someone has it, assigned now). insertMany skips this: such leads read as Open.
 // Feature 47 slice 3: a new lead also gets its campaign when exactly one fits (services/campaigns/match.js).
+// Feature 49: a new lead with no owner is auto-assigned when the company has it on (services/leads/autoAssign.js,
+// loaded lazily: it reads Lead through mongoose.model). A failure never stops the lead being saved.
 leadSchema.pre('save', async function setResultOnCreate() {
   if (this.isNew) {
     if (!this.result) this.result = this.status === 'Won' ? 'Won' : 'Open';
+    if (!this.assignedTo && this.companyId) {
+      try { const { autoAssign } = await import('../services/leads/autoAssign.js'); await autoAssign(this); }
+      catch (e) { console.error('[leads] auto-assign failed:', e.message); }
+    }
     if (this.assignedTo && !this.assignedAt) this.assignedAt = new Date();
     await pickCampaign(this);
   }
+});
+leadSchema.post('save', function autoAssignBells(doc) {
+  // Feature 65: an import's saves send no bell each; the import sends one per owner at the end (decision O).
+  if (doc.$locals?.quietBells) { delete doc.$locals.autoAssigned; delete doc.$locals.autoAssignNone; return; }
+  if (!doc.$locals?.autoAssigned && !doc.$locals?.autoAssignNone) return;
+  import('../services/leads/autoAssign.js').then(({ autoAssignBells: send }) => send(doc))
+    .catch((e) => console.error('[leads] auto-assign bell failed:', e.message))
+    .finally(() => { delete doc.$locals.autoAssigned; delete doc.$locals.autoAssignNone; });
 });
 
 export default mongoose.model('Lead', leadSchema);

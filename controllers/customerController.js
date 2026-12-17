@@ -749,7 +749,7 @@ export const getCustomerOrderFinancials = async (req, res) => {
 
     const orders = await Order.find({ customer: customerId, companyId })
       .select('orderCode createdAt leadId totalAmount products status')
-      .populate('products.product', 'name')
+      .populate('products.product', 'name machineDetails.variant')
       .sort({ createdAt: -1 })
       .lean();
 

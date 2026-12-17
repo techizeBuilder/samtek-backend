@@ -241,6 +241,7 @@ orderSchema.index({ priority: 1 });
 orderSchema.index({ orderFormCompleted: 1 });
 // Order Tracking (17 Nov 2026): a company's orders newest first, and its open / delivered lists.
 orderSchema.index({ companyId: 1, createdAt: -1 });
+orderSchema.index({ companyId: 1, leadId: 1 }); // feature 57: a lead's orders (the Money strip on the lead card)
 orderSchema.index({ companyId: 1, trackingDeliveredAt: 1, createdAt: -1 });
 
 // Update status history when status changes

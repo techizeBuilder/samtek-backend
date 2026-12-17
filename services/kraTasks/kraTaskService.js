@@ -6,6 +6,7 @@
 import mongoose from 'mongoose';
 import KraTask from '../../models/KraTask.js';
 import KraTaskSettings from '../../models/KraTaskSettings.js';
+import { reserveNumbers } from './kraNumbers.js'; // feature 63
 import User from '../../models/User.js';
 import notificationService from '../notificationService.js';
 import { kraOf, canEditKra } from '../kra/kraService.js';
@@ -42,10 +43,10 @@ const sameDept = (person, dept, depts) => !!dept && String(departmentOf(person, 
 const canGive = (user) => isTopAdmin(user) || isHead(user);
 
 // ── Settings (sizes) ──
-const DEFAULTS = { shortMaxHours: 4, mediumMaxDays: 5, hoursPerDay: 8, stepMaxDays: 2, graceShortMinutes: 30, graceMediumHours: 2, graceLongDays: 1 };
+const DEFAULTS = { shortMaxHours: 4, mediumMaxDays: 5, hoursPerDay: 8, stepMaxDays: 2, graceShortMinutes: 30, graceMediumHours: 2, graceLongDays: 1, escalateAfterDays: 3 }; // escalateAfterDays: feature 63
 export async function getSettings(companyId) {
   const s = await KraTaskSettings.findOne({ company: oid(companyId) }).lean();
-  return { ...DEFAULTS, ...(s ? { shortMaxHours: s.shortMaxHours, mediumMaxDays: s.mediumMaxDays, hoursPerDay: s.hoursPerDay, stepMaxDays: s.stepMaxDays, graceShortMinutes: s.graceShortMinutes ?? 30, graceMediumHours: s.graceMediumHours ?? 2, graceLongDays: s.graceLongDays ?? 1 } : {}), savedByName: s?.savedByName || '' };
+  return { ...DEFAULTS, ...(s ? { shortMaxHours: s.shortMaxHours, mediumMaxDays: s.mediumMaxDays, hoursPerDay: s.hoursPerDay, stepMaxDays: s.stepMaxDays, graceShortMinutes: s.graceShortMinutes ?? 30, graceMediumHours: s.graceMediumHours ?? 2, graceLongDays: s.graceLongDays ?? 1, escalateAfterDays: s.escalateAfterDays ?? 3 } : {}), savedByName: s?.savedByName || '' };
 }
 export async function saveSettings(user, body = {}) {
   if (!canEditKra(user)) throw new TaskError(403, "You can't change the task sizes.");
@@ -57,7 +58,7 @@ export async function saveSettings(user, body = {}) {
   const cur = await getSettings(user.companyId);
   const opt = (k, min, max) => (body[k] === undefined || body[k] === '' ? cur[k] : n(k, min, max));
   const doc = { shortMaxHours: n('shortMaxHours', 0.5, 24), mediumMaxDays: n('mediumMaxDays', 1, 60), hoursPerDay: n('hoursPerDay', 1, 24), stepMaxDays: n('stepMaxDays', 0.5, 10),
-    graceShortMinutes: opt('graceShortMinutes', 0, 480), graceMediumHours: opt('graceMediumHours', 0, 48), graceLongDays: opt('graceLongDays', 0, 7) };
+    graceShortMinutes: opt('graceShortMinutes', 0, 480), graceMediumHours: opt('graceMediumHours', 0, 48), graceLongDays: opt('graceLongDays', 0, 7), escalateAfterDays: opt('escalateAfterDays', 1, 30) }; // feature 63
   if (doc.shortMaxHours >= doc.mediumMaxDays * doc.hoursPerDay) throw new TaskError(400, 'Short must be less than medium.');
   await KraTaskSettings.findOneAndUpdate({ company: oid(user.companyId) }, { $set: { ...doc, savedByName: await whoIs(user) } }, { upsert: true });
   return getSettings(user.companyId);
@@ -203,6 +204,9 @@ export async function createTasks(user, body = {}, brief = null) {
       d.activity = [{ at: new Date(), byName, text: `Given as a shared task (${type === 'surprise' ? 'surprise work' : 'one-time'}, ${size}, ${effortHours} h) to ${members.map((m) => `${m.name} ${m.hours} h`).join(', ')}` }];
     });
   }
+  // Feature 63: the task numbers (a shared task: one for all its records).
+  const nums = await reserveNumbers(user.companyId, shared ? 1 : docs.length);
+  docs.forEach((d, i) => { d.number = shared ? nums[0] : nums[i]; });
   const saved = await KraTask.insertMany(docs);
   for (const t of saved) {
     const others = isShared(t) ? t.share.members.filter((m) => String(m.person) !== String(t.person)).map((m) => m.name) : [];
@@ -387,7 +391,11 @@ export async function listTasks(user, { scope = 'mine', tab = 'open', type = '',
     if (scope !== 'reports') base.person = oid(person);
     else base.person = { $in: base.person.$in.filter((p) => String(p) === String(person)) };
   }
-  if (String(search || '').trim()) { const re = new RegExp(esc(String(search).trim()), 'i'); base.$or = [{ title: re }, { personName: re }, { 'share.members.name': re }]; } // a shared row is found by any member
+  if (String(search || '').trim()) {
+    const re = new RegExp(esc(String(search).trim()), 'i');
+    const num = String(search).trim().match(/^(?:t-?)?0*(\d{1,9})$/i); // feature 63: "T-42", "t-0042", "42"
+    base.$or = [{ title: re }, { personName: re }, { 'share.members.name': re }, ...(num ? [{ number: Number(num[1]) }] : [])];
+  } // a shared row is found by any member
   // Routine items (slice 3) are many and daily: kept out of the other tabs unless picked by type.
   const typed = ['oneTime', 'surprise', 'routine'].includes(type) ? type : null;
   const ctx = await dayCtx(user.companyId);
@@ -550,7 +558,7 @@ export async function changeDue(user, id, body = {}) {
   if (reason.length < 5) throw new TaskError(400, 'Say why the due date moves (it is kept on the task).');
   if (t.steps.some((x) => !x.done && x.dueAt > to)) throw new TaskError(400, 'A step is due after the new date: move or edit the steps first.');
   const by = await whoIs(user);
-  await applyAll(t, { $set: { dueAt: to }, $push: { dueChanges: { from: t.dueAt, to, reason, byName: by, at: new Date() }, activity: logPush(by, `Due date moved: ${reason}`) } });
+  await applyAll(t, { $set: { dueAt: to, escalatedAt: null }, $push: { dueChanges: { from: t.dueAt, to, reason, byName: by, at: new Date() }, activity: logPush(by, `Due date moved: ${reason}`) } });
   await tellMembers(t, `Due date moved — ${t.title}`, `${by} moved "${t.title}" to ${fmt(to)}: ${reason}`);
   return reload(t, r);
 }

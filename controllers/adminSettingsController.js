@@ -696,6 +696,14 @@ export const getCompanyIntegrations = async (req, res) => {
   } catch (err) { intFail(res, err); }
 };
 
+// Feature 50 (12 Dec 2026): the Integration health card (the Company Admin, own company).
+export const getIntegrationHealth = async (req, res) => {
+  try {
+    const { healthView } = await import('../services/integrations/integrationHealth.js');
+    res.json({ success: true, ...(await healthView(req.user.companyId)) });
+  } catch (err) { intFail(res, err); }
+};
+
 export const saveCompanyIntegration = async (req, res) => {
   try {
     const integrations = await saveChannel(req.user.companyId, String(req.params.channel || ''), req.body);

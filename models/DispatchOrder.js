@@ -13,6 +13,7 @@ const DispatchOrderSchema = new mongoose.Schema({
   orderId: { type: String, required: true },
   machineCode: { type: String, required: true, trim: true },
   machineName: { type: String, required: true, trim: true },
+  machineVariant: { type: String, default: '', trim: true }, // feature 68 slice 2: the machine's variant beside its name (services/productVariant.js)
   serialNumber: { type: String, required: true },
   // Which specific Sale item (Sale.items._id) this dispatch line covers, and
   // how many units it carries (non-machine items dispatch as one line with
@@ -127,5 +128,6 @@ DispatchOrderSchema.index({ company: 1, dispatchId: 1 }, { unique: true, sparse:
 DispatchOrderSchema.index({ company: 1, packagingJobId: 1 }, { unique: true });
 // Order Tracking checks the dispatch lines of particular orders (17 Nov 2026).
 DispatchOrderSchema.index({ company: 1, orderId: 1 });
+DispatchOrderSchema.index({ company: 1, 'feedback.collectedAt': -1 }); // feature 60 slice 4: happy customers by date
 
 export default mongoose.model('DispatchOrder', DispatchOrderSchema);

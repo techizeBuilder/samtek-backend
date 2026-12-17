@@ -36,6 +36,7 @@ import {
 } from '../controllers/salesSummaryController.js';
 
 import { companySaleParam } from '../middleware/salesOwnRecords.js'; // security S5
+import { salesMaterial, salesMaterialSend, materialProducts } from '../controllers/materialController.js'; // feature 60 slice 3
 const salesRouter = express.Router();
 
 // Security S2 (30 Nov 2026): the no-login /debug and /debug-customers routes are removed: debug-customers listed
@@ -165,6 +166,10 @@ salesRouter.post('/create-damage', salesDamagesAdd, createSalespersonDamage);
 salesRouter.put('/update-damage/:id', salesDamagesEdit, updateSalespersonDamage);
 salesRouter.delete('/delete-damage/:id', salesDamagesDelete, deleteSalespersonDamage);
 salesRouter.get('/items', salesOrdersView, getSalespersonItems);
+// Feature 60 slice 3 (15 Dec 2026): the Marketing Content page's Material window (no lead), the permission of its product search.
+salesRouter.get('/material', salesOrdersView, salesMaterial);
+salesRouter.get('/material/products', salesOrdersView, materialProducts);
+salesRouter.post('/material/send', salesOrdersView, salesMaterialSend);
 salesRouter.get('/plants', salesOrdersView, getSalesPlants);
 salesRouter.post('/create-item', salesOrdersAdd, itemUpload.fields([{ name: 'image', maxCount: 1 }, { name: 'brochure', maxCount: 1 }]), createSalespersonItem);
 // Security S5 (30 Nov 2026): a sale's invoice only within the caller's company.

@@ -1,3 +1,4 @@
+import { productLabel } from './productLabel.js'; // feature 68 slice 2
 /**
  * Helper function to convert number to words (Indian numbering system)
  */
@@ -301,7 +302,8 @@ export const generateStandardizedInvoicePDF = async (res, invoiceData) => {
     const discPct  = parseFloat(item.discountPct || item.discount || 0);
     const hsn      = item.hsn || '';
     const unit     = item.unit || 'nos';
-    const name     = item.productName || item.name || '';
+    // Feature 68 slice 2: a product's variant on the invoice line, in one line (the rows have a fixed height).
+    const name     = productLabel({ name: item.productName || item.name || '', variant: item.variant || item.machineVariant || item.machineDetails?.variant || item.product?.machineDetails?.variant || '' });
     const mrp      = parseFloat(item.mrp || rate);
 
     const lessDisc = parseFloat(((rate * qty) - (rate * qty * (1 - discPct / 100))).toFixed(2));
@@ -449,3 +451,4 @@ export const generateStandardizedInvoicePDF = async (res, invoiceData) => {
 
   doc.end();
 };
+

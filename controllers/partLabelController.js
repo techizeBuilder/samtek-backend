@@ -27,7 +27,7 @@ export const listPartLabelGroups = async (req, res) => {
       PartLabel.aggregate([
         { $match: match },
         { $group: {
-          _id: '$item', itemCode: { $first: '$itemCode' }, itemName: { $first: '$itemName' }, productKind: { $first: '$productKind' },
+          _id: '$item', itemCode: { $first: '$itemCode' }, itemName: { $first: '$itemName' }, itemVariant: { $max: '$itemVariant' } /* feature 68 */, productKind: { $first: '$productKind' },
           count: { $sum: 1 }, inStock: { $sum: { $cond: [{ $eq: ['$place.kind', 'Stock'] }, 1, 0] } },
           orders: { $addToSet: '$builtIn.orderNo' }, oldest: { $min: '$createdAt' }, newest: { $max: '$updatedAt' },
         } },

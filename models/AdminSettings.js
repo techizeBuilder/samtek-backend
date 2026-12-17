@@ -67,6 +67,36 @@ const adminSettingsSchema = new mongoose.Schema({
     campaignNoLeadDays: { type: Number, default: 7 },
     cplJumpPct: { type: Number, default: 50 },
     cplJumpMinLeads: { type: Number, default: 5 },
+    // Feature 58 (14 Dec 2026): the monthly low lead quality bell (services/campaigns/qualityBell.js).
+    qualityFloorPct: { type: Number, default: 15 },
+    qualityDropPct: { type: Number, default: 25 },
+    qualityMinLeads: { type: Number, default: 20 },
+    // Feature 50 (12 Dec 2026): the lead connections' bells (services/integrations/integrationHealth.js).
+    integrationFailRuns: { type: Number, default: 2 },
+    integrationQuietHours: { type: Number, default: 48 },
+    integrationQuietMinLeads: { type: Number, default: 5 },
+    // Feature 54: the Nurture reasons (undefined = the defaults) and the lost-reason groups (undefined = the defaults).
+    nurtureReasons: { type: [String], default: undefined },
+    lostGroups: { type: [{ _id: false, reason: String, group: String }], default: undefined },
+  },
+
+  // Feature 58: the last month ('YYYY-MM') the low lead quality bell checked.
+  qualityBellMonth: { type: String, default: undefined },
+  qualityBellLines: { type: [String], default: undefined }, // feature 59: what it found, for the Marketing Dashboard
+
+  // Feature 60 slice 2: the library's types that also need the Company Admin's approval (undefined = Brochure, Spec sheet).
+  marketingApproval: { adminKinds: { type: [String], default: undefined } },
+
+  // Feature 49 (10 Dec 2026): auto-assign new leads, set by the Sales Head / Company Admin.
+  // services/leads/autoAssign.js; docs/client-features-2026-12/49-auto-assign-leads-logic.md
+  //   mode: off | equal (one row 'all') | source (a row per door) | product (a row per product group); + row 'else'
+  //   rows[].to: 'team' (the ticked people, in turn) or 'crunchers' (Sales Employees with designation Cruncher)
+  //   turns: { rowKey: the user who got that row's last lead } (the turn goes on from there)
+  leadAutoAssign: {
+    mode: { type: String, enum: ['off', 'equal', 'source', 'product'], default: 'off' },
+    rows: { type: [{ _id: false, key: String, to: { type: String, enum: ['team', 'crunchers'], default: 'team' }, team: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }] }], default: undefined },
+    turns: { type: mongoose.Schema.Types.Mixed, default: undefined },
+    history: { type: [{ _id: false, at: Date, by: mongoose.Schema.Types.ObjectId, byName: String, from: String, to: String }], default: undefined },
   },
 
   leadRejectReasons: [{

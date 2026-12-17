@@ -7,6 +7,8 @@ import RDToolProcess from '../models/RDToolProcess.js';
 import RDQualityParam from '../models/RDQualityParam.js';
 import RDDocument from '../models/RDDocument.js';
 import RDMasterOption from '../models/RDMasterOption.js';
+// 15 Dec 2026 (client): a power requirement's phase; anything else is saved as none.
+const phaseOf = (v) => (['Single phase', 'Three phase'].includes(v) ? v : '');
 import RDCustomFieldTemplate from '../models/RDCustomFieldTemplate.js';
 import RDPlant from '../models/RDPlant.js';
 import ProductionOrder from '../models/ProductionOrder.js';
@@ -200,7 +202,7 @@ const toMachineItemFields = (body) => {
   if (body.powerRequirements !== undefined) {
     md.powerRequirements = Array.isArray(body.powerRequirements)
       ? body.powerRequirements.map(pr => ({
-          powerSource: pr.powerSource || '',
+          powerSource: pr.powerSource || '', phase: phaseOf(pr.phase),
           hp: pr.hp !== undefined && pr.hp !== '' ? Number(pr.hp) : null,
           kwh: pr.kwh !== undefined && pr.kwh !== '' ? Number(pr.kwh) : null,
           rpm: pr.rpm !== undefined && pr.rpm !== '' ? Number(pr.rpm) : null,
@@ -341,6 +343,7 @@ export const getMachines = async (req, res) => {
         { code: { $regex: search, $options: 'i' } },
         { name: { $regex: search, $options: 'i' } },
         { category: { $regex: search, $options: 'i' } },
+        { 'machineDetails.variant': { $regex: search, $options: 'i' } }, // feature 68: + the variant
       ];
     }
 
@@ -622,7 +625,7 @@ export const createMachine = async (req, res) => {
         productionRate: productionRate || '',
         powerRequirements: Array.isArray(powerRequirements)
           ? powerRequirements.map(pr => ({
-              powerSource: pr.powerSource || '',
+              powerSource: pr.powerSource || '', phase: phaseOf(pr.phase),
               hp: pr.hp !== undefined && pr.hp !== '' ? Number(pr.hp) : null,
               kwh: pr.kwh !== undefined && pr.kwh !== '' ? Number(pr.kwh) : null,
               rpm: pr.rpm !== undefined && pr.rpm !== '' ? Number(pr.rpm) : null,
@@ -830,7 +833,7 @@ export const addDropdownOption = async (req, res) => {
 
     const newOption = await RDMasterOption.create({
       field,
-      value: value.trim(),
+      value: value.replace(/\s+/g, ' ').trim(), // feature 68 (G): runs of spaces become one
       parentValue: parent ? parent.value : (parentValue ? parentValue.trim() : null),
       parentId: parent ? parent._id : null,
       company: req.user.companyId
@@ -956,7 +959,7 @@ export const updateDropdownOption = async (req, res) => {
     if (!value || !value.trim()) {
       return res.status(400).json({ success: false, message: 'Option value cannot be empty.' });
     }
-    const newValue = value.trim();
+    const newValue = value.replace(/\s+/g, ' ').trim(); // feature 68 (G): runs of spaces become one
 
     const option = await RDMasterOption.findOne({ _id: req.params.id, company: req.user.companyId });
     if (!option) return res.status(404).json({ success: false, message: 'Option not found' });
@@ -1196,7 +1199,7 @@ export const deleteCustomFieldTemplate = async (req, res) => {
 // plant just groups existing Product Master machines / Motor Master motors by
 // id + quantity. Used later to build sales quotations off a plant's list.
 const PLANT_POPULATE = [
-  { path: 'machines.item', select: 'code name category subCategory isDiscontinued mrp' },
+  { path: 'machines.item', select: 'code name category subCategory isDiscontinued mrp machineDetails.variant' }, // feature 68: + the variant
   { path: 'motors.item', select: 'code name category subCategory isDiscontinued mrp' },
 ];
 
@@ -1250,11 +1253,26 @@ export const getPlants = async (req, res) => {
   }
 };
 
+// Feature 68 (decision F, 16 Dec 2026): the same plant twice. A plant is its Category, Sub Category, Name and Production
+// (the four choices on the form), case and spaces ignored. An active plant only, as for products (findProductByIdentity).
+const loosely = (v) => new RegExp(`^\\s*${escapeRe(String(v ?? '').replace(/\s+/g, ' ').trim()).replace(/ /g, '\\s+')}\\s*$`, 'i');
+const findSamePlant = (companyId, p, excludeId = null) => RDPlant.findOne({
+  company: companyId, isDiscontinued: { $ne: true },
+  category: loosely(p.category), subCategory: loosely(p.subCategory), name: loosely(p.name),
+  ...(String(p.productionRate ?? '').trim() ? { productionRate: loosely(p.productionRate) } : { productionRate: { $in: ['', null] } }),
+  ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+}).select('name productionRate').lean();
+const plantExistsMessage = (p) => `This plant already exists: "${p.name}"${p.productionRate ? `, ${p.productionRate}` : ''} (same Category, Sub Category, Name and Production). Edit that one instead.`;
+
 export const createPlant = async (req, res) => {
   try {
     const { category, subCategory, name, productionRate, machines, motors, isDiscontinued } = req.body;
     if (!category || !subCategory || !name) {
       return res.status(400).json({ success: false, message: 'Category, Sub Category and Plant Name are required.' });
+    }
+    if (!isDiscontinued) { // feature 68
+      const same = await findSamePlant(req.user.companyId, { category, subCategory, name, productionRate });
+      if (same) return res.status(400).json({ success: false, message: plantExistsMessage(same) });
     }
     const plant = await RDPlant.create({
       category, subCategory, name,
@@ -1287,6 +1305,15 @@ export const updatePlant = async (req, res) => {
     if (motors !== undefined) update.motors = cleanPlantRefList(motors);
     if (isDiscontinued !== undefined) update.isDiscontinued = !!isDiscontinued;
 
+    // Feature 68: the plant as it will be may not be another active plant.
+    const cur = await RDPlant.findOne({ _id: req.params.id, company: req.user.companyId }).select('category subCategory name productionRate isDiscontinued').lean();
+    if (!cur) return res.status(404).json({ success: false, message: 'Plant not found' });
+    const next = { ...cur, ...update };
+    if (!next.isDiscontinued) {
+      const same = await findSamePlant(req.user.companyId, next, cur._id);
+      if (same) return res.status(400).json({ success: false, message: plantExistsMessage(same) });
+    }
+
     const plant = await RDPlant.findOneAndUpdate(
       { _id: req.params.id, company: req.user.companyId },
       { $set: update },
@@ -1301,6 +1328,12 @@ export const updatePlant = async (req, res) => {
 
 export const setPlantStatus = async (req, res) => {
   try {
+    // Feature 68: bringing a plant back may not make a second active one.
+    if (!req.body.isDiscontinued) {
+      const cur = await RDPlant.findOne({ _id: req.params.id, company: req.user.companyId }).select('category subCategory name productionRate').lean();
+      const same = cur && await findSamePlant(req.user.companyId, cur, cur._id);
+      if (same) return res.status(400).json({ success: false, message: plantExistsMessage(same) });
+    }
     const plant = await RDPlant.findOneAndUpdate(
       { _id: req.params.id, company: req.user.companyId },
       { $set: { isDiscontinued: !!req.body.isDiscontinued } },

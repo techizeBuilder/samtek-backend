@@ -28,6 +28,10 @@ const KraTaskSchema = new mongoose.Schema({
   assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, // null = made by the system (a routine item)
   assignedByName: { type: String, default: '' },
   batchId: { type: mongoose.Schema.Types.ObjectId, default: null },
+  // Feature 63 (15 Dec 2026): T-0042 (given tasks only; a shared task's records share it), and when management was told
+  // that it stays overdue (services/kraTasks/kraEscalation.js). A new due date clears escalatedAt.
+  number: { type: Number, default: null },
+  escalatedAt: { type: Date, default: null },
   // Feature 36 (30 Nov 2026): a shared task = one record per member linked by share.id. The shared parts
   // (status, steps, submissions, reviews, due date, blocker, comments, history) are written to every
   // member's record together; each keeps its own KRA item, department, hours share and daily updates.
@@ -89,6 +93,7 @@ KraTaskSchema.index({ company: 1, assignedBy: 1, status: 1, dueAt: 1 });
 KraTaskSchema.index({ company: 1, 'department._id': 1, status: 1, dueAt: 1 });
 KraTaskSchema.index({ company: 1, status: 1, dueAt: 1 });
 KraTaskSchema.index({ company: 1, createdAt: -1 });
+KraTaskSchema.index({ company: 1, number: 1 }); // feature 63: the search by number
 KraTaskSchema.index({ company: 1, person: 1, acceptedAt: 1 }); // slice 4: tasks accepted in a period
 KraTaskSchema.index({ company: 1, person: 1, 'routine.dutyId': 1, 'routine.day': 1 }, { unique: true, partialFilterExpression: { type: 'routine' } });
 KraTaskSchema.index({ company: 1, type: 1, 'routine.day': 1, status: 1 });

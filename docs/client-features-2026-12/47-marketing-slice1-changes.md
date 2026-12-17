@@ -47,3 +47,20 @@
 - New suite `f47-leads` **52/52**: the worked response times, every rule, Lost / Nurture / Reopen, tabs and counts, the editable-field list, another company, meetings as contact, all the bells (each once), the team panel and settings, and the old-lead script's dry run, run and undo.
 - Regression green: estimate 22, warranty 39, ordertrack 70, sec-sales-fixes 55, sec-s9 35, settingsmove 47, cadash2 23, headapprove 34, phpimport 32 (three of its checks updated: won leads are no longer "active").
 - Screens compile. **Not yet tried in a browser.**
+
+
+## The old leads on production (9 Dec 2026)
+- **Run right after the deploy, with the client's yes.** Batch **`split-20261209095431`** on SAMTEK MACHINERY: **Lost 12,652, Won 5, Open 916** (all 13,573 leads; none left without a result; every lost one has its reason; the old status kept).
+- **Backup before:** `D:csdb-backupsprod-f47-split-after-deploy-2026-12-09leads.ejson`.
+- **Undo:** `node scripts/splitLeadResults.mjs --undo split-20261209095431 --company 6ad1afb2fdfd5bf04bc5a982 --db prod --yes`.
+
+## Changed during the browser test (9 Dec 2026)
+- **Assigning a lead no longer needs a follow-up date** (the user): the Sales Head hands out old leads whose dates have passed without picking a date for the salesperson. A missing / past date still shows as "No date" / "Overdue" in the team panel and the 9:32 bell, and the salesperson's stage or follow-up change asks for it. `services/leads/leadDiscipline.js` (`applyLeadChange`); suite `f47-leads` 54/54 (2 checks added).
+- **Qualification "Other" with a typed value** (the user, browser test step 7): picking Other in industry, machine material, automation, decision maker, project readiness or plant opens a box; the typed value is saved (and shows as its own row in the Sales Funnel). A saved value not on the list opens as Other + the value. Not for unit (the funnel converts the 4 units), purchase timeline, budget decided. `components/leads/leadDiscipline.jsx` (`QualificationDialog`).
+- **Marking Lost clears the next follow-up date** (browser test step 10): the design said a lost lead has no open follow-up, but the date stayed on the card. `services/leads/leadDiscipline.js` (`setLeadResult`). The card also shows an "Other" explanation ("Lost: Other · …").
+- **Searching covers every tab** (browser test step 12): while a search is typed, no tab is selected and a line says "Searching all leads (every tab)" with Clear search; the request goes without a tab (before, on Lost / Won / Nurture … it searched only that tab, on the open tabs everything). Clicking a tab clears the search. `pages/sales/Leads.jsx`.
+- **The Sales Dashboard card "Disqualified" is now "Lost"** (browser test): its click opened a tab that no longer existed; it now opens Lost and shows the server's lost count. An old link `?tab=Disqualified` opens Lost. `pages/SalesDashboard.jsx`, `pages/sales/Leads.jsx`.
+
+## 14 Dec: who may move a lead (browser test, the user)
+- Only the Sales Head, Manager, Company Admin, Super Admin or a Cruncher gives a lead to someone, in the Edit window and on the server (`updateLead`: 403 for others). Moving it from one person to another in Edit asks for the reason, like the lead card.
+- Edit no longer gives a lead without an owner to the person who edits it.

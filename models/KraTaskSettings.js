@@ -12,6 +12,8 @@ const KraTaskSettingsSchema = new mongoose.Schema({
   graceShortMinutes: { type: Number, default: 30 },
   graceMediumHours: { type: Number, default: 2 },
   graceLongDays: { type: Number, default: 1 },
+  // Feature 63: a given task overdue this many working days is told to management (the department head, the Company Admin).
+  escalateAfterDays: { type: Number, default: 3 },
   savedByName: { type: String, default: '' },
 }, { timestamps: true });
 

@@ -1,3 +1,4 @@
+import { stockValueExpr } from '../utils/stockValue.js'; // feature 70: fabrication stock valued per size
 import Order from '../models/Order.js';
 import ProductionOrder from '../models/ProductionOrder.js';
 import QCJob from '../models/QCJob.js';
@@ -708,7 +709,7 @@ export const getInventoryReport = async (req, res) => {
       Item.aggregate([
         { $match: baseFilter },
         { $addFields: { effectiveQty: effectiveQtyExpr, source: sourceExpr } },
-        { $group: { _id: '$source', count: { $sum: 1 }, totalQty: { $sum: '$effectiveQty' }, totalValue: { $sum: { $multiply: ['$effectiveQty', '$stdCost'] } } } }
+        { $group: { _id: '$source', count: { $sum: 1 }, totalQty: { $sum: '$effectiveQty' }, totalValue: { $sum: stockValueExpr('$effectiveQty') } } }
       ]),
 
       Item.aggregate([
@@ -750,9 +751,9 @@ export const getInventoryReport = async (req, res) => {
       // stdCost, which ranks a ₹5000 item with 1 unit above a ₹10 item
       // with 10,000 units, backwards for an inventory valuation list.
       Item.aggregate([
-        { $match: { ...baseFilter, stdCost: { $gt: 0 } } },
+        { $match: { $and: [baseFilter, { $or: [{ stdCost: { $gt: 0 } }, { fabricationRef: { $ne: null } }] }] } }, // feature 70: + fabrication (priced per size)
         { $addFields: { effectiveQty: effectiveQtyExpr, source: sourceExpr } },
-        { $addFields: { value: { $multiply: ['$effectiveQty', '$stdCost'] } } },
+        { $addFields: { value: stockValueExpr('$effectiveQty') } },
         { $sort: { value: -1 } },
         { $limit: 10 },
         { $project: { name: 1, code: 1, source: 1, effectiveQty: 1, stdCost: 1, value: 1 } }
@@ -766,7 +767,7 @@ export const getInventoryReport = async (req, res) => {
         { $match: baseFilter },
         { $addFields: { effectiveQty: effectiveQtyExpr } },
         { $match: { effectiveQty: { $gt: 0 } } },
-        { $group: { _id: null, total: { $sum: { $multiply: ['$effectiveQty', '$stdCost'] } } } }
+        { $group: { _id: null, total: { $sum: stockValueExpr('$effectiveQty') } } }
       ]),
 
       // How many items with real stock have never had a cost set at all —

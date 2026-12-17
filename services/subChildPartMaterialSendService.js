@@ -11,6 +11,7 @@
 //   - captureFinalLeftover — an older whole-sheet send's leftover, measured
 //     at the receive (a `holder` = { company, rawMaterial }: a job-work order
 //     or a ProductionOrder hand-off)
+import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from './fabricationPrice.js'; // feature 70
 import { dimensionSignature } from './fabricationDemandService.js';
 import { calculateFabricationWeight } from '../utils/fabricationWeightCalc.js';
 import { getCategoryByKey } from '../utils/fabricationCategories.js';
@@ -41,6 +42,7 @@ export function pushOrMergeLeftover(sourceItem, sourceVariant, leftoverValues, p
     category: sourceVariant.category, values: leftoverValues, designation: sourceVariant.designation || '',
     densityValue: sourceVariant.densityValue, densityUnit: sourceVariant.densityUnit,
     weightPerMeterKg, weightPerPieceKg, subStock: Number(pieceCount), isLeftover: true,
+    ...inheritedPrice(sourceVariant), // feature 70
   });
   return leftoverValues;
 }

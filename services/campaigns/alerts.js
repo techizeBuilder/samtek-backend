@@ -11,7 +11,7 @@
 // Settings: the Company Admin's lead rules card (campaignNoLeadDays 7, cplJumpPct 50, cplJumpMinLeads 5).
 import mongoose from 'mongoose';
 import Campaign from '../../models/Campaign.js';
-import MarketingExpense from '../../models/MarketingExpense.js';
+import MarketingExpense, { COUNTED } from '../../models/MarketingExpense.js';
 import User from '../../models/User.js';
 import notificationService from '../notificationService.js';
 import { indiaDate } from '../deviceSync/deviceProcess.js';
@@ -30,6 +30,12 @@ const activeIds = async (C, role) => (await User.find({ companyId: { $in: [C, St
 /** The Marketing Heads (the Company Admins when there is none). */
 export async function marketingHeads(C) { const h = await activeIds(C, 'Marketing Head'); return h.length ? h : activeIds(C, 'Company Admin'); }
 export const companyAdmins = (C) => activeIds(C, 'Company Admin');
+/** Feature 53: the campaign's owner (else its creator) when still active, as a list (empty otherwise). */
+export async function ownerIds(c) {
+  const o = c?.owner || c?.createdBy;
+  if (!o) return [];
+  return (await User.exists({ _id: o, isActive: { $ne: false } })) ? [String(o)] : [];
+}
 
 /** One bell per person (deduped). out collects them (the tests read it); send=false only collects. */
 export function bellTo(people, C, title, message, { send = true, out = [], data = {} } = {}) {
@@ -43,13 +49,13 @@ export function bellTo(people, C, title, message, { send = true, out = [], data 
 
 /** After spend is saved: for each month of the given dates (up to this month), the budget bell if it is now used up. */
 export async function checkBudgetBell(campaignId, dates = [], { now = new Date(), send = true, out = [] } = {}) {
-  const c = await Campaign.findById(campaignId).select('companyId name monthlyBudget alerts').lean();
+  const c = await Campaign.findById(campaignId).select('companyId name monthlyBudget alerts owner createdBy').lean();
   if (!c || !(c.monthlyBudget > 0)) return out;
   const thisMonth = monthKey(now);
   const months = [...new Set(dates.map((d) => monthKey(d)))].filter((m) => m <= thisMonth && !(c.alerts?.budgetMonths || []).includes(m));
   for (const m of months) {
     const [s] = await MarketingExpense.aggregate([
-      { $match: { companyId: c.companyId, campaignId: c._id, date: { $gte: monthStart(m), $lt: monthStart(addMonth(m, 1)) } } },
+      { $match: { companyId: c.companyId, campaignId: c._id, date: { $gte: monthStart(m), $lt: monthStart(addMonth(m, 1)) }, ...COUNTED } }, // feature 62 slice 2
       { $group: { _id: null, s: { $sum: '$amount' } } },
     ]);
     const spent = s?.s || 0;
@@ -57,7 +63,7 @@ export async function checkBudgetBell(campaignId, dates = [], { now = new Date()
     // Claim the month first, so two saves at once can't both ring.
     const claimed = await Campaign.updateOne({ _id: c._id, 'alerts.budgetMonths': { $ne: m } }, { $addToSet: { 'alerts.budgetMonths': m } });
     if (!claimed.modifiedCount) continue;
-    const people = [...await marketingHeads(c.companyId), ...await companyAdmins(c.companyId)];
+    const people = [...await marketingHeads(c.companyId), ...await companyAdmins(c.companyId), ...await ownerIds(c)]; // feature 53: + the owner
     bellTo(people, c.companyId, 'Campaign budget used up',
       `${c.name} has used ${Math.round((spent / c.monthlyBudget) * 100)}% of its ${inr(c.monthlyBudget)} ${monthName(m)} budget (${inr(spent)} spent).`,
       { send, out, data: { campaignId: String(c._id), month: m } });
@@ -69,7 +75,7 @@ export async function checkBudgetBell(campaignId, dates = [], { now = new Date()
 export async function runCampaignMorning(C, settings = {}, { now = new Date(), send = true, out = [] } = {}) {
   const Lead = mongoose.model('Lead');
   const N = settings.campaignNoLeadDays || 7, pct = settings.cplJumpPct || 50, minLeads = settings.cplJumpMinLeads || 5;
-  const campaigns = await Campaign.find({ companyId: C }).select('name startDate endDate paused alerts').lean();
+  const campaigns = await Campaign.find({ companyId: C }).select('name startDate endDate paused alerts owner createdBy').lean();
   if (!campaigns.length) return out;
 
   // ── No leads lately ──
@@ -83,7 +89,7 @@ export async function runCampaignMorning(C, settings = {}, { now = new Date(), s
     if (c.alerts?.noLeadsFor && new Date(c.alerts.noLeadsFor).getTime() === last.getTime()) continue;
     await Campaign.updateOne({ _id: c._id }, { $set: { 'alerts.noLeadsFor': last } });
     const days = Math.floor((now.getTime() - last.getTime()) / DAY);
-    bellTo(heads, C, 'Campaign with no new leads', `${c.name} has brought no new lead for ${days} days${latest ? ` (the last on ${indiaDate(latest.createdAt)})` : ''}.`, { send, out, data: { campaignId: String(c._id) } });
+    bellTo([...heads, ...await ownerIds(c)], C, 'Campaign with no new leads', /* feature 53: + the owner */ `${c.name} has brought no new lead for ${days} days${latest ? ` (the last on ${indiaDate(latest.createdAt)})` : ''}.`, { send, out, data: { campaignId: String(c._id) } });
   }
 
   // ── CPL jumped (once a month, last month against the 3 before) ──
@@ -94,7 +100,7 @@ export async function runCampaignMorning(C, settings = {}, { now = new Date(), s
   const ids = toCheck.map((c) => c._id);
   const [spend, leads] = await Promise.all([
     MarketingExpense.aggregate([
-      { $match: { companyId: C, campaignId: { $in: ids }, date: { $gte: from, $lt: to } } },
+      { $match: { companyId: C, campaignId: { $in: ids }, date: { $gte: from, $lt: to }, ...COUNTED } }, // feature 62 slice 2
       { $group: { _id: { c: '$campaignId', m: { $dateToString: { format: '%Y-%m', date: '$date', timezone: TZ } } }, s: { $sum: '$amount' } } },
     ]),
     Lead.aggregate([
@@ -106,16 +112,16 @@ export async function runCampaignMorning(C, settings = {}, { now = new Date(), s
   const cpl = (c, m) => { const s = S.get(`${c}|${m}`) || 0, n = L.get(`${c}|${m}`) || 0; return s > 0 && n > 0 ? s / n : null; };
   const admins = await companyAdmins(C);
   for (const c of toCheck) {
-    await Campaign.updateOne({ _id: c._id }, { $set: { 'alerts.cplMonth': last } });
+    await Campaign.updateOne({ _id: c._id }, { $set: { 'alerts.cplMonth': last, 'alerts.cplJump': null } }); // cplJump: feature 59
     const id = String(c._id);
     const now1 = cpl(id, last), n1 = L.get(`${id}|${last}`) || 0;
     const before = [1, 2, 3].map((i) => cpl(id, addMonth(last, -i))).filter((x) => x != null);
     if (now1 == null || n1 < minLeads || !before.length) continue;
     const avg = before.reduce((a, b) => a + b, 0) / before.length;
     if (now1 < avg * (1 + pct / 100)) continue;
-    bellTo([...heads, ...admins], C, 'Campaign cost per lead jumped',
-      `${c.name}: ${monthName(last)} cost per lead ${inr(now1)}, ${Math.round((now1 / avg - 1) * 100)}% above the ${inr(avg)} average of the ${before.length} month${before.length === 1 ? '' : 's'} before (${n1} leads).`,
-      { send, out, data: { campaignId: id, month: last } });
+    const text = `${c.name}: ${monthName(last)} cost per lead ${inr(now1)}, ${Math.round((now1 / avg - 1) * 100)}% above the ${inr(avg)} average of the ${before.length} month${before.length === 1 ? '' : 's'} before (${n1} leads).`;
+    await Campaign.updateOne({ _id: c._id }, { $set: { 'alerts.cplJump': { month: last, text } } }); // feature 59: the Marketing Dashboard shows it
+    bellTo([...heads, ...admins, ...await ownerIds(c)], C, 'Campaign cost per lead jumped', /* feature 53: + the owner */ text, { send, out, data: { campaignId: id, month: last } });
   }
   return out;
 }

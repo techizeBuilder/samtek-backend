@@ -94,4 +94,9 @@ export function median(list) {
   return Math.round(a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2);
 }
 /** a ÷ b as a percentage with one decimal; null when b is 0. */
-export const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
+// Under 1% it keeps two decimals (3 of 9,185 = 0.03%, not "0%": browser test 9 Dec); otherwise one.
+export const pct = (a, b) => {
+  if (!b) return null;
+  const p = (a / b) * 100;
+  return p > 0 && p < 1 ? Math.round(p * 100) / 100 : Math.round(p * 10) / 10;
+};

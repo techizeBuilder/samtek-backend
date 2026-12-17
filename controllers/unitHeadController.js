@@ -99,7 +99,7 @@ export const getUnitHeadOrders = async (req, res) => {
       })
       .populate({
         path: 'products.product',
-        select: 'name code category subCategory price specifications'
+        select: 'name code category subCategory price specifications machineDetails.variant'
       })
       .sort(sort)
       .skip(skip)
@@ -184,7 +184,7 @@ export const getUnitHeadOrderById = async (req, res) => {
       })
       .populate({
         path: 'products.product',
-        select: 'name code category subCategory price specifications'
+        select: 'name code category subCategory price specifications machineDetails.variant'
       });
 
     if (!order) {
@@ -470,7 +470,7 @@ export const getUnitHeadSalesPersonOrders = async (req, res) => {
 
     const orders = await Order.find(query)
       .populate('customer', 'name email phone address')
-      .populate('products.product', 'name code price')
+      .populate('products.product', 'name code price machineDetails.variant')
       .sort({ orderDate: -1 })
       .skip(skip)
       .limit(parseInt(limit));
@@ -718,7 +718,7 @@ export const getUnitHeadDashboard = async (req, res) => {
       ]
     }).populate('customer', 'name email phone')
       .populate('salesPerson', 'username email')
-      .populate('products.product', 'name code')
+      .populate('products.product', 'name code machineDetails.variant')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -1187,7 +1187,7 @@ export const createUnitHeadOrder = async (req, res) => {
     // Populate the order for response
     const populatedOrder = await Order.findById(order._id)
       .populate('customer', 'name email mobile address city state')
-      .populate('products.product', 'name salePrice category subCategory image')
+      .populate('products.product', 'name salePrice category subCategory image machineDetails.variant')
       .populate('salesPerson', 'username fullName');
 
     res.status(201).json({
@@ -1303,7 +1303,7 @@ export const updateUnitHeadOrder = async (req, res) => {
     // Populate the updated order
     const updatedOrder = await Order.findById(id)
       .populate('customer', 'name email mobile address city state')
-      .populate('products.product', 'name salePrice category subCategory image')
+      .populate('products.product', 'name salePrice category subCategory image machineDetails.variant')
       .populate('salesPerson', 'username fullName');
 
     res.json({

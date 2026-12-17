@@ -9,7 +9,10 @@ import User from '../../models/User.js';
 import { disciplineContext } from '../leads/leadDiscipline.js';
 import { funnelRange } from './ranges.js';
 import { periodMatch } from './funnel.js';
-import { last10, mobileVariants, sourceKey, pct, NOT_GIVEN, NOT_ASSIGNED } from './clean.js';
+import { mobileVariants, sourceKey, pct, NOT_GIVEN, NOT_ASSIGNED } from './clean.js';
+// Feature 51: the buyer key (last 10 digits, but never the 0000000000 placeholder, which made every lead without a
+// mobile look like one repeated number).
+import { keyOf as last10 } from '../leads/buyerKey.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 
@@ -22,10 +25,11 @@ export async function duplicateReport(companyId, { period = 'month', from, to, f
 
   const numbers = [...new Set(leads.map((l) => last10(l.mobile)).filter(Boolean))];
   const older = numbers.length
-    ? await Lead.find({ companyId: cid, createdAt: { $lt: range.start }, mobile: { $in: numbers.flatMap(mobileVariants) } }).select('mobile').lean()
+    // Feature 51: by the buyer key (every spelling), or an old spelling of a lead not yet given a key.
+    ? await Lead.find({ companyId: cid, createdAt: { $lt: range.start }, $or: [{ mobileKey: { $in: numbers } }, { mobile: { $in: numbers.flatMap(mobileVariants) } }] }).select('mobile mobileKey').lean()
     : [];
   const olderCount = new Map();
-  for (const o of older) { const k = last10(o.mobile); if (k) olderCount.set(k, (olderCount.get(k) || 0) + 1); }
+  for (const o of older) { const k = o.mobileKey || last10(o.mobile); if (k) olderCount.set(k, (olderCount.get(k) || 0) + 1); }
 
   const seen = new Map(); // number → leads of this period so far
   const bySource = new Map();

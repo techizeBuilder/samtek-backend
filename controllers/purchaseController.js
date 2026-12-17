@@ -12,6 +12,7 @@ import { purchaseOrderPdfFor } from '../services/purchaseOrderPdf.js';
 import { DEPARTMENTS, reportMissingMailbox } from '../config/mailAccounts.js';
 import { USER_ROLES } from '../shared/schema.js';
 import { applyPricingToItem, cascadeRecalculateToConsumers } from '../services/itemPricingService.js';
+import { setSizePrice } from '../services/fabricationPrice.js'; // feature 70
 import { buyDaysInfo, jobWorkTimeRows, setJobWorkDays, setUsualDaysToBuy, PurchaseDaysError } from '../services/purchaseDaysService.js';
 import notificationService from '../services/notificationService.js';
 import { getOrCreateSettings } from './purchaseSettingsController.js';
@@ -1214,8 +1215,9 @@ export const getPurchaseInventoryItems = async (req, res) => {
       delete filter.$or;
     }
 
-    // Stock value: cost × qty; a fabrication item: price per kg × Σ size stock × kg per piece.
-    const kgOf = { $reduce: { input: { $ifNull: ['$dimensionVariants', []] }, initialValue: 0, in: { $add: ['$$value', { $multiply: [{ $ifNull: ['$$this.subStock', 0] }, { $ifNull: ['$$this.weightPerPieceKg', 0] }] }] } } };
+    // Stock value: cost × qty; a fabrication item (feature 70): Σ over its sizes of stock × kg per piece × that size's ₹/kg
+    // (a size with no price — pending — counts 0).
+    const fabValueOf = { $reduce: { input: { $ifNull: ['$dimensionVariants', []] }, initialValue: 0, in: { $add: ['$$value', { $multiply: [{ $ifNull: ['$$this.subStock', 0] }, { $ifNull: ['$$this.weightPerPieceKg', 0] }, { $ifNull: ['$$this.weightUnitPrice', 0] }] }] } } };
     const [items, [totals = { total: 0, stockValue: 0 }] = []] = await Promise.all([
       Item.find(filter)
         .select('_id name code category subCategory unit qty purchaseCost weightUnitPrice fabricationRef dimensionVariants mrp salePrice profitPercent discountPercent productKind updatedAt pricePending purchaseCostKind purchaseCostAt leadTime')
@@ -1225,7 +1227,7 @@ export const getPurchaseInventoryItems = async (req, res) => {
         .lean(),
       Item.aggregate([
         { $match: filter },
-        { $group: { _id: null, total: { $sum: 1 }, stockValue: { $sum: { $cond: [{ $ifNull: ['$fabricationRef', false] }, { $multiply: [{ $ifNull: ['$weightUnitPrice', 0] }, kgOf] }, { $multiply: [{ $ifNull: ['$purchaseCost', 0] }, { $ifNull: ['$qty', 0] }] }] } } } },
+        { $group: { _id: null, total: { $sum: 1 }, stockValue: { $sum: { $cond: [{ $ifNull: ['$fabricationRef', false] }, fabValueOf, { $multiply: [{ $ifNull: ['$purchaseCost', 0] }, { $ifNull: ['$qty', 0] }] }] } } } },
       ]),
     ]);
     const buyDays = await buyDaysInfo(req.user.companyId, items);
@@ -1342,6 +1344,30 @@ export const updatePurchaseItemCost = async (req, res) => {
 // resolvePurchaseItemCost/applyPricingToItem already covers once a real
 // PurchaseInvoice exists; this is what Accounts sets on a first purchase,
 // mirroring updatePurchaseItemCost above field-for-field.
+// Feature 70 (16 Dec 2026): one SIZE's ₹/kg, by hand (Purchase → Inventory). docs/client-features-2026-12/70-*.md
+// PUT /purchases/inventory/:id/sizes/:variantId/weight-unit-price { weightUnitPrice }. Same people as the item's ₹/kg.
+export const updateSizeWeightUnitPrice = async (req, res) => {
+  try {
+    const { id, variantId } = req.params;
+    const price = Number(req.body?.weightUnitPrice);
+    if (!(price > 0) || price > 1e7) return res.status(400).json({ success: false, message: 'Enter a price per kg above 0.' });
+    const scope = companyScopeFilter(req);
+    if (!scope) return res.status(404).json({ success: false, message: 'Item not found' });
+    const item = await Item.findOne({ _id: id, purchase: true, fabricationRef: { $ne: null }, ...scope });
+    if (!item) return res.status(404).json({ success: false, message: 'Fabrication item not found' });
+    if (!setSizePrice(item, variantId, price, { source: 'Manual', by: req.user?.fullName || req.user?.username || '' })) {
+      return res.status(404).json({ success: false, message: 'That size is not on this item.' });
+    }
+    await item.save();
+    await cascadeRecalculateToConsumers(item); // the parts and machines made from it
+    const v = item.dimensionVariants.find((x) => String(x._id) === String(variantId));
+    res.json({ success: true, message: 'Price per kg saved for this size', size: { _id: v._id, weightUnitPrice: v.weightUnitPrice, priceSource: v.priceSource, priceAt: v.priceAt, priceByName: v.priceByName } });
+  } catch (error) {
+    console.error('❌ Update size price error:', error);
+    res.status(500).json({ success: false, message: 'Failed to save the price per kg' });
+  }
+};
+
 export const updateWeightUnitPrice = async (req, res) => {
   try {
     const { id } = req.params;

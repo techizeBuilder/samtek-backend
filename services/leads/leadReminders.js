@@ -12,6 +12,7 @@ import { calendarFor, todayIndia, onLeave, dayStart } from '../kraTasks/kraCalen
 import { indiaDate } from '../deviceSync/deviceProcess.js';
 import { disciplineContext, resultFilter, officeMinutes, minutesText } from './leadDiscipline.js';
 import { runCampaignMorning } from '../campaigns/alerts.js'; // feature 47 slice 4
+import { runQualityBell } from '../campaigns/qualityBell.js'; // feature 58
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const LOOK_BACK = 60;
@@ -90,6 +91,8 @@ export async function runLeadMorning({ companyId = null, now = new Date(), send 
     if (parts.length) for (const h of heads) if (!away.has(h)) bell(send, bells, h, C, 'Sales follow-ups today', parts.join(' '), { link: '/sales/leads' });
     // Feature 47 slice 4: the campaign bells (no leads lately, CPL jumped), on the same working days.
     await runCampaignMorning(C, settings, { now, send, out: bells }).catch((e) => console.error('[campaigns] morning bells failed:', e.message));
+    // Feature 58: low lead quality, once a month (the first working day from the 8th, for the month before).
+    await runQualityBell(C, settings, { now, salesHeads: heads, send, out: bells }).catch((e) => console.error('[campaigns] quality bell failed:', e.message));
   }
   return { bells };
 }

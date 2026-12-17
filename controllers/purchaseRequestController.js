@@ -1,3 +1,5 @@
+import { variantByCode } from '../services/productVariant.js'; // feature 68 slice 2
+import { pickMasterItem, MasterItemError } from '../services/purchase/masterItem.js'; // feature 68 slice 2 (E)
 import { readVendorInvoice } from '../middleware/receiveUpload.js';
 import { logLineReceived } from '../services/purchaseAuditService.js';
 import PurchaseRequest from '../models/PurchaseRequest.js';
@@ -147,11 +149,14 @@ async function createPurchaseQCJob(request, req, quantityOverride = null, ctx = 
     try {
       // The PO line's own item link first (2026-10-15) — the name is only a fallback.
       if (ctx.line?.item) inventoryItem = await Item.findById(ctx.line.item);
+      // Feature 68 slice 2: the request's own item next; the name only when exactly one item has it (never a same-name guess).
+      if (!inventoryItem && /^[0-9a-fA-F]{24}$/.test(String(request.itemId || ''))) inventoryItem = await Item.findById(request.itemId);
       if (!inventoryItem) {
-        inventoryItem = await Item.findOne({
+        const named = await Item.find({
           name: { $regex: new RegExp(`^${request.productName.trim()}$`, 'i') },
           companyId: request.companyId
-        });
+        }).limit(2);
+        inventoryItem = named.length === 1 ? named[0] : null;
       }
       if (inventoryItem && inventoryItem.category) {
         qcCategory = inventoryItem.category;
@@ -200,6 +205,7 @@ async function createPurchaseQCJob(request, req, quantityOverride = null, ctx = 
       // The item's own code (2026-10-30) — the request number was used when
       // the request had no itemId, and then nothing found the item by it.
       itemCode: inventoryItem?.code || request.itemId || request.requestId,
+      itemVariant: String(inventoryItem?.machineDetails?.variant || ''), // feature 68
       category: qcCategory,
       // Converted base-unit qty when the order was placed in a purchase unit
       // (e.g. 20 kg received ÷ 1 kg/pc = 20 pcs) — QC approval adds this qty to inventory
@@ -271,10 +277,12 @@ async function receivedItem(request, companyId, line = null) {
   }
   const masterItemId = await resolveMasterItemId(request, companyId);
   if (masterItemId) return Item.findById(masterItemId);
-  return Item.findOne({
+  // Feature 68 slice 2: the name only when exactly one item has it (never a same-name guess).
+  const named = await Item.find({
     name: { $regex: new RegExp(`^${(request.productName || '').trim()}$`, 'i') },
     store: String(companyId),
-  });
+  }).limit(2);
+  return named.length === 1 ? named[0] : null;
 }
 
 // "We pick up" POs (2026-10-26): Store receives only a line that's on a
@@ -412,7 +420,7 @@ async function applyReceiveSideEffects(request, req, { skipPricingRecalc = false
         // lookup (which this receive's own inventoryItem.save() above
         // happened to make work by coincidence, but shouldn't be relied
         // on) in favor of the value this request already knows for sure.
-        await recalculateItemPricing(pricingItem, { knownConversionFactor: request.conversionFactor, fromPoLine });
+        await recalculateItemPricing(pricingItem, { knownConversionFactor: request.conversionFactor, fromPoLine, receivedSizes: (request.receivedFabricationLines?.length ? request.receivedFabricationLines : request.fabricationDimensionLines || []).map(l => l.values) }); // feature 70
         console.log(`💰 [Purchase Receipt] Pricing re-resolved with unit conversion for "${pricingItem.code}"`);
       }
     } catch (pricingErr) {
@@ -475,7 +483,7 @@ async function applyFabricationReceiveSideEffects(request, masterItem, req, { qu
       // receive's own conversionFactor (the weighted-average kg/piece set
       // just above) is already known for certain, no need to make
       // resolvePurchaseItemCost go rediscover it from invoice notes text.
-      await recalculateItemPricing(masterItem, { knownConversionFactor: request.conversionFactor, fromPoLine: await poLineFor(request) });
+      await recalculateItemPricing(masterItem, { knownConversionFactor: request.conversionFactor, fromPoLine: await poLineFor(request), receivedSizes: (request.receivedFabricationLines?.length ? request.receivedFabricationLines : request.fabricationDimensionLines || []).map(l => l.values) }); // feature 70
     } catch (pricingErr) {
       console.error('❌ Error recalculating fabrication item pricing on receipt:', pricingErr);
     }
@@ -774,7 +782,7 @@ export const createBulkPurchaseRequests = async (req, res) => {
         searchCriteria.push({ _id: item.itemId });
       }
 
-      const masterItem = await Item.findOne({ companyId, $or: searchCriteria });
+      const masterItem = await pickMasterItem(companyId, searchCriteria) /* feature 68: id → code → name, never a same-name guess */;
       if (!masterItem) {
         validationErrors.push(`Product "${item.productName}" does not exist in Master Inventory.`);
         continue;
@@ -807,7 +815,7 @@ export const createBulkPurchaseRequests = async (req, res) => {
         const searchCriteria = [{ name: { $regex: new RegExp(`^${item.productName.trim()}$`, 'i') } }];
         if (item.materialCode) searchCriteria.push({ code: item.materialCode });
         if (item.itemId && item.itemId.toString().match(/^[0-9a-fA-F]{24}$/)) searchCriteria.push({ _id: item.itemId });
-        const masterItem = await Item.findOne({ companyId, $or: searchCriteria });
+        const masterItem = await pickMasterItem(companyId, searchCriteria) /* feature 68: id → code → name, never a same-name guess */;
         const perSize = await splitFabricationLinesPerSize(masterItem, fabLines, { requireCatalogMatch: false, fallbackUnit: item.unit });
         for (const size of perSize) {
           const sizeRequest = await PurchaseRequest.create({
@@ -878,6 +886,7 @@ export const createBulkPurchaseRequests = async (req, res) => {
     });
 
   } catch (error) {
+    if (error instanceof MasterItemError) return res.status(400).json({ success: false, message: error.message }); // feature 68
     console.error('Error handling bulk purchase creation:', error);
     res.status(500).json({ success: false, message: 'Server Error handling bulk purchase creation.' });
   }
@@ -914,10 +923,7 @@ export const createPurchaseRequest = async (req, res) => {
         searchCriteria.push({ _id: itemId });
       }
 
-      masterItem = await Item.findOne({
-        companyId,
-        $or: searchCriteria
-      });
+      masterItem = await pickMasterItem(companyId, searchCriteria); // feature 68: id → code → name, never a same-name guess
 
       // LOCK 1: Block completely unknown items (Forces users to use Master Inventory)
       if (!masterItem) {
@@ -935,6 +941,7 @@ export const createPurchaseRequest = async (req, res) => {
         });
       }
     } catch (validationError) {
+      if (validationError instanceof MasterItemError) return res.status(400).json({ success: false, message: validationError.message }); // feature 68
       console.warn('Error during R&D purchase validation:', validationError.message);
       return res.status(500).json({
         success: false,
@@ -1095,7 +1102,7 @@ export const previewFabricationTotal = async (req, res) => {
       return res.status(400).json({ success: false, message: 'itemId, materialCode, or productName is required' });
     }
 
-    const masterItem = await Item.findOne({ companyId, $or: searchCriteria });
+    const masterItem = await pickMasterItem(companyId, searchCriteria) /* feature 68: id → code → name, never a same-name guess */;
     if (!masterItem) {
       return res.status(404).json({ success: false, message: 'Item not found' });
     }
@@ -1182,7 +1189,7 @@ export const editFabricationLines = async (req, res) => {
       searchCriteria.push({ code: request.itemId });
       if (/^[0-9a-fA-F]{24}$/.test(request.itemId)) searchCriteria.push({ _id: request.itemId });
     }
-    const masterItem = await Item.findOne({ companyId, $or: searchCriteria });
+    const masterItem = await pickMasterItem(companyId, searchCriteria) /* feature 68: id → code → name, never a same-name guess */;
     if (!masterItem) {
       return res.status(404).json({ success: false, message: 'Source inventory item could not be resolved.' });
     }
@@ -1214,6 +1221,7 @@ export const editFabricationLines = async (req, res) => {
     await request.save();
     res.json({ success: true, data: request });
   } catch (error) {
+    if (error instanceof MasterItemError) return res.status(400).json({ success: false, message: error.message }); // feature 68
     console.error('Error editing fabrication dimension lines:', error);
     res.status(500).json({ success: false, message: 'Server Error' });
   }
@@ -1610,7 +1618,7 @@ export const receiveFabricationPurchase = async (req, res) => {
       searchCriteria.push({ code: request.itemId });
       if (/^[0-9a-fA-F]{24}$/.test(request.itemId)) searchCriteria.push({ _id: request.itemId });
     }
-    const masterItem = await Item.findOne({ companyId, $or: searchCriteria });
+    const masterItem = await pickMasterItem(companyId, searchCriteria) /* feature 68: id → code → name, never a same-name guess */;
     if (!masterItem) {
       return res.status(404).json({ success: false, message: 'Source inventory item could not be resolved.' });
     }
@@ -1652,6 +1660,7 @@ export const receiveFabricationPurchase = async (req, res) => {
 
     res.status(200).json({ success: true, data: request });
   } catch (error) {
+    if (error instanceof MasterItemError) return res.status(400).json({ success: false, message: error.message }); // feature 68
     console.error('Error receiving fabrication purchase:', error);
     res.status(500).json({ success: false, message: 'Server Error' });
   }
@@ -2053,7 +2062,7 @@ export const receiveLineFabrication = async (req, res) => {
       searchCriteria.push({ code: samplePr.itemId });
       if (/^[0-9a-fA-F]{24}$/.test(samplePr.itemId)) searchCriteria.push({ _id: samplePr.itemId });
     }
-    const masterItem = await Item.findOne({ companyId, $or: searchCriteria });
+    const masterItem = await pickMasterItem(companyId, searchCriteria) /* feature 68: id → code → name, never a same-name guess */;
     if (!masterItem) {
       return res.status(404).json({ success: false, message: 'Source inventory item could not be resolved.' });
     }
@@ -2114,7 +2123,7 @@ export const receiveLineFabrication = async (req, res) => {
 
     try {
       const { recalculateItemPricing } = await import('../services/itemPricingService.js');
-      await recalculateItemPricing(masterItem, { knownConversionFactor: conversionFactor, fromPoLine: { po: purchase, line } });
+      await recalculateItemPricing(masterItem, { knownConversionFactor: conversionFactor, fromPoLine: { po: purchase, line }, receivedSizes: ownLines.flat().map(l => l.values) }); // feature 70
     } catch (pricingErr) {
       console.error('❌ Error recalculating fabrication item pricing on line receipt:', pricingErr);
     }
@@ -2126,6 +2135,7 @@ export const receiveLineFabrication = async (req, res) => {
     await logLineReceived({ po: purchase, line, user: req.user, req, text: `${totalPieces} pcs${vendorInv.invoice ? ` — vendor invoice ${vendorInv.invoice.number}` : ''}` });
     res.status(200).json({ success: true, data: { received: prs.map(pr => pr._id) } });
   } catch (error) {
+    if (error instanceof MasterItemError) return res.status(400).json({ success: false, message: error.message }); // feature 68
     console.error('Error receiving fabrication purchase line:', error);
     res.status(500).json({ success: false, message: 'Server Error' });
   }

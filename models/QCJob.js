@@ -284,6 +284,7 @@ const QCJobSchema = new mongoose.Schema({
   // Item info
   itemName: { type: String, required: true, trim: true },
   itemCode: { type: String, default: '', trim: true },
+  itemVariant: { type: String, default: '', trim: true }, // feature 68 slice 2: the machine's variant beside its name (services/productVariant.js)
   category: {
     type: String,
     required: true,

@@ -30,8 +30,9 @@ const LIST_LABEL = { Metrology: 'Metallurgy', MaterialGrade: 'Material Grade', P
 
 const POWER = [1, 2, 3];
 export const COLUMNS = [
-  { key: 'pType', title: 'Category *', required: true, help: 'The top of the tree. A new one is added (shown in the check first).' },
-  { key: 'category', title: 'Sub Category *', required: true, help: 'Under that Category. A new one is added there.' },
+  // 15 Dec 2026 (client): the top of the tree is called Industry (older files say Category: still read).
+  { key: 'pType', title: 'Industry *', label: 'Industry', aliases: ['Category *', 'Category'], required: true, help: 'The top of the tree (the Industry; Sales picks a lead\'s industry from the same list). A new one is added (shown in the check first).' },
+  { key: 'category', title: 'Sub Category *', required: true, help: 'Under that Industry. A new one is added there.' },
   { key: 'name', title: 'Product Name *', required: true, help: 'Under that Sub Category; it is the product\'s name. A new one is added there.' },
   { key: 'variant', title: 'Variant', help: 'Under that Product Name (optional). A new one is added there.' },
   { key: 'source', title: 'Product Source Type *', required: true, help: 'Under that Sub Category. A new one is added there.' },
@@ -55,6 +56,7 @@ export const COLUMNS = [
   { key: 'hsn', title: 'HSN Code', help: 'Free text.' },
   ...POWER.flatMap((i) => [
     { key: `p${i}source`, title: `Power ${i} Source`, help: 'From the Power Source list, or a new value. Up to 3 power requirements; more on the form.' },
+    { key: `p${i}phase`, title: `Power ${i} Phase`, help: 'Optional: Single phase or Three phase (1 / 3 read the same).' },
     { key: `p${i}hp`, title: `Power ${i} HP`, help: 'A number.' },
     { key: `p${i}kwh`, title: `Power ${i} KWH`, help: 'A number. Blank: worked out from HP (× 0.746), as the form does.' },
     { key: `p${i}rpm`, title: `Power ${i} RPM`, help: 'A number.' },
@@ -97,8 +99,8 @@ export async function buildTemplate(companyId) {
   const { options, templates, massUnits } = await load(companyId);
   const { byField, childrenOf, resolve, planned } = makeTree(options);
   const ref = (o) => ({ id: o._id, value: o.value });
-  const paths = [['Category', 'Sub Category', 'Product Name', 'Variant']];
-  const sources = [['Category', 'Sub Category', 'Product Source Type']];
+  const paths = [['Industry', 'Sub Category', 'Product Name', 'Variant']];
+  const sources = [['Industry', 'Sub Category', 'Product Source Type']];
   for (const p of childrenOf(TREE.pType, null)) {
     const cats = childrenOf(TREE.category, ref(p));
     if (!cats.length) paths.push([p.value, '', '', '']);
@@ -269,12 +271,16 @@ export async function check(companyId, buffer) {
     for (const i of POWER) {
       const src = text(v[`p${i}source`]);
       const hp = num(v[`p${i}hp`]), kwh = num(v[`p${i}kwh`]), rpm = num(v[`p${i}rpm`]);
-      if (!src && hp == null && kwh == null && rpm == null) continue;
+      const phaseText = text(v[`p${i}phase`]);
+      const phase = !phaseText ? '' : /^(single|1)/i.test(phaseText) ? 'Single phase' : /^(three|3)/i.test(phaseText) ? 'Three phase' : null;
+      if (phase === null) badP(row, `p${i}phase`, 'Single phase or Three phase.');
+      if (!src && hp == null && kwh == null && rpm == null && !phaseText) continue;
       for (const [k, n] of [[`p${i}hp`, hp], [`p${i}kwh`, kwh], [`p${i}rpm`, rpm]]) {
         if (Number.isNaN(n) || (n != null && n < 0)) badP(row, k, 'A number, 0 or more.');
       }
       powerRequirements.push({
         powerSource: src ? listValue(LISTS.power, src, row) : '',
+        phase: phase || '',
         hp: Number.isNaN(hp) ? null : hp,
         kwh: Number.isNaN(kwh) ? null : (kwh ?? (hp != null && !Number.isNaN(hp) ? hpToKwh(hp) : null)),
         rpm: Number.isNaN(rpm) ? null : rpm,

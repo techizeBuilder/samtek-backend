@@ -425,7 +425,7 @@ export const getSuperAdminOrderById = async (req, res) => {
     const order = await Order.findById(id)
       .populate('customer', 'name contactPerson email mobile address city')
       .populate('salesPerson', 'username fullName email')
-      .populate('products.product', 'name code category price')
+      .populate('products.product', 'name code category price machineDetails.variant')
       .lean();
 
     if (!order) {

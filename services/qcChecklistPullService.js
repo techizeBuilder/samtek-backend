@@ -1,13 +1,13 @@
 import mongoose from 'mongoose';
 import { Item } from '../models/Inventory.js';
 import RDChildPart from '../models/RDChildPart.js';
+import { isBuiltMachine } from '../utils/machineSource.js'; // 16 Dec 2026: built = make choice / forward, not the text
 import RDBOM from '../models/RDBOM.js';
 import { resolveSelectedChecklist } from '../controllers/qcChecklistController.js';
 
-// Product Master's own BOM-eligibility gate (same list used everywhere else
-// this session — rdController.js's createBOM, rdChildPartController.js's
-// MANUFACTURING_SOURCE_TYPES) — deliberately NOT the separate purchase/
-// internalManufacturing radio, which isn't kept in sync with this.
+// The old texts of a built machine. Since 16 Dec 2026 "built" is decided by utils/machineSource.js (the make choice,
+// the forward setting, or these texts in any case / spacing): the client's own Source Types ("INHOUSE MANUFACTURING")
+// never matched these exactly. Kept as an export for old importers.
 const MANUFACTURING_SOURCE_TYPES = ['In House Manufacturing', 'Out Source Manufactured'];
 
 // Only a production order's job can have Production's Final checklist to wait
@@ -16,8 +16,7 @@ const MANUFACTURING_SOURCE_TYPES = ['In House Manufacturing', 'Out Source Manufa
 const PRODUCTION_JOB_SOURCES = ['Production', 'Stock', 'QC_Rejected'];
 export const waitsForProductionFinal = (job, item) =>
   PRODUCTION_JOB_SOURCES.includes(job.source)
-  && item?.productKind === 'Machine'
-  && MANUFACTURING_SOURCE_TYPES.includes(item.productSourceType);
+  && isBuiltMachine(item);
 
 // A QCJob's itemCode is set inconsistently by its 4 creation sites — a real
 // Item.code for Purchase/Production/Stock jobs, but the Item's own ObjectId
@@ -118,7 +117,7 @@ export async function ensurePartChecksStructure(job, companyId) {
   if (job.partChecks?.length > 0) return false;
   const item = await resolveItemForJob(job, companyId);
   if (!item || item.productKind !== 'Machine') return false;
-  if (!MANUFACTURING_SOURCE_TYPES.includes(item.productSourceType)) return false;
+  if (!isBuiltMachine(item)) return false;
 
   const childParts = await RDChildPart.find({ product: item._id, company: companyId }).lean();
   const entries = [];

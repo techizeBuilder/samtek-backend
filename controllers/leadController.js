@@ -6,6 +6,14 @@ import ApiSettings from '../models/ApiSettings.js';
 // Feature 37 (1 Dec 2026): each company's own integrations, set by its Company Admin.
 import { integrationsOf, companiesWithKey, companiesWith } from '../services/integrations/companyIntegrations.js';
 import { fetchIndiamartLeads, indiamartQueryIdOf, indiamartLeadFields } from '../services/integrations/indiamartLeads.js';
+import { recordRun } from '../services/integrations/integrationHealth.js'; // feature 50
+import { relatedOf, buyerCheck } from '../services/leads/relatedLeads.js'; // feature 51
+import { applySourceLock } from '../services/leads/sourceLock.js'; // feature 52
+import { detailsLine } from '../services/leads/fieldAudit.js'; // feature 53
+import { moneyOf, seesLeadMoney } from '../services/leads/leadMoney.js'; // feature 57
+import { pickCampaign } from '../services/campaigns/match.js'; // feature 52
+import { websiteLeadFields, googleAdsLeadFields, fetchFacebookLead, facebookLeadFields } from '../services/integrations/leadBuilders.js'; // feature 50 (b)
+import { keepFailed, websitePayload, listFailed, retryNow, dismiss as dismissFailed, FailedLeadError } from '../services/integrations/failedLeads.js'; // feature 50 (b)
 import CallLog from '../models/CallLog.js';
 import GlobalAdminSettings from '../models/GlobalAdminSettings.js';
 import AdminSettings from '../models/AdminSettings.js';
@@ -13,7 +21,11 @@ import Campaign from '../models/Campaign.js'; // feature 47 slice 3
 import notificationService from '../services/notificationService.js';
 // Feature 47 slice 1 (8 Dec 2026): lead discipline.
 import { openLeadsByOwner } from '../services/salesFunnel/dashboard.js'; // feature 47 slice 2
-import { LeadRuleError, disciplineContext, applyLeadChange, setLeadResult, resultFilter, resultOf, rejectReasons, markContact, stampAssigned, DEFAULT_DISCIPLINE, DEFAULT_INDUSTRIES } from '../services/leads/leadDiscipline.js';
+import { autoAssignSettings, clearAutoAssignCache, crunchersOf, hasLeadsPage, DOORS, MODES as AUTO_ASSIGN_MODES, ALL as AUTO_ASSIGN_ALL, ELSE as AUTO_ASSIGN_ELSE } from '../services/leads/autoAssign.js'; // feature 49
+import { onLeave, todayIndia } from '../services/kraTasks/kraCalendar.js'; // feature 49
+import { isCruncher as isCruncherUser } from '../middleware/salesOwnRecords.js'; // who may move a lead
+import { cleanProductPicks, PicksError } from '../services/leads/productPicks.js'; // feature 68
+import { HEAD_ROLES, LeadRuleError, disciplineContext, applyLeadChange, setLeadResult, resultFilter, resultOf, rejectReasons, markContact, stampAssigned, DEFAULT_DISCIPLINE, DEFAULT_INDUSTRIES, LOST_GROUPS } from '../services/leads/leadDiscipline.js';
 // Using global fetch (Node 18+)
 
 // Kept in sync with adminSettingsController.js's DEFAULT_LEAD_REJECT_REASONS —
@@ -86,9 +98,14 @@ async function generateLeadCode(companyId) {
 // dedupeQuery: extra Lead filter (merged with companyId) to skip a lead
 // that's already been created for that company, e.g. { indiamartQueryId }.
 // buildFields(companyId): returns the rest of the Lead's fields.
-async function fanOutLeadToCompanies({ companyIds, assignedUserIds, dedupeQuery, buildFields }) {
+// Feature 49 (10 Dec 2026): `door` says how the lead arrived (By source in auto-assign). When the company has
+// auto-assign on, the old random pick from the integration's people list is skipped: the Lead save hook decides.
+// Feature 50 part (b): with onError, a company whose lead can't be saved is passed to it (the webhooks keep the lead
+// for retry) and the others still get theirs; without it, the error is thrown as before.
+export async function fanOutLeadToCompanies({ companyIds, assignedUserIds, dedupeQuery, buildFields, door = null, onError = null }) {
   const created = [];
   for (const companyId of (companyIds || [])) {
+   try {
     if (dedupeQuery) {
       const exists = await Lead.findOne({ companyId, ...dedupeQuery }).select('_id').lean();
       if (exists) continue;
@@ -97,23 +114,47 @@ async function fanOutLeadToCompanies({ companyIds, assignedUserIds, dedupeQuery,
     const usersForCompany = (assignedUserIds || []).filter(
       (u) => u?.companyId && String(u.companyId) === String(companyId)
     );
-    const assignedTo = usersForCompany.length > 0
+    const autoOn = (await autoAssignSettings(companyId)).mode !== 'off';
+    const assignedTo = !autoOn && usersForCompany.length > 0
       ? usersForCompany[Math.floor(Math.random() * usersForCompany.length)]._id
       : null;
 
     const leadCode = await generateLeadCode(companyId);
     const newLead = new Lead({ ...buildFields(companyId), leadCode, companyId, assignedTo });
+    if (door) newLead.$locals.door = door;
     await newLead.save();
     created.push(newLead);
+   } catch (e) {
+    if (!onError) throw e;
+    await onError(companyId, e);
+   }
   }
   return created;
 }
 
+// Feature 50 part (b): onError for the webhooks: the company's failure is logged and its lead kept for retry.
+function keepOnError(channel, info, failed, extra = {}) {
+  return async (companyId, e) => {
+    failed.add(String(companyId));
+    console.error(`[${channel}] lead not saved for company ${companyId}, kept for retry:`, e.message);
+    await recordRun({ companyIds: [companyId], channel, how: 'push', ok: false, error: `The lead could not be saved: ${e.message}`, ...extra });
+    await keepFailed({ companyId, channel, error: e.message, ...info });
+  };
+}
+const notFailed = (ids, failed) => (ids || []).filter((c) => !failed.has(String(c)));
+
 // Create new lead
 export const createLead = async (req, res) => {
   try {
-    // Feature 47 slice 3: the campaign and the ad ids are never taken from the form (the save hook / a head sets them).
-    const { campaignId: _cId, campaignBy: _cBy, campaignAt: _cAt, adRef: _adRef, ...leadData } = req.body || {};
+    // Security row 16 (V2, 15 Dec 2026): only the Add Lead form's fields (pickCreate). Before, the whole body was kept, so a
+    // Sales Employee could send "paid", "Won", amounts, another company's owner, import marks … The campaign, the ad ids
+    // and the labels (features 47 / 55) were never taken and still aren't (the save hook sets them).
+    const leadData = pickCreate(req.body);
+    // Feature 68: the picker's picks by id, rebuilt from the database (a wrong one → 400).
+    if (leadData.productPicks !== undefined) {
+      try { leadData.productPicks = await cleanProductPicks(req.user.companyId?._id || req.user.companyId, leadData.productPicks); }
+      catch (e) { if (e instanceof PicksError) return res.status(400).json({ success: false, message: e.message }); throw e; }
+    }
 
     // ─── Server-side Validation ──────────────────────────────────
     const errors = [];
@@ -174,6 +215,15 @@ export const createLead = async (req, res) => {
     if (errors.length > 0) {
       return res.status(400).json({ success: false, message: errors[0], errors });
     }
+    // Security row 16 (V2): the owner is someone the form's list offers: an active person of this company in the list's
+    // roles (getAssignableUsers), or with the Leads page. No owner sent = the person adding it, as before.
+    if (leadData.assignedTo) {
+      const owner = /^[0-9a-f]{24}$/i.test(String(leadData.assignedTo))
+        ? await User.collection.findOne({ _id: new mongoose.Types.ObjectId(String(leadData.assignedTo)), companyId: { $in: [new mongoose.Types.ObjectId(String(req.user.companyId)), String(req.user.companyId)] }, isActive: true }, { projection: { role: 1, permissions: 1 } }) : null;
+      if (!owner || !(OWNER_ROLES.includes(owner.role) || hasLeadsPage(owner))) {
+        return res.status(400).json({ success: false, message: 'Pick the owner from the list.' });
+      }
+    }
     // ─────────────────────────────────────────────────────────────
 
     // Auto-generate lead code (e.g., LD-0001)
@@ -214,6 +264,30 @@ export const createLead = async (req, res) => {
 };
 
 // Get all leads for a company with filtering
+// 16 Dec 2026 (the client: "YouTube source doesn't filter"): the list's filters, checked one by one.
+//   Source: the lead's source with case and spaces ignored (sourceKey, as the Sales Funnel and campaigns compare) —
+//   production's list says "Youtube" / "IndiaMART" while its leads say "YouTube" / "IndiaMart".
+//   Dates: whole days in India time (a picked day was taken as 05:30 India time, so one day found nothing).
+//   Search / state / city: typed text is plain text (a "+" or a bracket gave a server error); a mobile with +91 also
+//   finds the 10-digit number.
+const escRe = (s) => String(s ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const sourceRe = (s) => new RegExp(`^\\s*${String(s).trim().split(/\s+/).map(escRe).join('\\s+')}\\s*$`, 'i');
+const IST_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const dayStartIST = (v) => (IST_DAY.test(String(v)) ? new Date(`${v}T00:00:00+05:30`) : new Date(v));
+const dayEndIST = (v) => (IST_DAY.test(String(v)) ? new Date(`${v}T23:59:59.999+05:30`) : new Date(v));
+
+// GET /api/leads/sources-in-use: every source written on the company's leads (for the list's Source filter, next to
+// the company's source list). One index walk (companyId + source).
+export const getLeadSourcesInUse = async (req, res) => {
+  try {
+    const list = await Lead.distinct('source', { companyId: req.user.companyId });
+    res.json({ success: true, sources: list.map((s) => String(s ?? '').trim()).filter(Boolean) });
+  } catch (error) {
+    console.error('Error fetching lead sources in use:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
 export const getLeads = async (req, res) => {
   try {
     const {
@@ -352,10 +426,13 @@ export const getLeads = async (req, res) => {
     }
 
     // Advanced filters
-    if (state) query.state = { $regex: state, $options: 'i' };
-    if (city) query.city = { $regex: city, $options: 'i' };
-    if (source) query.source = source;
+    if (state) query.state = { $regex: escRe(state), $options: 'i' };
+    if (city) query.city = { $regex: escRe(city), $options: 'i' };
+    if (source && String(source).trim()) query.source = sourceRe(source); // any case / spaces (16 Dec)
     if (customerType) query.customerType = customerType;
+    // Feature 65: one import's leads (the import page's "See in Leads"), whatever their result.
+    const importFilter = /^[0-9a-f]{24}$/i.test(String(req.query.leadImport || '')) ? new mongoose.Types.ObjectId(String(req.query.leadImport)) : null;
+    if (importFilter) query.leadImport = importFilter;
     // Advanced Filters' Lead Status (Hot/Warm/Cold/Pending/Star Lead/Followup)
     // — independent of the tab bar's status special-cases above, and takes
     // precedence over whatever tab set query.status if both are active.
@@ -365,7 +442,7 @@ export const getLeads = async (req, res) => {
     // would be mostly dead leads). They stay in the Disqualified tab; a search still finds any lead.
     const OPEN_TABS = ['All Active Leads', 'Unassigned Leads', "Today's Follow-up", 'Pending Follow-up', 'Upcoming Follow-up'];
     // Feature 47: "open" is the lead's result (Open), so Lost, Nurture and Won leads stay out of these tabs.
-    if ((!status || OPEN_TABS.includes(status)) && query.status === undefined && !String(search || '').trim()) {
+    if ((!status || OPEN_TABS.includes(status)) && query.status === undefined && !String(search || '').trim() && !importFilter) {
       andConditions.push(resultFilter('Open', await getDisqualifyReasons(req.user.companyId)));
     }
 
@@ -373,26 +450,30 @@ export const getLeads = async (req, res) => {
     // schema's leadDate field (there is no separate enquiryDate field).
     if (enquiryDateFrom || enquiryDateTo) {
       query.leadDate = {};
-      if (enquiryDateFrom) query.leadDate.$gte = new Date(enquiryDateFrom);
-      if (enquiryDateTo) query.leadDate.$lte = new Date(enquiryDateTo);
+      if (enquiryDateFrom) query.leadDate.$gte = dayStartIST(enquiryDateFrom); // whole days, India time (16 Dec)
+      if (enquiryDateTo) query.leadDate.$lte = dayEndIST(enquiryDateTo);
     }
 
     if (nextFollowUpDateFrom || nextFollowUpDateTo) {
       query.nextFollowUpDate = {};
-      if (nextFollowUpDateFrom) query.nextFollowUpDate.$gte = new Date(nextFollowUpDateFrom);
-      if (nextFollowUpDateTo) query.nextFollowUpDate.$lte = new Date(nextFollowUpDateTo);
+      if (nextFollowUpDateFrom) query.nextFollowUpDate.$gte = dayStartIST(nextFollowUpDateFrom); // whole days, India time (16 Dec)
+      if (nextFollowUpDateTo) query.nextFollowUpDate.$lte = dayEndIST(nextFollowUpDateTo);
     }
 
     if (search) {
+      // Plain text, never a pattern (16 Dec); a mobile typed with +91 / spaces also finds its last 10 digits.
+      const s = escRe(String(search).trim());
+      const digits = String(search).replace(/\D/g, '');
       andConditions.push({
         $or: [
-          { companyName: { $regex: search, $options: 'i' } },
-          { contactPerson: { $regex: search, $options: 'i' } },
-          { mobile: { $regex: search, $options: 'i' } },
-          { email: { $regex: search, $options: 'i' } },
-          { leadCode: { $regex: search, $options: 'i' } },
+          { companyName: { $regex: s, $options: 'i' } },
+          { contactPerson: { $regex: s, $options: 'i' } },
+          { mobile: { $regex: s, $options: 'i' } },
+          ...(digits.length >= 10 ? [{ mobile: { $regex: escRe(digits.slice(-10)) } }] : []),
+          { email: { $regex: s, $options: 'i' } },
+          { leadCode: { $regex: s, $options: 'i' } },
           ...(/^\d+$/.test(String(search).trim()) ? [{ legacyLeadId: Number(String(search).trim()) }] : []), // the old system's lead number (feature 45)
-          { productRequired: { $regex: search, $options: 'i' } }
+          { productRequired: { $regex: s, $options: 'i' } }
         ]
       });
     }
@@ -466,9 +547,23 @@ export const getLeads = async (req, res) => {
       itemReqMap.set(k, entry);
     });
 
+    // Feature 51: how many later leads the same buyer has ("Came again N"), one query for the page's buyers.
+    const pageKeys = [...new Set(leadsDocs.map((l) => l.mobileKey).filter(Boolean))];
+    const sameBuyer = pageKeys.length
+      ? await Lead.find({ companyId: new mongoose.Types.ObjectId(String(req.user.companyId)), mobileKey: { $in: pageKeys } }).select('mobileKey createdAt').lean()
+      : [];
+
+    // Feature 57: the Money strip, only for those who may see it, never on the payment lists. A failure leaves it out.
+    const moneyIds = paymentCheckRequested === 'true' ? [] : leadsDocs.filter((l) => seesLeadMoney(req.user, l)).map((l) => l._id);
+    let money = new Map();
+    try { money = await moneyOf(req.user.companyId, moneyIds, { quoted: quoteSet }); }
+    catch (e) { console.error('[leads] money strip failed:', e.message); }
+
     const leads = leadsDocs.map(l => {
       const doc = l.toObject();
       const idStr = doc._id.toString();
+      if (money.has(idStr)) doc.money = money.get(idStr);
+      doc.laterCount = doc.mobileKey ? sameBuyer.filter((x) => x.mobileKey === doc.mobileKey && x.createdAt > doc.createdAt).length : 0;
       doc.hasQuotation = quoteSet.has(idStr);
       doc.orderFormStatus = formStatusMap.get(idStr) || null;
       // Fallback to 1 for leads that already had a quotation sent before this
@@ -653,8 +748,15 @@ const LEAD_EDITABLE = [
   'cin', 'website', 'profile', 'reference', 'productRequired', 'describeRequirements', 'industry', 'capacity', 'budget',
   'purchaseTimeline', 'source', 'assignedTo', 'assignReason', 'observer', 'status', 'stage', 'nextFollowUpDate', 'notes',
   'contacts', 'closureDate', 'dealValue', 'leadDate', 'qualification', 'quotationItems', 'quotationCharges',
+  'productPicks', // feature 68: checked and rebuilt by cleanProductPicks before saving
 ];
 const pickEditable = (body = {}) => Object.fromEntries(LEAD_EDITABLE.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+// Security row 16 (V2, 15 Dec 2026): a new lead's fields — the edit's list without the outcome / money / second-owner
+// fields the Add Lead form never sends, plus its enquiry date (saved as the lead date).
+const NOT_ON_CREATE = ['status', 'stage', 'closureDate', 'dealValue', 'observer', 'assignReason', 'qualification', 'quotationItems', 'quotationCharges', 'leadDate'];
+const LEAD_CREATE = [...LEAD_EDITABLE.filter((k) => !NOT_ON_CREATE.includes(k)), 'enquiryDate'];
+const pickCreate = (body) => { const b = body && typeof body === 'object' ? body : {}; return Object.fromEntries(LEAD_CREATE.filter((k) => b[k] !== undefined).map((k) => [k, b[k]])); };
+const OWNER_ROLES = ['Sales', 'Sales Employee', 'Sales Head', 'Manager', 'HR-Admin']; // the Add Lead owner list (getAssignableUsers)
 const ruleError = (res, e) => res.status(e.status).json({ success: false, message: e.message });
 
 export const updateLead = async (req, res) => {
@@ -663,6 +765,37 @@ export const updateLead = async (req, res) => {
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
 
     const updates = pickEditable(req.body);
+    // Feature 68: the picker's picks by id, rebuilt from the database (a wrong one → 400).
+    if (updates.productPicks !== undefined) {
+      try { updates.productPicks = await cleanProductPicks(lead.companyId, updates.productPicks); }
+      catch (e) { if (e instanceof PicksError) return res.status(400).json({ success: false, message: e.message }); throw e; }
+    }
+
+    // Browser test 14 Dec (the user): only a head or a Cruncher gives a lead to someone (the lead card's list is theirs
+    // only). The same owner sent back is fine.
+    const moves = updates.assignedTo !== undefined && String(updates.assignedTo || '') !== String(lead.assignedTo || '');
+    const byCruncher = moves && !HEAD_ROLES.includes(req.user.role) && await isCruncherUser(req.user);
+    if (moves && !HEAD_ROLES.includes(req.user.role) && !byCruncher) {
+      return res.status(403).json({ success: false, message: 'Only the Sales Head can give a lead to someone else.' });
+    }
+
+    // Feature 52: the source and lead date are locked; a head's correction is recorded (old → new). A non-head's real
+    // change refuses the whole save, before anything is changed.
+    let lock;
+    try { lock = applySourceLock(lead, updates, req.user); } catch (e) { if (e instanceof LeadRuleError) return ruleError(res, e); throw e; }
+    for (const line of lock.lines) lead.history.push(line);
+    if (lock.sourceChanged && lead.campaignBy !== 'hand') {
+      // The automatic campaign follows the corrected source (a hand-picked one stays).
+      const before = lead.campaignId ? String(lead.campaignId) : '';
+      lead.campaignId = undefined; lead.campaignBy = undefined; lead.campaignAt = undefined;
+      lead.source = updates.source;
+      await pickCampaign(lead);
+      const after = lead.campaignId ? String(lead.campaignId) : '';
+      if (after !== before) {
+        const name = after ? (await Campaign.findById(after).select('name').lean())?.name || 'a campaign' : 'No campaign';
+        lead.history.push({ action: 'Campaign Changed', notes: `${name} (source corrected)`, performedBy: req.user._id, byName: req.user.fullName || req.user.username });
+      }
+    }
 
     // Deal Won requires Accounts-verified payment (full or partial) — same rule as markLeadAsWon
     const wantsWon = (updates.status === 'Won' && lead.status !== 'Won') ||
@@ -704,9 +837,15 @@ export const updateLead = async (req, res) => {
 
     // Feature 47: result, owner, stage, follow-up date and qualification follow the discipline rules.
     try {
-      await applyLeadChange(lead, updates, req.user, await disciplineContext(lead.companyId));
+      // A cruncher passing on their own lead is doing their job: no reason asked (the user, 14 Dec).
+      const passesOn = byCruncher && !!lead.assignedTo && String(lead.assignedTo) === String(req.user._id);
+      await applyLeadChange(lead, updates, req.user, { ...(await disciplineContext(lead.companyId)), passesOn });
     } catch (e) { if (e instanceof LeadRuleError) return ruleError(res, e); throw e; }
     if (updates.status === 'Won' && lead.status !== 'Won') lead.result = 'Won';
+
+    // Feature 53: old → new for the important fields (one line per save; long text only "edited").
+    const details = detailsLine(lead, updates, req.user);
+    if (details) lead.history.push(details);
 
     Object.assign(lead, updates);
     await lead.save();
@@ -825,6 +964,33 @@ export const saveLeadDiscipline = async (req, res) => {
       if (v === null) return res.status(400).json({ success: false, message: 'Campaign bells: no leads 1–90 days, CPL jump 10–500%, at least 1–1000 leads.' });
       $set[`leadDiscipline.${k}`] = v;
     }
+    // Feature 58: the low lead quality bell (left out = unchanged).
+    for (const [k, lo, hi] of [['qualityFloorPct', 1, 90], ['qualityDropPct', 5, 90], ['qualityMinLeads', 1, 1000]]) {
+      if (b[k] === undefined || b[k] === '') continue;
+      const v = num(b[k], lo, hi);
+      if (v === null) return res.status(400).json({ success: false, message: 'Low lead quality: good leads below 1–90%, fallen by 5–90%, at least 1–1000 leads.' });
+      $set[`leadDiscipline.${k}`] = v;
+    }
+    // Feature 54: the Nurture reasons and the lost-reason groups (left out = unchanged; null = back to the defaults).
+    if (b.nurtureReasons !== undefined && b.nurtureReasons !== null) {
+      const list = Array.isArray(b.nurtureReasons) ? [...new Set(b.nurtureReasons.map((x) => String(x || '').trim()).filter((x) => x && x.toLowerCase() !== 'other'))] : null;
+      if (!list || !list.length || list.length > 15 || list.some((x) => x.length > 60)) return res.status(400).json({ success: false, message: 'Nurture reasons: 1–15, each up to 60 letters ("Other" is always there).' });
+      $set['leadDiscipline.nurtureReasons'] = list;
+    }
+    if (b.lostGroups !== undefined && b.lostGroups !== null) {
+      // A list of { reason, group }, or the map the GET returns ({ reason: group }) sent back as it was read.
+      const raw = Array.isArray(b.lostGroups) ? b.lostGroups : b.lostGroups && typeof b.lostGroups === 'object' ? Object.entries(b.lostGroups).map(([reason, group]) => ({ reason, group })) : null;
+      const rows = raw ? raw.map((g) => ({ reason: String(g?.reason || '').trim(), group: String(g?.group || '') })) : null;
+      if (!rows || rows.length > 100 || rows.some((g) => !g.reason || g.reason.length > 100 || !LOST_GROUPS.includes(g.group))) return res.status(400).json({ success: false, message: 'Lost reason groups: each reason with one of the 4 groups.' });
+      $set['leadDiscipline.lostGroups'] = rows;
+    }
+    // Feature 50: the lead connections' bells (left out = unchanged).
+    for (const [k, lo, hi] of [['integrationFailRuns', 1, 10], ['integrationQuietHours', 12, 168], ['integrationQuietMinLeads', 1, 100]]) {
+      if (b[k] === undefined || b[k] === '') continue;
+      const v = num(b[k], lo, hi);
+      if (v === null) return res.status(400).json({ success: false, message: 'Lead connections: not working after 1–10 failures, quiet after 12–168 hours, at least 1–100 leads a month.' });
+      $set[`leadDiscipline.${k}`] = v;
+    }
     const $unset = {};
     if (b.productGroups === null) $unset['leadDiscipline.productGroups'] = '';
     else if (b.productGroups !== undefined) {
@@ -832,11 +998,114 @@ export const saveLeadDiscipline = async (req, res) => {
       if (!groups) return res.status(400).json({ success: false, message: 'Product groups: up to 30, each with a name (40 letters) and 1–20 keywords (40 letters each), names not repeated.' });
       $set['leadDiscipline.productGroups'] = groups;
     }
+    if (b.nurtureReasons === null) $unset['leadDiscipline.nurtureReasons'] = ''; // feature 54: back to the defaults
+    if (b.lostGroups === null) $unset['leadDiscipline.lostGroups'] = '';
     await AdminSettings.updateOne({ companyId: req.user.companyId }, Object.keys($unset).length ? { $set, $unset } : { $set }, { upsert: true });
     const ctx = await disciplineContext(req.user.companyId);
     res.json({ success: true, settings: ctx.settings });
   } catch (error) {
     console.error('Error saving lead discipline:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+// ─── Feature 49 (10 Dec 2026): auto-assign new leads (the Sales Head / Company Admin) ──────────────────────
+const AUTO_ASSIGN_EDITORS = ['Sales Head', 'Company Admin', 'Super Admin', 'Superadmin'];
+async function autoAssignView(companyId) {
+  const C = companyId;
+  const [doc, { settings }, crunchers] = await Promise.all([
+    AdminSettings.findOne({ companyId: C }).select('leadAutoAssign').lean(),
+    disciplineContext(C),
+    crunchersOf(C),
+  ]);
+  const people = await User.find({ companyId: { $in: [C, String(C)] }, role: 'Sales Employee', isActive: { $ne: false } })
+    .select('fullName username role permissions').sort({ fullName: 1 }).lean();
+  const away = await onLeave(people.map((u) => String(u._id)), todayIndia());
+  const cr = new Set(crunchers);
+  const s = doc?.leadAutoAssign || {};
+  return {
+    mode: s.mode || 'off',
+    rows: (s.rows || []).map((r) => ({ key: r.key, to: r.to || 'team', team: (r.team || []).map(String) })),
+    people: people.map((u) => ({ _id: String(u._id), name: u.fullName || u.username, cruncher: cr.has(String(u._id)), onLeave: away.has(String(u._id)), noLeads: !hasLeadsPage(u) })), // noLeads: skipped, the page shows why
+    doors: DOORS,
+    productGroups: settings.productGroups.map((g) => ({ name: g.name, keywords: g.keywords })),
+    history: (s.history || []).slice(-10).reverse(),
+  };
+}
+// ─── Feature 50 part (b) (12 Dec 2026): Failed leads — the Company Admin and the Sales Head (decision F) ───────────
+const FAILED_ROLES = ['Company Admin', 'Sales Head'];
+function failedGuard(req, res) {
+  if (FAILED_ROLES.includes(req.user?.role)) return true;
+  res.status(403).json({ success: false, message: 'Only the Company Admin or the Sales Head can see failed leads.' });
+  return false;
+}
+function failedErr(res, e) {
+  if (e instanceof FailedLeadError) return res.status(e.status).json({ success: false, message: e.message });
+  console.error('[failed leads]', e);
+  return res.status(500).json({ success: false, message: 'Server error' });
+}
+export const getFailedLeads = async (req, res) => {
+  if (!failedGuard(req, res)) return;
+  try { res.json({ success: true, ...(await listFailed(req.user.companyId, req.query || {})) }); } catch (e) { failedErr(res, e); }
+};
+export const retryFailedLead = async (req, res) => {
+  if (!failedGuard(req, res)) return;
+  try {
+    const r = await retryNow(req.user.companyId, req.params.fid, req.user);
+    res.json({ success: true, ...r, message: r.saved ? `Saved as ${r.leadCode}` : `Still failing: ${r.error}` });
+  } catch (e) { failedErr(res, e); }
+};
+export const dismissFailedLead = async (req, res) => {
+  if (!failedGuard(req, res)) return;
+  try { res.json({ success: true, ...(await dismissFailed(req.user.companyId, req.params.fid, req.user, req.body?.reason)) }); } catch (e) { failedErr(res, e); }
+};
+
+export const getAutoAssign = async (req, res) => {
+  try {
+    if (!AUTO_ASSIGN_EDITORS.includes(req.user.role)) return res.status(403).json({ success: false, message: 'Only the Sales Head or the Company Admin sees this.' });
+    if (!req.user.companyId) return res.status(400).json({ success: false, message: 'Your account has no company.' });
+    res.json({ success: true, ...(await autoAssignView(req.user.companyId)) });
+  } catch (error) {
+    console.error('Error reading auto-assign:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+export const saveAutoAssign = async (req, res) => {
+  try {
+    if (!AUTO_ASSIGN_EDITORS.includes(req.user.role)) return res.status(403).json({ success: false, message: 'Only the Sales Head or the Company Admin changes this.' });
+    const C = req.user.companyId;
+    if (!C) return res.status(400).json({ success: false, message: 'Your account has no company.' });
+    const b = req.body || {};
+    if (!AUTO_ASSIGN_MODES.includes(b.mode)) return res.status(400).json({ success: false, message: 'Pick Off, Equally, By source or By product.' });
+    const { settings } = await disciplineContext(C);
+    const allowedKeys = new Set([AUTO_ASSIGN_ALL, AUTO_ASSIGN_ELSE, ...DOORS.map((d) => d.key), ...settings.productGroups.map((g) => g.name), 'Other']);
+    const rawRows = Array.isArray(b.rows) ? b.rows.slice(0, 60) : [];
+    const ids = [...new Set(rawRows.flatMap((r) => (Array.isArray(r?.team) ? r.team : []).map(String)))];
+    if (ids.some((id) => !mongoose.isValidObjectId(id))) return res.status(400).json({ success: false, message: 'A team holds someone unknown.' });
+    const ok = new Set((await User.find({ _id: { $in: ids }, companyId: { $in: [C, String(C)] }, role: 'Sales Employee' }).select('_id').lean()).map((u) => String(u._id)));
+    if (ids.some((id) => !ok.has(id))) return res.status(400).json({ success: false, message: "Teams can hold only this company's Sales Employees." });
+    const seen = new Set();
+    const rows = [];
+    for (const r of rawRows) {
+      const key = String(r?.key ?? '').trim();
+      if (!allowedKeys.has(key) || seen.has(key)) return res.status(400).json({ success: false, message: `Unknown or repeated row: ${key || '(blank)'}.` });
+      seen.add(key);
+      const to = r.to === 'crunchers' ? 'crunchers' : 'team';
+      const team = to === 'team' ? [...new Set((r.team || []).map(String))] : [];
+      if (to === 'team' && !team.length) continue; // an empty team row = no row (its leads go to "Everyone else")
+      rows.push({ key, to, team: team.map((id) => new mongoose.Types.ObjectId(id)) });
+    }
+    const before = (await AdminSettings.findOne({ companyId: C }).select('leadAutoAssign.mode leadAutoAssign.rows').lean())?.leadAutoAssign || {};
+    const summary = (mode, list) => `${mode}${mode === 'off' ? '' : `: ${(list || []).map((r) => `${r.key}→${r.to === 'crunchers' ? 'crunchers' : (r.team || []).length}`).join(', ')}`}`;
+    const entry = { at: new Date(), by: req.user._id, byName: req.user.fullName || req.user.username || '', from: summary(before.mode || 'off', before.rows), to: summary(b.mode, rows) };
+    await AdminSettings.updateOne({ companyId: C }, {
+      $set: { 'leadAutoAssign.mode': b.mode, 'leadAutoAssign.rows': rows },
+      $push: { 'leadAutoAssign.history': { $each: [entry], $slice: -50 } },
+    }, { upsert: true });
+    clearAutoAssignCache(C);
+    res.json({ success: true, ...(await autoAssignView(C)) });
+  } catch (error) {
+    console.error('Error saving auto-assign:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };
@@ -873,39 +1142,31 @@ export const getTeamFollowups = async (req, res) => {
   }
 };
 
-// Delete lead
-export const deleteLead = async (req, res) => {
+// Feature 64 (15 Dec 2026, security row 16): deleteLead removed with its route. A lead is only ever marked Lost.
+
+// Feature 51 (12 Dec 2026): hand entry's check — the company's leads with this mobile (by its last 10 digits) or this
+// real email. Only what the warning shows (decision F): before, it sent back the WHOLE lead of any owner.
+export const checkExistingLead = async (req, res) => {
   try {
-    const lead = await Lead.findByIdAndDelete(req.params.id);
-    if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
-    res.json({ success: true, message: 'Lead deleted successfully' });
+    const { email, mobile } = req.query;
+    if (!email && !mobile) return res.status(400).json({ success: false, message: 'Email or Mobile required' });
+    res.json({ success: true, ...(await buyerCheck(req.user.companyId, { mobile, email }, req.user)) });
   } catch (error) {
-    console.error('Error deleting lead:', error);
+    console.error('Error checking lead:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 };
 
-// Check if lead exists by email or mobile
-export const checkExistingLead = async (req, res) => {
+// Feature 51: the same buyer's earlier and later leads (the lead card's "Repeat" / "Came again" dialog).
+// router.param('id', ownLeadParam) already keeps a Sales Employee to their own lead.
+export const getRelatedLeads = async (req, res) => {
   try {
-    const { email, mobile } = req.query;
-    const query = { companyId: req.user.companyId };
-
-    if (email && mobile) {
-      query.$or = [{ email }, { mobile }];
-    } else if (email) {
-      query.email = email;
-    } else if (mobile) {
-      query.mobile = mobile;
-    } else {
-      return res.status(400).json({ success: false, message: 'Email or Mobile required' });
-    }
-
-    const lead = await Lead.findOne(query);
-    res.json({ success: true, exists: !!lead, lead });
+    const lead = await Lead.findOne({ _id: req.params.id, companyId: req.user.companyId }).select('_id companyId mobile mobileKey createdAt').lean();
+    if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
+    res.json({ success: true, ...(await relatedOf(lead, req.user)) });
   } catch (error) {
-    console.error('Error checking lead:', error);
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+    console.error('Error reading related leads:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
@@ -1469,10 +1730,14 @@ export const syncIndiamartLeads = async (req, res) => {
         const { sellerMobile, authKey, apiName } = account;
         // 2 Dec 2026: the current Pull API (crmListing/v2 + CRM key) — services/integrations/indiamartLeads.js
         const pulled = await fetchIndiamartLeads(authKey, apiName || sellerMobile);
+        // Feature 50: every pull is logged (the health card, the "not working" bell).
+        const runLog = { companyIds: [req.user.companyId], channel: 'indiamart', account: sellerMobile, accountName: apiName, how: 'button' };
         if (!pulled.ok) {
           errors.push(`Account ${apiName || sellerMobile}: ${pulled.message}`);
+          await recordRun({ ...runLog, ok: false, error: pulled.message });
           continue;
         }
+        const importedBefore = imported, skippedBefore = skipped;
 
         if (pulled.leads.length) {
           for (const lead of pulled.leads) {
@@ -1504,6 +1769,7 @@ export const syncIndiamartLeads = async (req, res) => {
               leadCode,
               companyId: req.user.companyId,
             });
+            newLead.$locals.door = 'indiamart'; // feature 49
 
             await newLead.save();
             imported++;
@@ -1515,9 +1781,11 @@ export const syncIndiamartLeads = async (req, res) => {
           const accDoc = settings.indiamart.accounts.id(account._id);
           if (accDoc) accDoc.lastSyncedAt = new Date();
         }
+        await recordRun({ ...runLog, ok: true, saved: imported - importedBefore, skipped: skipped - skippedBefore });
       } catch (accErr) {
         console.error(`[IndiaMART] Sync error for account ${account.apiName || account.sellerMobile}:`, accErr);
         errors.push(`Account ${account.apiName || account.sellerMobile}: ${accErr.message}`);
+        await recordRun({ companyIds: [req.user.companyId], channel: 'indiamart', account: account.sellerMobile, accountName: account.apiName, how: 'button', ok: false, error: accErr.message });
       }
     }
 
@@ -1581,8 +1849,10 @@ export const syncIvrLeads = async (req, res) => {
       const exists = await Lead.findOne({ companyId: req.user.companyId, mobile: callerNumber, source: 'IVR' });
       if (exists) { skipped++; continue; }
 
-      let assignedTo = req.user._id;
-      if (users.length > 0) {
+      // Feature 49: with auto-assign on, the Lead save hook decides (no fallback to the person pressing Sync).
+      const autoOn = (await autoAssignSettings(req.user.companyId)).mode !== 'off';
+      let assignedTo = autoOn ? null : req.user._id;
+      if (!autoOn && users.length > 0) {
         if (assignmentRule === 1) { // Random
           assignedTo = users[Math.floor(Math.random() * users.length)]._id;
         } else if (assignmentRule === 2) { // Round Robin
@@ -1613,6 +1883,7 @@ export const syncIvrLeads = async (req, res) => {
           performedBy: req.user._id
         }]
       });
+      newLead.$locals.door = 'ivr';
 
       await newLead.save();
       imported++;
@@ -1711,6 +1982,7 @@ export const receiveIvrCallLog = async (req, res) => {
 // WEBSITE WEBHOOK (No Auth â€” called by website forms)
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 export const receiveWebsiteWebhook = async (req, res) => {
+  let logTo = []; // feature 50: the companies this call is for (logged on success and failure)
   try {
     const apiKey = textKey(req.query.q) || textKey(req.query.api_key) || textKey(req.body?.api_key);
     if (!apiKey) return res.status(400).json({ success: false, message: 'API Key Missing' });
@@ -1719,71 +1991,46 @@ export const receiveWebsiteWebhook = async (req, res) => {
     const websiteDocs = await companiesWithKey({ 'website.apiKey': apiKey, 'website.enabled': true }, { populate: ['website.assignedUserIds'] });
     if (!websiteDocs.length) return res.status(401).json({ success: false, message: 'Invalid API Key' });
     const targetCompanyIds = websiteDocs.map((d) => d.companyId);
+    logTo = targetCompanyIds;
     const websiteAssignees = websiteDocs.flatMap((d) => d.website.assignedUserIds || []);
 
     const input = req.body || {};
-    const name    = (input.name || input['form_field-name'] || '').trim();
-    const mobile  = (input.mobile || input['form_field-mobile'] || '').trim();
-    const email   = (input.email || input['form_field-email'] || '').trim();
-    const product = (input.product_service || input['form_field-product_service'] || 'General Enquiry').trim();
-    const city    = (input.city || input['form_field-city'] || '').trim();
-    const state   = (input.state || input['form_field-state'] || '').trim();
-    const country = (input.country || 'India').trim();
-    const desc    = (input.describe_requirement || input['form_field-describe_requirement'] || '').trim();
-    // The inquiry form's own fields. Shown on the Leads card since 5 Dec 2026 (client components/sales/LeadRequirement.jsx)
-    const companyNameInput = (input.company_name || input['form_field-company_name'] || '').trim();
-    const industry = (input.industry || input['form_field-industry'] || '').trim();
-    const capacity = (input.capacity || input['form_field-capacity'] || '').trim();
-    const budget = (input.budget || input['form_field-budget'] || '').trim();
-    const purchaseTimeline = (input.purchase_timeline || input['form_field-purchase_timeline'] || '').trim();
-    const source = (input.source || input['form_field-source'] || '').trim();
+    // Feature 50 part (b): the fields come from the shared builder (a retry uses the same code).
+    const { name, mobile, email } = websiteLeadFields(input);
 
     if (!mobile && !email) {
+      await recordRun({ companyIds: logTo, channel: 'website', how: 'push', ok: false, error: 'A form was sent with no mobile and no email' });
       return res.status(400).json({ success: false, message: 'Mobile or Email required' });
     }
 
-    // No duplicate skip — same as the PHP website webhook: every form
-    // submission creates its own lead, even from a repeat visitor (e.g. a
-    // genuinely new enquiry 6 months later). PHP keeps one persistent
-    // "buyer" record and links each new lead to it; Samtek has no separate
-    // buyer entity, so this is simply always-create. Applies per company too:
-    // no dedup against companyIds, every selected company gets its own lead.
+    // No duplicate skip — same as the PHP website webhook: every form submission creates its own lead, even from a
+    // repeat visitor. Applies per company too: every selected company gets its own lead.
+    const failed = new Set();
     const created = await fanOutLeadToCompanies({
       companyIds: targetCompanyIds,
       assignedUserIds: websiteAssignees,
       dedupeQuery: null,
-      buildFields: () => ({
-        source: source || 'Website',
-        status: 'New',
-        stage: 'N/A',
-        productRequired: product,
-        describeRequirements: desc,
-        companyName: companyNameInput || name || 'Website Lead',
-        contactPerson: name || 'Website Lead',
-        mobile: mobile || '0000000000',
-        email: email || `website_${Date.now()}@noemail.com`,
-        city,
-        state,
-        country,
-        industry,
-        capacity,
-        budget,
-        purchaseTimeline,
-        history: [{
-          action: 'Lead Created',
-          notes: `Auto-created from Website Webhook`,
-          performedBy: null
-        }]
-      })
+      door: 'website',
+      buildFields: () => websiteLeadFields(input).fields,
+      onError: keepOnError('website', { payload: websitePayload(input), buyer: { name, mobile } }, failed),
     });
 
+    await recordRun({ companyIds: notFailed(logTo, failed), channel: 'website', how: 'push', ok: true, created });
     res.json({
       success: true,
-      message: `Lead created from website in ${created.length} compan${created.length === 1 ? 'y' : 'ies'}`,
+      message: `Lead created from website in ${created.length} compan${created.length === 1 ? 'y' : 'ies'}${failed.size ? `; received for ${failed.size} more, saved shortly` : ''}`,
       leads: created.map(l => ({ leadId: l._id, companyId: l.companyId, leadCode: l.leadCode }))
     });
   } catch (error) {
     console.error('Error receiving website webhook:', error);
+    await recordRun({ companyIds: logTo, channel: 'website', how: 'push', ok: false, error: error.message });
+    // Feature 50 part (b): keep it for retry and say it was received, so the page doesn't send it a second time.
+    const input = req.body || {};
+    const { name, mobile, email } = websiteLeadFields(input);
+    if (logTo.length && (mobile || email)) {
+      for (const C of logTo) await keepFailed({ companyId: C, channel: 'website', payload: websitePayload(input), buyer: { name, mobile }, error: error.message });
+      return res.json({ success: true, message: 'Received; it will be saved shortly', leads: [] });
+    }
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 };
@@ -1792,6 +2039,7 @@ export const receiveWebsiteWebhook = async (req, res) => {
 // GET CALL LOGS FOR A LEAD
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 export const receiveIndiamartWebhook = async (req, res) => {
+  let logTo = [], pushMobile = ''; // feature 50
   try {
     const authKey = textKey(req.query.q) || textKey(req.query.key);
     if (!authKey) return res.status(400).json({ success: false, message: 'Missing API key (?q=...)' });
@@ -1804,6 +2052,8 @@ export const receiveIndiamartWebhook = async (req, res) => {
     if (!imDocs.length) return res.status(401).json({ success: false, message: 'Invalid or inactive IndiaMART API key' });
     const apiName = imDocs.map((d) => (d.indiamart.accounts || []).find((a) => a.authKey === authKey)?.apiName).find(Boolean) || 'Primary Account';
     const targetCompanyIds = imDocs.map((d) => d.companyId);
+    logTo = targetCompanyIds;
+    pushMobile = imDocs.map((d) => (d.indiamart.accounts || []).find((a) => a.authKey === authKey)?.sellerMobile || d.indiamart.sellerMobile).find(Boolean) || '';
 
     // IndiaMART posts either { RESPONSE: {...one lead...} } or
     // { RESPONSE: [...several...] } — normalise both to an array.
@@ -1815,10 +2065,13 @@ export const receiveIndiamartWebhook = async (req, res) => {
     else if (payload.UNIQUE_QUERY_ID || payload.QUERY_ID) items = [payload];
 
     if (!items.length) {
+      await recordRun({ companyIds: logTo, channel: 'indiamart', account: pushMobile, how: 'push', ok: false, error: 'IndiaMART sent a push with no lead in it', streak: false });
       return res.status(400).json({ success: false, message: 'No lead data found in webhook payload' });
     }
 
     let imported = 0;
+    const made = [];
+    const failed = new Set();
 
     for (const item of items) {
       const queryId = indiamartQueryIdOf(item);
@@ -1834,9 +2087,12 @@ export const receiveIndiamartWebhook = async (req, res) => {
         companyIds: targetCompanyIds,
         assignedUserIds: null,
         dedupeQuery: { indiamartQueryId: queryId },
+        door: 'indiamart',
         buildFields: () => indiamartLeadFields(item, { apiName, via: 'IndiaMART webhook' }),
+        onError: keepOnError('indiamart', { account: pushMobile, externalId: queryId, payload: { ...item, __apiName: apiName }, buyer: { name: item.SENDER_NAME, mobile: item.SENDER_MOBILE } }, failed, { account: pushMobile, streak: false }),
       });
       imported += created.length;
+      made.push(...created);
     }
 
     for (const d of imDocs) {
@@ -1846,9 +2102,11 @@ export const receiveIndiamartWebhook = async (req, res) => {
       await d.save();
     }
 
+    await recordRun({ companyIds: notFailed(logTo, failed), channel: 'indiamart', account: pushMobile, how: 'push', ok: true, created: made, streak: false });
     res.json({ success: true, message: `IndiaMART webhook processed. Leads created: ${imported} (across ${targetCompanyIds.length} compan${targetCompanyIds.length === 1 ? 'y' : 'ies'}, duplicates skipped automatically)` });
   } catch (error) {
     console.error('Error receiving IndiaMART webhook:', error);
+    await recordRun({ companyIds: logTo, channel: 'indiamart', account: pushMobile, how: 'push', ok: false, error: error.message, streak: false });
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 };
@@ -1865,6 +2123,7 @@ export const receiveIndiamartWebhook = async (req, res) => {
 // of { column_id, column_name, string_value } — not fixed top-level keys.
 // ═══════════════════════════════════════════════════════════════
 export const receiveGoogleAdsWebhook = async (req, res) => {
+  let logTo = []; // feature 50
   try {
     const payload = req.body || {};
     const googleKey = textKey(req.query.q) || textKey(payload.google_key);
@@ -1893,56 +2152,36 @@ export const receiveGoogleAdsWebhook = async (req, res) => {
     }
 
     const targetCompanyIds = gaDocs.map((d) => d.companyId);
+    logTo = targetCompanyIds;
 
-    const leadId = String(payload.lead_id || '').trim();
-
-    // Flatten Google's user_column_data array into a lookup by column_id
-    const columns = {};
-    for (const col of (payload.user_column_data || [])) {
-      const id = (col.column_id || col.column_name || '').toUpperCase();
-      if (id) columns[id] = col.string_value || '';
-    }
-
-    const name = columns.FULL_NAME || [columns.FIRST_NAME, columns.LAST_NAME].filter(Boolean).join(' ') || 'Google Ads Lead';
-    const mobile = (columns.PHONE_NUMBER || columns.WORK_PHONE_NUMBER || '').replace(/\D/g, '').slice(-10) || '0000000000';
-    const email = columns.EMAIL || columns.WORK_EMAIL || `googleadslead_${leadId || Date.now()}@noemail.com`;
-
-    await fanOutLeadToCompanies({
+    // Feature 50 part (b): the fields come from the shared builder (a retry uses the same code).
+    const { leadId, name, mobile } = googleAdsLeadFields(payload);
+    const { google_key: _gk, ...keptPayload } = payload;
+    const failed = new Set();
+    const created = await fanOutLeadToCompanies({
       companyIds: targetCompanyIds,
       assignedUserIds: gaDocs.flatMap((d) => d.googleAds.assignedUserIds || []),
       dedupeQuery: leadId ? { googleAdsLeadId: leadId } : null,
-      buildFields: () => ({
-        source: 'Google Ads',
-        status: 'New',
-        stage: 'N/A',
-        productRequired: columns.LEAD_FORM_NAME || columns.COMPANY_NAME || 'Google Ads Enquiry',
-        describeRequirements: [columns.CITY, columns.STATE, columns.POSTAL_CODE].filter(Boolean).join(', ')
-          || `Lead from Google Ads campaign ${payload.campaign_name || payload.campaign_id || ''}`,
-        googleAdsLeadId: leadId || null,
-        // Feature 47 slice 3 (decision I): kept on the lead so the campaign rule can use them.
-        adRef: { campaignId: String(payload.campaign_id || ''), campaignName: String(payload.campaign_name || ''), formId: String(payload.form_id || '') },
-        companyName: columns.COMPANY_NAME || name,
-        contactPerson: name,
-        mobile,
-        email,
-        city: columns.CITY || '',
-        state: columns.STATE || '',
-        country: columns.COUNTRY || 'India',
-        pincode: columns.POSTAL_CODE || '',
-        history: [{
-          action: 'Lead Created',
-          notes: `Auto-imported via Google Ads Lead Form webhook (Campaign: ${payload.campaign_name || payload.campaign_id || 'N/A'}, LeadID: ${leadId || 'N/A'})`,
-          performedBy: null
-        }]
-      })
+      door: 'googleads',
+      buildFields: () => googleAdsLeadFields(payload).fields,
+      onError: keepOnError('googleAds', { externalId: leadId, payload: keptPayload, buyer: { name, mobile } }, failed),
     });
 
     for (const d of gaDocs) { d.googleAds.lastSyncedAt = new Date(); await d.save(); }
+    await recordRun({ companyIds: notFailed(logTo, failed), channel: 'googleAds', how: 'push', ok: true, created });
 
     // Google requires exactly this response shape to consider delivery successful
     return res.status(200).json({ google_key: googleKey });
   } catch (error) {
     console.error('Error receiving Google Ads webhook:', error);
+    await recordRun({ companyIds: logTo, channel: 'googleAds', how: 'push', ok: false, error: error.message });
+    // Feature 50 part (b): keep it for retry (Google's lead id is the resend check).
+    try {
+      const p = req.body || {};
+      const { leadId, name, mobile } = googleAdsLeadFields(p);
+      const { google_key: _gk, ...keptPayload } = p;
+      for (const C of logTo) await keepFailed({ companyId: C, channel: 'googleAds', externalId: leadId, payload: keptPayload, buyer: { name, mobile }, error: error.message });
+    } catch (e) { console.error('[googleAds] could not keep the lead:', e.message); }
     res.status(500).json({ google_key: req.query.q || req.body?.google_key || '' });
   }
 };
@@ -2032,65 +2271,29 @@ async function processFacebookLead(pageId, leadgenId, changeValue) {
 
   // The lead is fetched once, with the first saved page token.
   const pageAccessToken = fbDocs.map((d) => d.facebook.pageAccessToken).find(Boolean);
-  if (!pageAccessToken) {
-    console.error(`[Facebook] Page Access Token not configured — cannot fetch lead ${leadgenId}. Configure it in Company Settings → Integrations → Facebook.`);
+  // Feature 50: a lead that can't be fetched is logged as a failure (the bell, the health card) and, part (b), kept
+  // per company for retry: Facebook keeps it ~90 days, so it can be fetched again once the token is fixed.
+  const fbPayload = { pageId: String(pageId), changeValue };
+  const got = await fetchFacebookLead(leadgenId, pageAccessToken);
+  if (!got.ok) {
+    console.error(`[Facebook] Lead ${leadgenId} could not be fetched, kept for retry: ${got.error}`);
+    await recordRun({ companyIds: targetCompanyIds, channel: 'facebook', how: 'push', ok: false, error: got.error });
+    for (const C of targetCompanyIds) await keepFailed({ companyId: C, channel: 'facebook', externalId: leadgenId, payload: fbPayload, error: got.error });
     return;
   }
-
-  let leadData;
-  try {
-    const url = `https://graph.facebook.com/v21.0/${leadgenId}?access_token=${encodeURIComponent(pageAccessToken)}`;
-    const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
-    leadData = await response.json();
-    if (leadData.error) {
-      console.error(`[Facebook] Graph API error fetching lead ${leadgenId}:`, leadData.error.message);
-      return;
-    }
-  } catch (err) {
-    console.error(`[Facebook] Failed to fetch lead ${leadgenId} from Graph API:`, err.message);
-    return;
-  }
-
-  // field_data is [{ name: 'full_name', values: ['John Doe'] }, ...]
-  const fields = {};
-  for (const f of (leadData.field_data || [])) {
-    fields[(f.name || '').toLowerCase()] = (f.values || [])[0] || '';
-  }
-
-  const name = fields.full_name || [fields.first_name, fields.last_name].filter(Boolean).join(' ') || 'Facebook Lead';
-  const mobile = (fields.phone_number || '').replace(/\D/g, '').slice(-10) || '0000000000';
-  const email = fields.email || `fblead_${leadgenId}@noemail.com`;
-
-  await fanOutLeadToCompanies({
+  const { name, mobile } = facebookLeadFields(got.leadData, leadgenId, changeValue);
+  const failed = new Set();
+  const created = await fanOutLeadToCompanies({
     companyIds: targetCompanyIds,
     assignedUserIds: fbDocs.flatMap((d) => d.facebook.assignedUserIds || []),
     dedupeQuery: { facebookLeadId: leadgenId },
-    buildFields: () => ({
-      source: 'Facebook Ads',
-      status: 'New',
-      stage: 'N/A',
-      productRequired: fields.job_title || fields.company_name || 'Facebook Ads Enquiry',
-      describeRequirements: [fields.city, fields.state, fields.zip_code].filter(Boolean).join(', ')
-        || `Lead from Facebook Ads form ${changeValue.form_id || ''}`,
-      facebookLeadId: leadgenId,
-      adRef: { formId: String(changeValue.form_id || ''), adId: String(changeValue.ad_id || '') }, // feature 47 slice 3
-      companyName: fields.company_name || name,
-      contactPerson: name,
-      mobile,
-      email,
-      city: fields.city || '',
-      state: fields.state || '',
-      pincode: fields.zip_code || fields.post_code || '',
-      leadDate: changeValue.created_time ? new Date(changeValue.created_time * 1000) : new Date(),
-      history: [{
-        action: 'Lead Created',
-        notes: `Auto-imported via Facebook Lead Ads webhook (Form: ${changeValue.form_id || 'N/A'}, LeadID: ${leadgenId})`,
-        performedBy: null
-      }]
-    })
+    door: 'facebook',
+    buildFields: () => facebookLeadFields(got.leadData, leadgenId, changeValue).fields,
+    onError: keepOnError('facebook', { externalId: leadgenId, payload: fbPayload, buyer: { name, mobile } }, failed),
   });
 
   for (const d of fbDocs) { d.facebook.lastSyncedAt = new Date(); await d.save(); }
+  await recordRun({ companyIds: notFailed(targetCompanyIds, failed), channel: 'facebook', how: 'push', ok: true, created });
 }
 
 export const getCallLogs = async (req, res) => {
@@ -2223,10 +2426,14 @@ export const runBackgroundApiSync = async () => {
         const { sellerMobile, authKey, apiName } = account;
         // 2 Dec 2026: the current Pull API (crmListing/v2 + CRM key) — services/integrations/indiamartLeads.js
         const pulled = await fetchIndiamartLeads(authKey, `CRON ${apiName || sellerMobile}`);
+        // Feature 50: every pull is logged per company (the health card, the "not working" bell).
+        const runLog = { companyIds: docs.map((d) => d.companyId), channel: 'indiamart', account: sellerMobile, accountName: apiName, how: 'pull' };
         if (!pulled.ok) {
           console.error(`[CRON] IndiaMART sync error for account ${apiName || sellerMobile}: ${pulled.message}`);
+          await recordRun({ ...runLog, ok: false, error: pulled.message });
           continue; // lastSyncedAt stays as it was: the pull didn't happen
         }
+        const made = [];
         if (pulled.leads.length) {
           const companyIds = docs.map((d) => d.companyId);
           for (const lead of pulled.leads) {
@@ -2238,17 +2445,21 @@ export const runBackgroundApiSync = async () => {
               companyIds,
               assignedUserIds: null,
               dedupeQuery: { indiamartQueryId: queryId },
+              door: 'indiamart',
               buildFields: () => indiamartLeadFields(lead, { apiName: apiName || 'Default', via: 'background sync' }),
             });
             imImported += created.length;
+            made.push(...created);
           }
         }
+        await recordRun({ ...runLog, ok: true, created: made });
         for (const d of docs) {
           const acc = (d.indiamart.accounts || []).find((a) => a.sellerMobile === sellerMobile && a.authKey === authKey);
           if (acc) acc.lastSyncedAt = new Date();
         }
       } catch (accErr) {
         console.error(`[CRON] IndiaMART sync error for account ${account.apiName || account.sellerMobile}:`, accErr.message);
+        await recordRun({ companyIds: docs.map((d) => d.companyId), channel: 'indiamart', account: account.sellerMobile, accountName: account.apiName, how: 'pull', ok: false, error: accErr.message });
       }
     }
     for (const d of imDocs) { d.indiamart.lastSyncedAt = new Date(); await d.save(); }
@@ -2279,6 +2490,7 @@ export const runBackgroundApiSync = async () => {
             companyIds,
             assignedUserIds,
             dedupeQuery: { mobile: callerNumber, source: 'IVR' },
+            door: 'ivr',
             buildFields: () => ({
               source: 'IVR',
               status: 'New',

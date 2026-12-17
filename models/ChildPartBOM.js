@@ -82,6 +82,7 @@ export const MaterialLineSchema = new mongoose.Schema({
   fabricationCategory: { type: String, default: '' },
   bomDimensions: { type: mongoose.Schema.Types.Mixed, default: {} },
   computedWeightPerPieceKg: { type: Number, default: null },
+  pricePending: { type: Boolean, default: false }, // feature 70: its size has no ₹/kg yet (price not set from it)
   dimensionVariantId: { type: String, default: null },
   amountValue: { type: Number, default: null },
   amountUnit: { type: String, default: null },

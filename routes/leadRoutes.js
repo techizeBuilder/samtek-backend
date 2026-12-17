@@ -4,17 +4,20 @@ import { ownLeadParam } from '../middleware/salesOwnRecords.js'; // security S9
 import {
   createLead,
   getLeads,
+  getLeadSourcesInUse, // 16 Dec: the Source filter's choices
   getLeadDashboardStats,
   getLeadById,
   getLeadQuotation,
   getLeadQuotationHistory,
   getLeadQuotationHistoryItem,
   updateLead,
-  deleteLead,
   checkExistingLead,
+  getRelatedLeads, // feature 51
   getAssignableUsers,
   markLeadAsWon,
   setLeadResultHandler, getLeadDiscipline, saveLeadDiscipline, getTeamFollowups, // feature 47
+  getAutoAssign, saveAutoAssign, // feature 49
+  getFailedLeads, retryFailedLead, dismissFailedLead, // feature 50 (b)
   setLeadCampaign, // feature 47 slice 3
   getLeadProductWarranty,
   requestPaymentCheck,
@@ -37,6 +40,7 @@ import {
 import { scheduleMeeting, getMeeting, getMeetings, completeMeeting } from '../controllers/meetingController.js';
 import { leadDocumentUpload } from '../middleware/leadDocumentUpload.js';
 import { checkPermission, checkAnyPermission } from '../middleware/permissions.js';
+import { leadMaterial, leadMaterialSend, leadMaterialAsk, materialProducts } from '../controllers/materialController.js'; // feature 60 slice 3
 
 const router = express.Router();
 
@@ -56,7 +60,8 @@ router.param('id', ownLeadParam);
 const leadsView = checkPermission('sales', 'leads', 'view');
 const leadsAdd = checkPermission('sales', 'leads', 'add');
 const leadsEdit = checkPermission('sales', 'leads', 'edit');
-const leadsDelete = checkPermission('sales', 'leads', 'delete');
+// Feature 64 (15 Dec 2026, security row 16): DELETE /:id removed — it erased a lead with no record, and no screen used it.
+// A lead is only ever marked Lost.
 
 // GET / (getLeads) and the payment-check update are also used by Accounts —
 // the Payment Verifications page (module 'accounts', feature 'sales', same
@@ -73,11 +78,18 @@ router.post('/',                          leadsAdd, createLead);
 router.get('/',                           leadsViewOrAccountsSales, getLeads);
 router.get('/dashboard-stats',            leadsView, getLeadDashboardStats);
 router.get('/check',                      leadsView, checkExistingLead);
+router.get('/sources-in-use',             leadsView, getLeadSourcesInUse); // 16 Dec: before '/:id'
 router.get('/users',                      leadsView, getAssignableUsers);
 // Feature 47 slice 1: the discipline settings (the Company Admin saves; checked in the handler), the team panel
 // (Sales Head / Company Admin, checked in the handler), and Mark as Lost / Nurture / Reopen.
 router.get('/discipline',                getLeadDiscipline);
 router.put('/discipline',                saveLeadDiscipline);
+router.get('/auto-assign',               getAutoAssign);   // feature 49
+router.put('/auto-assign',               saveAutoAssign);  // feature 49
+// Feature 50 (b): Failed leads (the Company Admin and the Sales Head, checked in the handlers). :fid, not :id (not a lead id).
+router.get('/failed',                    getFailedLeads);
+router.post('/failed/:fid/retry',        retryFailedLead);
+router.post('/failed/:fid/dismiss',      dismissFailedLead);
 router.get('/team-followups',            getTeamFollowups);
 
 // Feature 37 (1 Dec 2026): /api-settings removed. Any Sales user could read every integration secret
@@ -89,6 +101,11 @@ router.post('/sync-ivr',                 leadsAdd, syncIvrLeads);
 router.post('/click-to-call',            leadsEdit, clickToCall);
 
 // Lead-specific routes
+// Feature 60 slice 3 (15 Dec 2026): the lead's Material window (ownLeadParam: a salesperson only their own leads).
+router.get('/:id/material',               leadsView, leadMaterial);
+router.get('/:id/material/products',      leadsView, materialProducts);
+router.post('/:id/material/send',         leadsView, leadMaterialSend);
+router.post('/:id/material/ask',          leadsView, leadMaterialAsk);
 router.get('/:id/product-warranty',       leadsView, getLeadProductWarranty); // feature 43
 router.get('/:id/quotation',              leadsView, getLeadQuotation);
 router.get('/:id/quotation-history',      leadsView, getLeadQuotationHistory);
@@ -107,8 +124,8 @@ router.post('/:id/add-document',          leadsEdit, leadDocumentUpload.single('
 router.post('/:id/won',                   leadsEdit, markLeadAsWon);
 router.post('/:id/result',                leadsEdit, setLeadResultHandler); // feature 47
 router.put('/:id/campaign',               setLeadCampaign); // feature 47 slice 3: the heads (checked in the handler)
-router.delete('/:id',                     leadsDelete, deleteLead);
 router.get('/:id/call-logs',              leadsView, getCallLogs);
+router.get('/:id/related',                leadsView, getRelatedLeads); // feature 51
 
 // Meeting routes
 router.post('/:id/meeting',              leadsAdd, scheduleMeeting);

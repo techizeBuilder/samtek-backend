@@ -3,7 +3,7 @@ import { authenticateToken, authorizeRoles } from '../middleware/auth.js';
 import {
   getAdminSettings,
   getCompanySmtp, addCompanySmtp, updateCompanySmtp, deleteCompanySmtp,
-  getCompanyIntegrations, saveCompanyIntegration, revealIntegrationKey,
+  getCompanyIntegrations, saveCompanyIntegration, revealIntegrationKey, getIntegrationHealth,
   leadStagesCrud,
   leadSourcesCrud,
   businessTypesCrud,
@@ -38,6 +38,7 @@ router.delete('/smtp/:id', companyAdminOwn, deleteCompanySmtp);
 // ─── Integrations: the company's own lead sources + WhatsApp (feature 37) ─────
 router.get('/integrations', companyAdminOwn, getCompanyIntegrations);
 router.get('/integrations/reveal', companyAdminOwn, revealIntegrationKey);
+router.get('/integrations/health', companyAdminOwn, getIntegrationHealth); // feature 50
 router.put('/integrations/:channel', companyAdminOwn, saveCompanyIntegration);
 
 // ─── Lead Stages ──────────────────────────────────────────────────────────────

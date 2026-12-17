@@ -125,7 +125,7 @@ export const updateOrderStatus = async (req, res) => {
       }
 
       // Get all orders that need to be approved
-      const orders = await Order.find(baseFilter).populate('products.product', 'name code');
+      const orders = await Order.find(baseFilter).populate('products.product', 'name code machineDetails.variant');
 
       console.log(`🔍 Found ${orders.length} orders to approve`);
 
@@ -310,7 +310,7 @@ export const updateOrderStatus = async (req, res) => {
 
     // Find the order with company isolation and populate products
     const order = await Order.findOne({ _id: orderId, ...baseFilter })
-      .populate('products.product', 'name code');
+      .populate('products.product', 'name code machineDetails.variant');
     console.log('🔍 Found order:', order ? `${order.orderCode} (${order.status})` : 'NOT FOUND');
 
     if (!order) {
@@ -665,7 +665,7 @@ export const getOrders = async (req, res) => {
       Order.find(filterQuery)
         .populate('customer', 'name email phone')
         .populate('salesPerson', 'fullName username email role companyId')
-        .populate('products.product', 'name code price')
+        .populate('products.product', 'name code price machineDetails.variant')
         .sort({ createdAt: -1 })
         .lean(),
       Order.countDocuments(filterQuery)
@@ -1526,7 +1526,7 @@ export const getOrderById = async (req, res) => {
     const order = await Order.findOne({ _id: orderId, ...baseFilter })
       .populate('customer', 'name email phone address city state pincode')
       .populate('salesPerson', 'fullName email phone')
-      .populate('products.product', 'name code category subCategory brand specifications')
+      .populate('products.product', 'name code category subCategory brand specifications machineDetails.variant')
       .lean();
 
     if (!order) {

@@ -1,5 +1,6 @@
 import express from 'express';
 import User from './models/User.js';
+import { recordLogin } from './services/access/loginLog.js'; // feature 64: every sign-in attempt
 import { generateToken, authenticateToken, authorizeRoles } from './middleware/auth.js';
 import { checkPermission } from './middleware/permissions.js';
 
@@ -136,7 +137,7 @@ router.post('/auth/login', async (req, res) => {
         { username: username },
         { email: username }
       ]
-    }).populate('companyId', 'name unitName city state country locationPin address');
+    }).populate('companyId', 'name unitName city state country locationPin address').populate('designationId', 'name');
 
     console.log('Found user:', user ? 'Yes' : 'No');
     if (user) {
@@ -179,11 +180,13 @@ router.post('/auth/login', async (req, res) => {
 
     if (!user) {
       console.log('User not found');
+      await recordLogin(req, { loginName: username, result: 'Unknown login' }); // feature 64
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
     // Manpower (2026-11-06): in the system for work only, with no password to check.
     if (user.canLogin === false) {
+      await recordLogin(req, { user, loginName: username, result: 'No login allowed' }); // feature 64
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
@@ -193,12 +196,17 @@ router.post('/auth/login', async (req, res) => {
 
     if (!isValidPassword) {
       console.log('Invalid password');
+      await recordLogin(req, { user, loginName: username, result: 'Wrong password' }); // feature 64
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
     if (!user.isActive) {
       // Feature 31: a new Head from HR, waiting for the Company Admin.
-      if (user.headApproval?.status === 'pending') return res.status(401).json({ message: "Your account is waiting for the Company Admin's approval." });
+      if (user.headApproval?.status === 'pending') {
+        await recordLogin(req, { user, loginName: username, result: 'Waiting for approval' }); // feature 64
+        return res.status(401).json({ message: "Your account is waiting for the Company Admin's approval." });
+      }
+      await recordLogin(req, { user, loginName: username, result: 'Disabled' }); // feature 64
       return res.status(401).json({ message: 'Account is disabled' });
     }
 
@@ -249,6 +257,7 @@ router.post('/auth/login', async (req, res) => {
       profilePicture: user.profilePicture ? `/uploads/profiles/${user.profilePicture}` : null,
       role: user.role,
       customRoleName: user.customRoleName || undefined, // feature 34: shown instead of the role
+      designation: user.designationId?.name || undefined, // the Leads page knows a Cruncher by it (14 Dec 2026)
       permissions: filteredPermissions,
       unit: user.unit || user.companyId?.unitName || 'Main Unit',
       companyId: user.companyId?._id,
@@ -277,6 +286,7 @@ router.post('/auth/login', async (req, res) => {
       token
     };
 
+    await recordLogin(req, { user, loginName: username, result: 'Success' }); // feature 64: also sets lastLogin
     res.status(200).json(response);
   } catch (error) {
     console.error('Login error:', error);
@@ -290,7 +300,7 @@ router.get('/auth/me', authenticateToken, async (req, res) => {
     console.log('=== AUTH/ME ROUTE HIT ===');
 
     const userId = req.user.userId || req.user._id;
-    const user = await User.findById(userId).select('-password').populate('companyId', 'name unitName city state country locationPin address');
+    const user = await User.findById(userId).select('-password').populate('companyId', 'name unitName city state country locationPin address').populate('designationId', 'name');
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -305,6 +315,7 @@ router.get('/auth/me', authenticateToken, async (req, res) => {
       profilePicture: user.profilePicture ? `/uploads/profiles/${user.profilePicture}` : null,
       role: user.role,
       customRoleName: user.customRoleName || undefined, // feature 34: shown instead of the role
+      designation: user.designationId?.name || undefined, // the Leads page knows a Cruncher by it (14 Dec 2026)
       permissions: user.permissions,
       unit: user.unit || user.companyId?.unitName || 'Main Unit',
       companyId: user.companyId?._id,

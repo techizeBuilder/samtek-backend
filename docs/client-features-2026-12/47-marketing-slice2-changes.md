@@ -110,3 +110,7 @@ Tiles open the matching Leads tab when the person can open Leads. Every figure h
 - **Backend and frontend together** (the new menu items call the new routes; the Marketing Reports page no longer calls the removed route).
 - **On start:** the server gives the Sales Head / Marketing Head the tick (once) and builds the three indexes. No data change otherwise.
 - **Backups** of every file changed: `D:\cs\db-backups\f47-slice2-2026-12-09\`.
+
+## Changed during the browser test (9 Dec 2026)
+- **Percentages under 1% keep two decimals** (3 of 9,185 = 0.03%, not "0%"): `services/salesFunnel/clean.js` (`pct`) and the funnel bars in `pages/sales/SalesFunnel.jsx`.
+- **The breakdown's Lost column** reads "7,998 lost · top: Junk Enquiry (2,4xx)" (before: "7998 · Junk Enquiry", which looked like 7,998 junk enquiries).

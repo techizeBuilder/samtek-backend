@@ -1,3 +1,5 @@
+import { stockValueExpr } from '../utils/stockValue.js'; // feature 70: fabrication stock valued per size
+import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
 import { Item, Category, CustomerCategory, Group, UnitType } from '../models/Inventory.js';
 import { findCodeHolder, codeTakenMessage, freeCode, exactRe, duplicateKeyMessage, findActiveTwin, reactivateTwinMessage, inventoryTwinQuery } from '../services/itemCodeService.js';
 import InventoryMasterOption from '../models/InventoryMasterOption.js';
@@ -680,7 +682,7 @@ export const getItems = async (req, res) => {
         $group: {
           _id: null,
           totalItems: { $sum: 1 },
-          totalValue: { $sum: { $multiply: ['$qty', '$stdCost'] } },
+          totalValue: { $sum: stockValueExpr('$qty') },
           lowStockCount: {
             $sum: {
               $cond: [{ $lte: ['$qty', '$minStock'] }, 1, 0]
@@ -697,7 +699,7 @@ export const getItems = async (req, res) => {
           _id: '$type',
           count: { $sum: 1 },
           totalQty: { $sum: '$qty' },
-          totalValue: { $sum: { $multiply: ['$qty', '$stdCost'] } }
+          totalValue: { $sum: stockValueExpr('$qty') }
         }
       }
     ]);
@@ -3290,7 +3292,7 @@ export const getInventoryStats = async (req, res) => {
         $group: {
           _id: null,
           totalItems: { $sum: 1 },
-          totalValue: { $sum: { $multiply: ['$effectiveQty', '$stdCost'] } },
+          totalValue: { $sum: stockValueExpr('$effectiveQty') },
           totalQty: { $sum: '$effectiveQty' },
           lowStockCount: { $sum: { $cond: [isLowStockExpr, 1, 0] } }
         }
@@ -3801,6 +3803,7 @@ export const getPendingRequests = async (req, res) => {
       orderId: order.orderId,
       machineCode: order.machineCode,
       machineName: order.machineName,
+      machineVariant: order.machineVariant || '', // feature 68
       // A SubChildPart order repurposes machineCode/machineName for the Sub
       // Child Part itself — flag it so Store's list can label it, since the
       // transfer mechanics are otherwise identical to a machine demand.
@@ -4239,6 +4242,7 @@ export const transferFabricationMaterialToProduction = async (req, res) => {
           weightPerPieceKg,
           subStock: Number(leftover.pieceCount),
           isLeftover: true,
+          ...inheritedPrice(sourceVariant), // feature 70
         });
       }
       leftoverValuesRecorded = leftoverValues;
@@ -4627,7 +4631,8 @@ export const getReturnedMaterials = async (req, res) => {
       // Inject the machineName field directly onto our wrapper level object
       {
         $addFields: {
-          machineName: { $ifNull: ['$productionOrder.machineName', 'Unknown Machine'] }
+          machineName: { $ifNull: ['$productionOrder.machineName', 'Unknown Machine'] },
+          machineVariant: { $ifNull: ['$productionOrder.machineVariant', ''] }, // feature 68
         }
       },
 
@@ -4675,7 +4680,7 @@ export const getPendingReturns = async (req, res) => {
       company: companyId,
       status: 'Pending'
     })
-      .populate('productionOrderId', 'orderId machineCode machineName')
+      .populate('productionOrderId', 'orderId machineCode machineName machineVariant')
       .sort({ createdAt: -1 });
 
     // 2. Reduce the flat records into an order-mapped object structure
@@ -4694,6 +4699,7 @@ export const getPendingReturns = async (req, res) => {
           orderId: log.productionOrderId.orderId,
           machineCode: log.productionOrderId.machineCode,
           machineName: log.productionOrderId.machineName,
+          machineVariant: log.productionOrderId.machineVariant || '', // feature 68
           createdAt: log.createdAt, // Optional: tracking timing context
           pendingMaterials: []      // Array holding the nested line-items
         };
@@ -4833,6 +4839,7 @@ export const confirmReturn = async (req, res) => {
               weightPerPieceKg: fabWeight?.weightPerPieceKg ?? null,
               subStock: log.quantityReturned,
               isLeftover: true,
+              ...inheritedPrice(sourceItem.dimensionVariants.find(v => String(v._id) === String(demand.dimensionVariantId))), // feature 70
             });
           }
           await sourceItem.save();

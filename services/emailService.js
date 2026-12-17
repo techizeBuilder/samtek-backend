@@ -780,3 +780,40 @@ export const sendVendorBidConfirmationEmail = async ({ companyId, to, vendorName
     return { success: false, error: error.message };
   }
 };
+
+/**
+ * Feature 60 slice 3 (15 Dec 2026): Sales sends the library's material to a buyer (services/marketing/material.js),
+ * from the Sales mailbox, as links (type · title · link). Returns { success, skipped, error } like the quotation
+ * email: skipped = no Sales mailbox (the page then opens the email app).
+ */
+export const sendMaterialEmail = async ({ companyId, to, customerName, companyName, productName, files = [] }) => {
+  const mailer = await getDeptMailer(DEPARTMENTS.SALES, companyId);
+  if (!mailer) return { success: false, skipped: true, error: mailboxMissingMessage(DEPARTMENTS.SALES) };
+  const { transporter, fromAddress } = mailer;
+  const rows = files.map((f) => `
+      <tr><td style="padding: 8px 0; border-bottom: 1px solid #e5e7eb;">
+        <span style="color: #6b7280; font-size: 12px;">${esc(f.kind)}</span><br>
+        <a href="${esc(f.url)}" style="color: #2563eb; font-weight: bold; text-decoration: none;">${esc(f.title)}</a>
+      </td></tr>`).join('');
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #f9fafb; padding: 20px;">
+      <div style="background: #2563eb; padding: 24px; border-radius: 12px 12px 0 0; text-align: center;">
+        <h1 style="color: white; margin: 0; font-size: 22px;">${esc(productName)}</h1>
+        <p style="color: rgba(255,255,255,0.85); margin: 8px 0 0; font-size: 14px;">${esc(companyName)}</p>
+      </div>
+      <div style="background: white; padding: 24px; border-radius: 0 0 12px 12px; border: 1px solid #e5e7eb;">
+        <p style="color: #374151; font-size: 16px;">Dear <strong>${esc(customerName)}</strong>,</p>
+        <p style="color: #6b7280;">As discussed, here are the details. Click a title to open it.</p>
+        <table style="width: 100%; border-collapse: collapse; margin: 16px 0;">${rows}</table>
+        <p style="color: #6b7280; font-size: 13px;">For any question, just reply to this email.</p>
+        <p style="color: #111827; font-weight: bold;">— ${esc(companyName)} Team</p>
+      </div>
+    </div>`;
+  try {
+    const result = await transporter.sendMail({ from: `"${String(companyName).replace(/"/g, '')}" <${fromAddress}>`, to, subject: `${productName} – ${companyName}`, html });
+    return { success: true, messageId: result.messageId };
+  } catch (error) {
+    console.error(`[material] email to ${to} failed:`, error.message);
+    return { success: false, error: error.message };
+  }
+};

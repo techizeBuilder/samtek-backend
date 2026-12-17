@@ -16,6 +16,7 @@
 // simply gets no check at all (see findMachineMaterialLines returning null)
 // until one is created — RDBOM stays exactly where it already is, visible
 // only inside BOM Management's own "Child Part / Machine BOM (Legacy)" tab.
+import { variantByCode } from './productVariant.js'; // feature 68 slice 2
 import mongoose from 'mongoose';
 import { Item } from '../models/Inventory.js';
 import MachineBOM from '../models/MachineBOM.js';
@@ -595,6 +596,7 @@ export async function createMachineStockOrder({ item, companyId, qty, deliveryDa
     orderKind: 'Machine',
     machineCode: item.code,
     machineName: item.name,
+    machineVariant: await variantByCode(companyId, item.code), // feature 68
     priority,
     source: 'Stock',
     orderQuantity: qty,

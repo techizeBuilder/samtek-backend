@@ -13,7 +13,7 @@ export async function runStartupUpdates() {
     }
     // HR permissions that were impossible to give (2026-11-11): once per user.
     try {
-        const { backfillHrPermissions, grantHrFeatureOnce, grantModuleFeatureOnce, ORDER_TRACKING_GRANTS, SALES_FUNNEL_GRANTS, CAMPAIGNS_GRANTS, separatePurchaseOnce } = await import('./hrPermissionBackfill.js');
+        const { backfillHrPermissions, grantHrFeatureOnce, grantModuleFeatureOnce, ORDER_TRACKING_GRANTS, SALES_FUNNEL_GRANTS, CAMPAIGNS_GRANTS, AGENCIES_GRANTS, EXPENSES_GRANTS, EVENT_FLYER_GRANTS, separatePurchaseOnce } = await import('./hrPermissionBackfill.js');
         await backfillHrPermissions();
         await grantHrFeatureOnce('manpowerScore', 'hrManpowerScoreGrantedAt'); // feature 10, 2026-11-13
         await grantHrFeatureOnce('kra', 'hrKraGrantedAt'); // feature 25, 2026-11-23
@@ -35,6 +35,13 @@ export async function runStartupUpdates() {
         await grantModuleFeatureOnce('orderTracking', 'orderTrackingGrantedAt', ORDER_TRACKING_GRANTS); // feature 12, 2026-11-14
         await grantModuleFeatureOnce('salesFunnel', 'salesFunnelGrantedAt', SALES_FUNNEL_GRANTS); // feature 47 slice 2, 2026-12-09
         await grantModuleFeatureOnce('campaigns', 'campaignsGrantedAt', CAMPAIGNS_GRANTS); // feature 47 slice 3, 2026-12-09
+        await grantModuleFeatureOnce('agencies', 'agenciesGrantedAt', AGENCIES_GRANTS); // feature 62, 2026-12-15
+        await grantModuleFeatureOnce('expenses', 'expensesGrantedAt', EXPENSES_GRANTS); // feature 62 slice 2, 2026-12-15 (security row 16)
+        await grantModuleFeatureOnce('eventFlyer', 'eventFlyerGrantedAt', EVENT_FLYER_GRANTS); // security row 16 V1, 2026-12-15
+        const { numberExistingOnce } = await import('./kraTasks/kraEscalation.js');
+        await numberExistingOnce(); // feature 63, 2026-12-15: given tasks without a number get one, oldest first (then a no-op)
+        const { stopStale } = await import('./leads/leadImport.js');
+        await stopStale(); // feature 65, 2026-12-15: a lead import left "Running" by a restart → "Stopped"
         await separatePurchaseOnce(); // Purchase separated from Accounts, 2026-11-16 (docs/purchase-separation)
         const { grantTaskManagementOnce } = await import('./hrPermissionBackfill.js');
         await grantTaskManagementOnce(); // feature 33, 2026-11-25: the Task Management switch, kept on for everyone who has the page

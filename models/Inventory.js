@@ -278,6 +278,7 @@ const itemSchema = new mongoose.Schema({
     powerRequiredRPM: { type: Number, default: null },
     powerRequirements: [{
       powerSource: { type: String, default: '', trim: true },
+      phase: { type: String, default: '', trim: true }, // 15 Dec 2026 (client): Single phase / Three phase, optional
       hp: { type: Number, default: null },
       kwh: { type: Number, default: null },
       rpm: { type: Number, default: null },
@@ -597,6 +598,14 @@ const itemSchema = new mongoose.Schema({
     // must be whole numbers (enforced in inventoryController.js).
     minStock: { type: Number, min: 0, default: 0 },
     reorderQty: { type: Number, min: 0, default: 0 },
+    // Feature 70 (16 Dec 2026): this size's own ₹/kg (null = price pending; the item's one weightUnitPrice is no longer
+    // read for fabrication items). Set by a received purchase of this size, by hand on Purchase → Inventory, once
+    // copied from the item's old price (ItemCopy), or inherited by a leftover from the size it was cut from.
+    weightUnitPrice: { type: Number, default: null },
+    priceSource: { type: String, enum: ['', 'Purchase', 'Manual', 'ItemCopy'], default: '' },
+    priceAt: { type: Date, default: null },
+    priceRef: { type: String, default: '' }, // the PO number of a purchase
+    priceByName: { type: String, default: '' },
   }],
   unitWeightValue: {
     type: Number,

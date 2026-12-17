@@ -55,10 +55,19 @@ app.use(dropUploadsOnRefusal);
 // Feature 40 (2 Dec 2026): while a Platform Backup restore runs, every /api request gets 503 (decision D).
 app.use(pauseMiddleware);
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
-// Aadhaar, PAN and the like aren't public: they open through GET /api/documents/file/:docId.
-app.use('/uploads/documents', (req, res) => res.status(403).json({ message: 'Open this document from inside the app.' }));
-// Conduct notes' files (feature 13) are about people: opened only through the API.
-app.use('/uploads/conduct-notes', (req, res) => res.status(403).json({ message: 'Open this file from inside the app.' }));
+// Closed upload folders, opened only from inside the app (their own routes check who may):
+//   documents        — Aadhaar, PAN and the like: GET /api/documents/file/:docId
+//   conduct-notes    — conduct notes' files (feature 13): through the HR pages' API
+//   marketing-drafts — marketing files not approved yet (feature 60 slice 2): through the library
+// Security, 14 Dec 2026: the blocks were on the plain address only, while the file server below decodes it, so
+// "/uploads/conduct%2Dnotes/…" or "/uploads//documents/…" opened the file without a login. Now the folder is read from
+// the address as the file server reads it.
+const CLOSED_UPLOADS = ['documents', 'conduct-notes', 'marketing-drafts'];
+app.use('/uploads', (req, res, next) => {
+    let p = ''; try { p = decodeURIComponent(req.path); } catch { return res.status(400).end(); }
+    const folder = (path.posix.normalize('/' + p.replace(/\\/g, '/')).split('/').filter(Boolean)[0] || '').toLowerCase().replace(/[. ]+$/, '');
+    return CLOSED_UPLOADS.includes(folder) ? res.status(403).json({ message: 'Open this file from inside the app.' }) : next();
+});
 // Serve static files from uploads directory (for company logos and other uploads) with CORS enabled
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
     setHeaders: (res) => {
@@ -366,6 +375,10 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             app.use('/api/production-dashboard', (await import('./routes/productionDashboard.routes.js')).default);
             app.use('/api/sales-funnel', (await import('./routes/salesFunnel.routes.js')).default); // feature 47 slice 2
             app.use('/api/campaigns', (await import('./routes/campaign.routes.js')).default); // feature 47 slice 3
+            app.use('/api/marketing/agencies', (await import('./routes/agencies.routes.js')).default); // feature 62
+            app.use('/api/login-log', (await import('./routes/loginLog.routes.js')).default); // feature 64
+            app.use('/api/lead-imports', (await import('./routes/leadImport.routes.js')).default); // feature 65
+            app.use('/api/ads-reporting', (await import('./routes/adsReporting.routes.js')).default); // feature 66 (Google Ads reporting)
             // R&D routes
             const rdRoutes = (await import('./routes/rdRoutes.js')).default;
             app.use('/api/rd', rdRoutes);
@@ -383,6 +396,7 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             app.use('/api/qc', qcRoutes);
             console.log('Quality Control routes registered at /api/qc');
             // Marketing routes
+            app.use('/api/marketing/library', (await import('./routes/marketingLibrary.routes.js')).default); // feature 60
             const marketingRoutes = (await import('./routes/marketingRoutes.js')).default;
             app.use('/api/marketing', marketingRoutes);
             console.log('Marketing routes registered at /api/marketing');
@@ -490,10 +504,25 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             try {
                 const cron = (await import('node-cron')).default;
                 const { runBackgroundApiSync } = await import('./controllers/leadController.js');
-                // Runs every 10 minutes
+                const { withCronLock } = await import('./services/cronLockService.js');
+                // Runs every 10 minutes. Feature 50: one server per run (an 8-minute lease), so two servers on one
+                // database can't both pull and get an IndiaMART key blocked (more than 5 calls a minute).
                 cron.schedule('*/10 * * * *', async () => {
                     console.log('⏰ [CRON] Starting automatic background Lead Sync (IndiaMART & IVR)...');
-                    await runBackgroundApiSync();
+                    try { await withCronLock('leadApiSync', 8 * 60 * 1000, runBackgroundApiSync); }
+                    catch (e) { console.error('[CRON] leadApiSync failed:', e.message); }
+                });
+                // Feature 50: the "gone quiet" check of the lead connections, hourly.
+                const { runQuietCheck } = await import('./services/integrations/integrationHealth.js');
+                cron.schedule('5 * * * *', async () => {
+                    try { await withCronLock('integrationQuiet', 30 * 60 * 1000, () => runQuietCheck()); }
+                    catch (e) { console.error('[CRON] integrationQuiet failed:', e.message); }
+                }, { timezone: 'Asia/Kolkata' });
+                // Feature 50 part (b): retry the kept leads every 15 minutes (each row is also claimed one server at a time).
+                const { runRetries } = await import('./services/integrations/failedLeads.js');
+                cron.schedule('*/15 * * * *', async () => {
+                    try { await withCronLock('failedLeadRetry', 10 * 60 * 1000, () => runRetries()); }
+                    catch (e) { console.error('[CRON] failedLeadRetry failed:', e.message); }
                 });
                 console.log('✅ Automatic Lead Sync cron job scheduled (every 10 minutes)');
             }
@@ -796,6 +825,8 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
                 };
                 cron.schedule('10 0 * * *', guarded('kraRoutineDay', () => runRoutineDay()), { timezone: 'Asia/Kolkata' });
                 cron.schedule('30 9 * * *', guarded('kraRemindMorning', () => runReminders('morning')), { timezone: 'Asia/Kolkata' });
+                // Feature 63: a given task still overdue N working days → the department head and the Company Admin, once.
+                cron.schedule('35 9 * * *', guarded('kraEscalate', async () => { const { runEscalations } = await import('./services/kraTasks/kraEscalation.js'); await runEscalations(); }), { timezone: 'Asia/Kolkata' });
                 cron.schedule('30 17 * * *', guarded('kraRemindEvening', () => runReminders('evening')), { timezone: 'Asia/Kolkata' });
                 setTimeout(guarded('kraRoutineCatchUp', () => catchUpOnStart()), 30 * 1000);
                 console.log('✅ KRA routine items (00:10) and task reminders (09:30, 17:30) scheduled');
@@ -818,6 +849,23 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
             }
             catch (cronError) {
                 console.warn('⚠️ Lead follow-up cron setup warning:', cronError.message);
+            }
+            // ─── Feature 66 (15 Dec 2026): Google Ads reporting, the daily pull (06:30 India time; read only) ──
+            try {
+                const cron = (await import('node-cron')).default;
+                const { withCronLock } = await import('./services/cronLockService.js');
+                cron.schedule('30 6 * * *', async () => {
+                    try {
+                        await withCronLock('adsPullGoogle', 30 * 60 * 1000, async () => {
+                            const { runGooglePulls } = await import('./services/ads/googleAdsReporting.js');
+                            await runGooglePulls();
+                        });
+                    } catch (e) { console.error('[CRON] adsPullGoogle failed:', e.message); }
+                }, { timezone: 'Asia/Kolkata' });
+                console.log('✅ Google Ads reporting pull scheduled (06:30)');
+            }
+            catch (cronError) {
+                console.warn('⚠️ Google Ads reporting cron setup warning:', cronError.message);
             }
             // ─── Feature 40 (2 Dec 2026): the nightly Platform Backup (02:00 India time unless the Super Admin changes it) ──
             try {
