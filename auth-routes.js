@@ -44,6 +44,7 @@ import {
 } from './controllers/productController.js';
 import bcrypt from 'bcryptjs';
 import { profileUpload, manpowerUpload } from './middleware/upload.js';
+import { getPrivate, putPrivate, putWeeklyOff } from './controllers/employeeDetailsController.js'; // feature 71
 import path from 'path';
 import fs from 'fs';
 
@@ -418,10 +419,14 @@ router.get('/users/generate-employee-id', verifyToken, getNextEmployeeId);
 router.get('/users/head-approvals', verifyToken, listHeadApprovals);
 router.post('/users/:id/head-approval', verifyToken, decideHeadApproval);
 router.get('/users/:id', verifyToken, getUserById);
-// profileUpload.single() parses multipart/form-data so req.body is populated
-router.post('/users', verifyToken, authorizeRoles(...ADMIN_TIER_ROLES), employeeManagementAdd, profileUpload.single('profilePicture'), createUser);
+// manpowerUpload parses multipart/form-data (req.body + the picture and documents). Feature 71: documents for everyone.
+router.post('/users', verifyToken, authorizeRoles(...ADMIN_TIER_ROLES), employeeManagementAdd, manpowerUpload, createUser);
 // Manpower (2026-11-06): same checks as Add Employee, and the Aadhaar comes with it.
 router.post('/users/manpower', verifyToken, authorizeRoles(...ADMIN_TIER_ROLES), employeeManagementAdd, manpowerUpload, createManpower);
+// Feature 71 (17 Dec 2026): bank / PAN / Aadhaar (the person, HR, the Company Admin) and each person's weekly off (HR).
+router.get('/users/:id/private', verifyToken, getPrivate);
+router.put('/users/:id/private', verifyToken, authorizeRoles(...ADMIN_TIER_ROLES), employeeManagementEdit, putPrivate);
+router.put('/users/:id/weekly-off', verifyToken, authorizeRoles(...ADMIN_TIER_ROLES), employeeManagementEdit, putWeeklyOff);
 router.post('/users/:id/give-login', verifyToken, authorizeRoles(...ADMIN_TIER_ROLES), employeeManagementEdit, giveLogin);
 router.put('/users/:id', verifyToken, gateEmployeeEdit, profileUpload.single('profilePicture'), updateUser);
 router.patch('/users/:id', verifyToken, gateEmployeeEdit, profileUpload.single('profilePicture'), updateUser);

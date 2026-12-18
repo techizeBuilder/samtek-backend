@@ -1,0 +1,19 @@
+# Removed: the old Unit Head routes that made users (17 Dec 2026)
+- **Why (the user's word, after the check):**
+  - these 4 routes made users without an Employee ID and without Add User's checks (company / role rules, feature 71's details);
+  - no client screen calls them;
+  - nobody on dev or production has the Unit Head or Unit Manager role (0 users each).
+- **Removed (server):**
+  - `POST /api/unit-head/sales-persons` (`createUnitHeadSalesPerson`, `controllers/unitHeadController.js`);
+  - `POST /api/unit-head/unit-users` (`createUnitUser`);
+  - `POST /api/unit-head/unit-users/bulk-import` (`bulkImportUnitUsers`);
+  - `POST /api/unit-head/unit-managers` (`createUnitManager`).
+  - The last three are in `controllers/unitHeadUserController.js`; the routes in `routes/unitHeadRoutes.js` (a note marks where they were).
+  - The functions were cut by a parser's own start / end, so nothing else in the files moved.
+- **Removed (client):** `createSalesPerson` in `client/src/api/salesService.js`, defined but imported nowhere.
+- **Kept:** everything else under `/api/unit-head` (lists, edits, customers, orders, inventory, cutoff time), which the client still uses.
+- **Tested:** `unitheadgone` 8:
+  - the 4 routes answer 404 and make nobody;
+  - the GET lists and cutoff time still answer.
+  - The dev server starts.
+- **Undo:** the old files are in the test kit's `pre125/`.

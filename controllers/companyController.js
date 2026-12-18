@@ -9,6 +9,7 @@ import ProductionBatch from '../models/ProductionBatch.js';
 import { Item } from '../models/Inventory.js';
 import DispatchOrder from '../models/DispatchOrder.js';
 import { seedCompanyDepartments } from '../services/departmentSeedService.js';
+import { generateEmployeeId } from '../utils/employeeUtils.js'; // 17 Dec: the Company Admin's Employee ID
 import ServiceTicket from '../models/ComplaintServiceModel.js';
 import { isSuperAdmin, sameCompany, seedCompanyAdminPermissions } from '../services/access/companyAccess.js';
 
@@ -310,6 +311,9 @@ export const createCompany = async (req, res) => {
       }, null, 2));
 
       try {
+        // 17 Dec 2026: the Company Admin made here had no Employee ID (Add User and the import always give one).
+        // The same generator; if it fails, the admin is still made, as before.
+        adminData.employeeId = await generateEmployeeId(company._id).catch(() => undefined);
         const createdAdmin = await User.create(adminData);
         console.log('✅ Company Admin created:', createdAdmin._id, createdAdmin.email);
       } catch (adminError) {

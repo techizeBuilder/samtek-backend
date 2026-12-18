@@ -50,3 +50,9 @@
 - **Regression:** f47-leads 55, f47-control 48, f47-campaigns 62, f47-funnel 72, f50-health 42, f50-retry 35, f51-repeat 35.
 - **Skipped:** phpimport (insertMany; the backfill covers those leads).
 - Client files compile (esbuild).
+
+## Run on production (17 Dec 2026)
+- **After the 16 Dec deploy went live** (the user). Company SAMTEK MACHINERY.
+- **Dry run:** 12,760 IndiaMART leads with no type; 12,664 found (Direct enquiry 5,737, Buy-lead 5,232, Call (PNS) 1,131, Catalog view 564); 96 with no type in their notes (left alone).
+- **Run:** 12,664 written, batch `enqtype-20261217-103456`. **A second dry run:** 0 found.
+- **Undo:** `node scripts/backfillEnquiryType.mjs --undo enqtype-20261217-103456 --company 6ad1afb2fdfd5bf04bc5a982 --db prod --yes`

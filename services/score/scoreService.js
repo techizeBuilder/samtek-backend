@@ -295,7 +295,7 @@ async function monthCards(companyId, q, { userQuery = {}, withDetail = false } =
   // Active people, and anyone deactivated during or after the period (a record is
   // updated when it's deactivated); never everyone who ever worked here (17 Nov 2026).
   let users = await User.find({ companyId, role: { $nin: NOT_SCORED_ROLES }, ...userQuery, $or: [{ isActive: { $ne: false } }, { updatedAt: { $gte: from } }] })
-    .select('fullName username employeeId departmentId isActive joiningDate deviceCode role productionSkillsAdded').lean();
+    .select('fullName username employeeId departmentId isActive joiningDate deviceCode role productionSkillsAdded weeklyOff').lean();
   users = users.filter((u) => !u.joiningDate || new Date(u.joiningDate).getTime() + IST_MS <= Date.parse(`${toDate}T23:59:59Z`));
   if (!users.length) return { ...base, settings, cards: [] };
   const ids = users.map((u) => u._id);
@@ -330,7 +330,7 @@ async function monthCards(companyId, q, { userQuery = {}, withDetail = false } =
       const inputs = inputsList[i];
       const mine = inputs.attendanceOf.get(id) || [];
       days.push(...dayKinds({
-        month: m, person: { joiningDate: u.joiningDate, deviceCode: u.deviceCode },
+        month: m, person: { joiningDate: u.joiningDate, deviceCode: u.deviceCode, weeklyOff: u.weeklyOff },
         attendance: mine, leaves: inputs.leavesOf.get(id) || [],
         leavePaid: inputs.leavePaid, holidays: inputs.holidays, weeklyOffDays: inputs.weeklyOffDays,
       }).filter((d) => inPeriod(d.date)));

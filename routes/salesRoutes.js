@@ -37,6 +37,7 @@ import {
 
 import { companySaleParam } from '../middleware/salesOwnRecords.js'; // security S5
 import { salesMaterial, salesMaterialSend, materialProducts } from '../controllers/materialController.js'; // feature 60 slice 3
+import { getPriceListFormat, savePriceListFormat, saveMyPriceListFormat, clearMyPriceListFormat } from '../controllers/priceListFormatController.js'; // feature 73 (+ 75: each person's own default)
 const salesRouter = express.Router();
 
 // Security S2 (30 Nov 2026): the no-login /debug and /debug-customers routes are removed: debug-customers listed
@@ -166,6 +167,13 @@ salesRouter.post('/create-damage', salesDamagesAdd, createSalespersonDamage);
 salesRouter.put('/update-damage/:id', salesDamagesEdit, updateSalespersonDamage);
 salesRouter.delete('/delete-damage/:id', salesDamagesDelete, deleteSalespersonDamage);
 salesRouter.get('/items', salesOrdersView, getSalespersonItems);
+// Feature 73 (17 Dec 2026): the Price List quotation's Format panel — read with the same gate as its products; the
+// controller lets only the Sales Head / Company Admin / Super Admin save.
+salesRouter.get('/price-list-format', salesOrdersView, getPriceListFormat);
+salesRouter.put('/price-list-format', salesOrdersView, savePriceListFormat);
+// Feature 75 (18 Dec 2026): "Save as my default" / "Back to company format" — anyone who can make a price list, own record only.
+salesRouter.put('/price-list-format/mine', salesOrdersView, saveMyPriceListFormat);
+salesRouter.delete('/price-list-format/mine', salesOrdersView, clearMyPriceListFormat);
 // Feature 60 slice 3 (15 Dec 2026): the Marketing Content page's Material window (no lead), the permission of its product search.
 salesRouter.get('/material', salesOrdersView, salesMaterial);
 salesRouter.get('/material/products', salesOrdersView, materialProducts);

@@ -13,6 +13,7 @@ import * as productMasterImport from '../services/bulkImport/productMasterImport
 import * as motorImport from '../services/bulkImport/motorImport.js'; // feature 22
 import * as plantImport from '../services/bulkImport/plantImport.js'; // feature 22
 import * as peopleImport from '../services/bulkImport/peopleImport.js'; // feature 32
+import * as peopleDetailsImport from '../services/bulkImport/peopleDetailsImport.js'; // feature 71
 
 const router = Router();
 router.use(authenticateToken);
@@ -24,6 +25,8 @@ const motorMasterAdd = checkPermission('rnd', 'motorMaster', 'add');
 const plantMasterAdd = checkPermission('rnd', 'plantMaster', 'add');
 // Feature 32: HR's people import — HR only (not the Company Admin), with Employee Management add.
 const hrPeopleAdd = [authorizeRoles('HR-Admin', 'Super Admin', 'Superadmin'), checkPermission('hrms', 'employeeManagement', 'add')];
+// Feature 71: filling existing people from the employee form's responses — HR, with Employee Management edit.
+const hrPeopleEdit = [authorizeRoles('HR-Admin', 'Super Admin', 'Superadmin'), checkPermission('hrms', 'employeeManagement', 'edit')];
 // Feature 32: the import window's starting password and each role's default permissions (sent as JSON).
 const peopleOpts = (req) => {
   let defaults = {};
@@ -70,7 +73,7 @@ function mount(kind, svc, filename, gate = rndAdd, opts = () => ({})) {
   router.post(`/${kind}/check`, gate, fileOnly, async (req, res) => {
     try {
       const c = await svc.check(req.user.companyId, needFile(req), opts(req));
-      res.json({ success: true, ok: c.problems.length === 0, total: c.total, problems: c.problems, preview: c.preview, counts: c.counts, newValues: c.newValues || [], fromMaster: c.fromMaster || [] });
+      res.json({ success: true, ok: c.problems.length === 0, total: c.total, problems: c.problems, preview: c.preview, counts: c.counts, newValues: c.newValues || [], fromMaster: c.fromMaster || [], skipped: c.skipped || [], ignored: c.ignored || [] });
     } catch (err) { fail(res, err); }
   });
   router.post(`/${kind}/import`, gate, fileOnly, async (req, res) => {
@@ -86,5 +89,6 @@ mount('product-master', productMasterImport, 'product-master-import-template.xls
 mount('motor-master', motorImport, 'motor-master-import-template.xlsx', motorMasterAdd);
 mount('plant-master', plantImport, 'plant-master-import-template.xlsx', plantMasterAdd);
 mount('people', peopleImport, 'people-import-template.xlsx', hrPeopleAdd, peopleOpts);
+mount('people-details', peopleDetailsImport, 'employee-form-template.xlsx', hrPeopleEdit); // feature 71
 
 export default router;

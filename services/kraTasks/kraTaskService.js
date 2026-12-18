@@ -12,7 +12,7 @@ import notificationService from '../notificationService.js';
 import { kraOf, canEditKra } from '../kra/kraService.js';
 import { companyDepartments, departmentOf, departmentNameForRole, departmentPeopleQuery } from '../departmentSeedService.js';
 import Leave from '../../models/Leave.js';
-import { calendarFor, todayIndia, addDays, dayStart, dayEnd } from './kraCalendar.js';
+import { calendarFor, todayIndia, addDays, dayStart, dayEnd, weeklyOffOn } from './kraCalendar.js';
 // Feature 46 (8 Dec 2026): who reviews and who is told.
 import { TOP_ADMINS, HEAD_ROLES, isTopAdmin, isHead, isHrRole, isCompanyBoss, membersOf, reporteeIds, reviewersFor } from './reviewers.js';
 export { TOP_ADMINS, isTopAdmin, isHead };
@@ -305,10 +305,18 @@ const UPDATE_SIZES = ['medium', 'long'];
 async function leaveIdsOn(day) {
   return Leave.distinct('employee', { status: 'APPROVED', fromDate: { $lte: dayEnd(day) }, toDate: { $gte: dayStart(day) } });
 }
-/** { today, working, leave: Set } — is a daily update due today at all, and who is away. */
+/**
+ * { today, working, leave: Set, leaveIds, onLeave: Set, off: Set } — is a daily update due today for anyone, and who
+ * is away. Feature 71: "away" (leave / leaveIds) = on leave OR on their weekly off (their own days, or the company's);
+ * onLeave / off say which.
+ */
 export async function dayCtx(companyId, day = todayIndia()) {
   const [cal, leave] = await Promise.all([calendarFor(companyId, day, 0), leaveIdsOn(day)]);
-  return { today: day, working: cal.isWorking(day), leave: new Set(leave.map(String)), leaveIds: leave };
+  const onLeaveSet = new Set(leave.map(String));
+  if (cal.holidays.has(day)) return { today: day, working: false, leave: onLeaveSet, leaveIds: leave, onLeave: onLeaveSet, off: new Set() };
+  const { off, anyWorks } = await weeklyOffOn(companyId, cal, day);
+  const away = new Set([...onLeaveSet, ...off]);
+  return { today: day, working: anyWorks, leave: away, leaveIds: [...away].map(oid), onLeave: onLeaveSet, off };
 }
 /** Is today's daily update still to write on this task? */
 const needsUpdate = (o, ctx) => !!ctx && ctx.working && o.type !== 'routine' && UPDATE_SIZES.includes(o.size) && OPEN.includes(o.status)
@@ -836,7 +844,7 @@ export async function todayFor(user) {
   const v = (t) => view(t, r, ctx);
   const endToday = dayEnd(ctx.today);
   return {
-    today: ctx.today, working: ctx.working, onLeave: ctx.leave.has(String(user._id)),
+    today: ctx.today, working: ctx.working && !ctx.off?.has(String(user._id)), onLeave: (ctx.onLeave || ctx.leave).has(String(user._id)), weeklyOff: !!ctx.off?.has(String(user._id)), // feature 71
     routine: routine.map(v),
     updates: open.filter((t) => needsUpdate(t, ctx)).map(v),
     due: open.filter((t) => new Date(t.dueAt) <= endToday).map(v),

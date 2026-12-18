@@ -6,12 +6,19 @@
 //   per hour  = per day ÷ that day's shift hours            (no shifts → 8)
 //   labour    = Σ hours that day × per hour that day
 import { monthDates, weekday } from '../payroll/payrollCalc.js';
+import { offDaysOn } from '../people/weeklyOff.js';
+// Feature 71 (17 Dec 2026): `weeklyOffDays` may also be a person ({ weeklyOff }) with the company's days, as
+// { person, companyDays }: each date then uses the person's own days (services/people/weeklyOff.js).
 
 const n = (v) => Number(v) || 0;
 const round2 = (v) => Math.round(v * 100) / 100;
 
 /** Days in the month that aren't a weekly off. Holidays count, as in payroll. */
 export function workingDaysIn(month, weeklyOffDays = [0]) {
+  if (weeklyOffDays && !Array.isArray(weeklyOffDays) && weeklyOffDays.person) {
+    const { person, companyDays } = weeklyOffDays;
+    return monthDates(month).filter((d) => !offDaysOn(person, d, companyDays).includes(weekday(d))).length;
+  }
   const off = new Set((weeklyOffDays || []).map(Number));
   return monthDates(month).filter((d) => !off.has(weekday(d))).length;
 }

@@ -49,7 +49,7 @@ export async function loadCompanyInputs(companyId, month, { userIds } = {}) {
     ? { companyId, _id: { $in: userIds } }
     : { companyId, $or: [{ isActive: { $ne: false } }, { updatedAt: { $gte: monthStart } }] };
   const users = await User.find(userQuery)
-    .select('fullName username employeeId deviceCode joiningDate isActive canLogin role')
+    .select('fullName username employeeId deviceCode joiningDate isActive canLogin role weeklyOff')
     .lean();
   const ids = users.map((u) => u._id);
   const startAt = new Date(`${first}T00:00:00+05:30`), endAt = new Date(`${last}T23:59:59.999+05:30`);
@@ -89,7 +89,7 @@ export function payFor(inputs, user, today = indiaDate()) {
   const id = String(user._id);
   const days = dayKinds({
     month: inputs.month, today,
-    person: { joiningDate: user.joiningDate, deviceCode: user.deviceCode },
+    person: { joiningDate: user.joiningDate, deviceCode: user.deviceCode, weeklyOff: user.weeklyOff },
     attendance: inputs.attendanceOf.get(id) || [],
     leaves: inputs.leavesOf.get(id) || [],
     leavePaid: inputs.leavePaid,

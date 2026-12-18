@@ -4,6 +4,7 @@
 // Salary is for working days. A weekly off isn't a working day: not paid, not
 // absence, not counted. Each other day gets one kind, the first rule that matches.
 import { indiaDate } from '../deviceSync/deviceProcess.js';
+import { offDaysOn } from '../people/weeklyOff.js'; // feature 71: each person's own weekly off
 
 export const KINDS = ['weeklyOff', 'notJoined', 'notYet', 'paidHoliday', 'unpaidHoliday', 'present', 'halfDay', 'paidLeave', 'unpaidLeave', 'absent'];
 
@@ -31,9 +32,10 @@ const dayRange = (from, to) => {
 
 /**
  * One entry per date: { date, kind, pay, lop, worked }.
- * person: { joiningDate, deviceCode }; attendance: rows with date 'YYYY-MM-DD';
+ * person: { joiningDate, deviceCode, weeklyOff }; attendance: rows with date 'YYYY-MM-DD';
  * leaves: approved, { fromDate, toDate, leaveType }; leavePaid(name) → boolean;
- * holidays: [{ date (any Date or 'YYYY-MM-DD'), paid }]; weeklyOffDays: [0..6].
+ * holidays: [{ date (any Date or 'YYYY-MM-DD'), paid }]; weeklyOffDays: [0..6] (the company's).
+ * Feature 71: a person with their own weekly off (person.weeklyOff, dated) uses theirs on each day.
  */
 export function dayKinds({ month, today = indiaDate(), person = {}, attendance = [], leaves = [], leavePaid = () => false, holidays = [], weeklyOffDays = [0] }) {
   const att = new Map(attendance.map((a) => [a.date, a]));
@@ -47,7 +49,7 @@ export function dayKinds({ month, today = indiaDate(), person = {}, attendance =
   return monthDates(month).map((date) => {
     const a = att.get(date);
     const w = worked(a);
-    const offDay = weeklyOffDays.includes(weekday(date));
+    const offDay = offDaysOn(person, date, weeklyOffDays).includes(weekday(date));
     const isOff = onDevice ? a?.status === 'WEEKLY_OFF' || (!a && offDay) : offDay;
     const day = (kind, pay = 0, lop = 0) => ({ date, kind, pay, lop, worked: w });
 

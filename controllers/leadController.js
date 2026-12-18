@@ -275,6 +275,12 @@ const sourceRe = (s) => new RegExp(`^\\s*${String(s).trim().split(/\s+/).map(esc
 const IST_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const dayStartIST = (v) => (IST_DAY.test(String(v)) ? new Date(`${v}T00:00:00+05:30`) : new Date(v));
 const dayEndIST = (v) => (IST_DAY.test(String(v)) ? new Date(`${v}T23:59:59.999+05:30`) : new Date(v));
+// Feature 72 (17 Dec 2026): "today" for the follow-up tabs and cards is the India day, as follow-up dates are saved
+// (India midnight). The server's own clock (setHours) is UTC on production: today ran 05:30–05:30 India time, so a lead
+// moved to tomorrow still counted as today. → { today, tomorrow } as Dates.
+const followUpDays = () => { const today = dayStartIST(todayIndia()); return { today, tomorrow: new Date(today.getTime() + 86400000) }; };
+// Feature 72: a new lead = nobody has changed its stage or its status yet (decision D), and it is open.
+const NEW_LEAD = { status: 'New', stage: { $in: ['N/A', '', null] } };
 
 // GET /api/leads/sources-in-use: every source written on the company's leads (for the list's Source filter, next to
 // the company's source list). One index walk (companyId + source).
@@ -385,19 +391,13 @@ export const getLeads = async (req, res) => {
         // Cruncher/Sales Head sees leads with no assignee — IndiaMART + other unassigned
         query.assignedTo = { $in: [null, undefined] };
       } else if (status === "Today's Follow-up") {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const tomorrow = new Date(today);
-        tomorrow.setDate(tomorrow.getDate() + 1);
+        const { today, tomorrow } = followUpDays(); // feature 72: India days
         query.nextFollowUpDate = { $gte: today, $lt: tomorrow };
       } else if (status === "Pending Follow-up") {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
+        const { today } = followUpDays();
         query.nextFollowUpDate = { $lt: today };
       } else if (status === "Upcoming Follow-up") {
-        const tomorrow = new Date();
-        tomorrow.setHours(0, 0, 0, 0);
-        tomorrow.setDate(tomorrow.getDate() + 1);
+        const { tomorrow } = followUpDays();
         query.nextFollowUpDate = { $gte: tomorrow };
       } else if (status === "Lead Observer") {
         query.observer = req.user._id;
@@ -406,7 +406,8 @@ export const getLeads = async (req, res) => {
       } else if (status === "Dealer") {
         query.customerType = 'Dealer';
       } else if (status === "New Leads") {
-        query.status = 'New';
+        Object.assign(query, NEW_LEAD); // feature 72: stage and status untouched, open
+        andConditions.push(resultFilter('Open', await getDisqualifyReasons(req.user.companyId)));
       } else if (status === "Disqualified" || status === "Lost") {
         andConditions.push(resultFilter('Lost', await getDisqualifyReasons(req.user.companyId))); // feature 47
       } else if (status === "Nurture") {
@@ -638,10 +639,7 @@ export const getLeadDashboardStats = async (req, res) => {
     }
     // Cruncher / Sales Head / other roles: full company visibility (same as getLeads)
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    const { today, tomorrow } = followUpDays(); // feature 72: India days, the same as the tabs
 
     const disqualifyReasons = await getDisqualifyReasons(req.user.companyId);
     // Feature 45 (5 Dec 2026): like the tabs, the active and follow-up cards leave disqualified leads out.
@@ -658,7 +656,7 @@ export const getLeadDashboardStats = async (req, res) => {
       Lead.countDocuments({ ...active, nextFollowUpDate: { $lt: today } }),
       Lead.countDocuments({ ...active, nextFollowUpDate: { $gte: tomorrow } }),
       Lead.countDocuments({ ...active, assignedTo: { $in: [null, undefined] } }),
-      Lead.countDocuments({ ...query, status: 'New' }),
+      Lead.countDocuments({ ...active, ...NEW_LEAD }), // feature 72: the New Leads tab's rule
       Lead.countDocuments({ ...query, observer: req.user._id }),
       Lead.countDocuments({ ...query, customerType: 'Customer' }),
       Lead.countDocuments({ ...query, customerType: 'Dealer' }),

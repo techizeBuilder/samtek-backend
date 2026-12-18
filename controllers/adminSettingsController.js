@@ -109,6 +109,9 @@ const DEFAULT_HRMS_DOCUMENT_TYPES = [
   { key: 'PAN', label: 'PAN Card', description: 'Scanned copy of PAN card' },
   { key: 'MARKSHEET_12', label: '12th Marksheet', description: 'Class 12 / senior secondary marksheet' },
   { key: 'PASSBOOK', label: 'Bank Passbook', description: 'First page of bank passbook / cancelled cheque' },
+  // Feature 71 (17 Dec 2026): HR's employee form also asks for these. Companies made before: scripts/addHrmsDocTypes.mjs
+  { key: 'QUALIFICATION', label: 'Highest Qualification', description: 'Certificate / marksheet of the highest qualification' },
+  { key: 'EXPERIENCE_LETTER', label: 'Experience Letter', description: 'Previous company experience / relieving letter (if any)' },
 ].map((d, i) => ({ ...d, order: i }));
 
 // Every role already built into the system (Sidebar/permissions/route-guards

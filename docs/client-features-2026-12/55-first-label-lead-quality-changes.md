@@ -45,3 +45,9 @@
 - **Regression:** f47-leads 55, f47-funnel 72, f47-funneldash 24, f47-campaigns 62, f51-repeat 35, f52-sourcelock 22, f54-nurture-groups 17: all passed. f47-control 48 (its 2 failures before noon were an older bug in campaign spend, fixed the same day: see `daily report/2026-12-14.md`).
   - **f47-leads was updated:** its move to Contacted now sends a label (decision C).
 - Client files compile (esbuild). Not browser-tested yet.
+
+## Run on production (17 Dec 2026)
+- **After the 16 Dec deploy went live** (the user). Company SAMTEK MACHINERY.
+- **Dry run:** 13,778 leads with no first label; 674 found from their history (Cold 580, Warm 55, Hot 39; 18 changed label later); 0 from status alone; 13,104 have never had a label (left alone).
+- **Run:** 674 written, batch `flabel-20261217-103507`. **A second dry run:** 0 found.
+- **Undo:** `node scripts/backfillFirstLabels.mjs --undo flabel-20261217-103507 --company 6ad1afb2fdfd5bf04bc5a982 --db prod --yes`
