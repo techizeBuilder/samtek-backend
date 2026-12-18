@@ -18,7 +18,7 @@ import notificationService from '../notificationService.js';
 import { kraOfMany } from '../kra/kraService.js';
 import { reviewersFor } from './reviewers.js';
 import { companyDepartments, departmentOf } from '../departmentSeedService.js';
-import { calendarFor, previousWorkingDay, onLeave, todayIndia, addDays, weekdayOf, atTime, dayStart, dayEnd } from './kraCalendar.js';
+import { calendarFor, previousWorkingDay, onLeave, todayIndia, addDays, weekdayOf, atTime, dayStart, dayEnd, anyOwnWeeklyOff } from './kraCalendar.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const runs = () => mongoose.connection.collection('kraroutineruns');
@@ -86,15 +86,19 @@ export async function runRoutineDay(day = todayIndia(), { companyId = null, forc
     const missed = await markMissed(C, day);
     await acceptUnreviewed(C, day);
     const cal = await calendarFor(C, day, 35);
-    const working = cal.isWorking(day);
+    // Feature 71: each person's own weekly off. A holiday is everyone's; on the company's weekly off only people
+    // whose own days make it a working day get items (none, when nobody has their own days).
+    let working = cal.isWorking(day);
     let created = 0;
-    if (working) {
-      const people = await User.find({ companyId: { $in: [C, String(C)] }, isActive: { $ne: false }, canLogin: { $ne: false } }).select('fullName username role departmentId').lean();
+    if (!cal.holidays.has(day) && (working || await anyOwnWeeklyOff(C))) {
+      const all = await User.find({ companyId: { $in: [C, String(C)] }, isActive: { $ne: false }, canLogin: { $ne: false } }).select('fullName username role departmentId weeklyOff').lean();
+      const people = all.filter((p) => cal.isWorkingFor(p, day));
+      working = people.length > 0;
       const [kras, away, depts] = await Promise.all([kraOfMany(C, people, day), onLeave(people.map((p) => p._id), day), companyDepartments(C)]);
-      const prev = previousWorkingDay(cal, day);
       const docs = [];
       for (const p of people) {
         if (away.has(String(p._id))) continue;
+        const prev = previousWorkingDay(cal, day, p); // their own working days
         const k = kras.get(String(p._id));
         if (!k) continue;
         for (const item of k.items) {
@@ -145,7 +149,8 @@ export async function runReminders(kind, day = todayIndia(), { companyId = null,
   const bells = [];
   for (const C of companies) {
     const cal = await calendarFor(C, day, 0);
-    if (!cal.isWorking(day)) continue;
+    // Feature 71: not on a holiday; on the company's weekly off only for people whose own days make it a working day.
+    if (cal.holidays.has(day) || (!cal.isWorking(day) && !(await anyOwnWeeklyOff(C)))) continue;
     const start = dayStart(day), end = dayEnd(day);
     const lines = new Map(); // userId → [text]
     const add = (u, text) => { const k = String(u); if (!lines.has(k)) lines.set(k, []); lines.get(k).push(text); };
@@ -201,9 +206,11 @@ export async function runReminders(kind, day = todayIndia(), { companyId = null,
     }
     if (!lines.size) continue;
     const away = await onLeave([...lines.keys()], day);
+    const people = new Map((await User.find({ _id: { $in: [...lines.keys()].map(oid) } }).select('weeklyOff').lean()).map((p) => [String(p._id), p]));
     const title = kind === 'morning' ? "Today's tasks" : 'Before you finish today';
     for (const [u, texts] of lines) {
       if (away.has(u)) continue;
+      if (!cal.isWorkingFor(people.get(u) || {}, day)) continue; // feature 71: their weekly off
       const message = texts.join(' ');
       bells.push({ userId: u, company: String(C), title, message });
       if (send) await bell(u, C, title, message);

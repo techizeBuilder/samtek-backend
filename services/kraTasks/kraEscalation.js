@@ -48,13 +48,14 @@ export async function numberExistingOnce() {
   return { numbered: done };
 }
 
-/** Working days strictly between the due day and today, without the person's leave (null = more than LOOK_BACK). */
-function workingDaysOverdue(cal, dueDay, today, leaves = []) {
+/** Working days strictly between the due day and today, without the person's leave (null = more than LOOK_BACK).
+ * Feature 71: the person's own working days when given (their weekly off). */
+function workingDaysOverdue(cal, dueDay, today, leaves = [], person = null) {
   let n = 0;
   for (let i = 1; i <= LOOK_BACK; i++) {
     const d = addDays(dueDay, i);
     if (d >= today) return n;
-    if (cal.isWorking(d) && !leaves.some((l) => l.from <= d && d <= l.to)) n++;
+    if ((person ? cal.isWorkingFor(person, d) : cal.isWorking(d)) && !leaves.some((l) => l.from <= d && d <= l.to)) n++;
   }
   return null;
 }
@@ -79,7 +80,8 @@ export async function runEscalations({ companyId = null, now = new Date(), send 
     const leaveRows = await Leave.find({ employee: { $in: people }, status: 'APPROVED', fromDate: { $lte: dayEnd(addDays(today, -1)) }, toDate: { $gte: dayStart(firstDue) } }).select('employee fromDate toDate').lean();
     const leaves = new Map();
     for (const l of leaveRows) { const k = String(l.employee); if (!leaves.has(k)) leaves.set(k, []); leaves.get(k).push({ from: dayOf(l.fromDate), to: dayOf(l.toDate) }); }
-    const due = tasks.filter((t) => { const n = workingDaysOverdue(cal, dayOf(t.dueAt), today, leaves.get(String(t.person))); return n === null || n >= N; });
+    const own = new Map((await User.find({ _id: { $in: people }, 'weeklyOff.0': { $exists: true } }).select('weeklyOff').lean()).map((u) => [String(u._id), u])); // feature 71
+    const due = tasks.filter((t) => { const n = workingDaysOverdue(cal, dayOf(t.dueAt), today, leaves.get(String(t.person)), own.get(String(t.person)) || null); return n === null || n >= N; });
     if (!due.length) continue;
     // Who is told: the person's department head(s) and the Company Admin; never the person or the giver.
     const [users, depts] = await Promise.all([

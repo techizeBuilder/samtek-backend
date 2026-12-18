@@ -65,3 +65,10 @@
 - **Regression:** f49-autoassign 35, f47-leads 55, f47-funnel 72, f50-health 42, f50-retry 35.
 - **Skipped:** phpimport (it inserts with insertMany, so no save hook; the backfill covers those leads).
 - Client files compile (esbuild).
+
+## Run on production (17 Dec 2026)
+- **After the 16 Dec deploy went live** (the user). Company SAMTEK MACHINERY (`6ad1afb2fdfd5bf04bc5a982`).
+- **Dry run:** 13,778 leads, 13,765 with a key, 13 with none, 11,616 buyers, 2,149 repeat leads; 13,777 to write.
+- **Run:** 13,777 written, batch `mkey-20261217-103447`. **A second dry run:** 0 to write.
+- **Undo:** `node scripts/backfillMobileKeys.mjs --undo mkey-20261217-103447 --company 6ad1afb2fdfd5bf04bc5a982 --db prod --yes`
+- **Noticed:** one of the top "buyers" is a number ending 9999 (9 leads), probably a placeholder number like 9999999999. Only 0000000000 is treated as no number.

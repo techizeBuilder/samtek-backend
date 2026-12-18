@@ -11,7 +11,6 @@ import {
   getUnitHeadSales,
   getUnitHeadSalesPersons,
   getUnitHeadSalesPersonOrders,
-  createUnitHeadSalesPerson,
   updateUnitHeadSalesPerson,
   deleteUnitHeadSalesPerson,
   getUnitHeadSalesPersonById,
@@ -38,16 +37,13 @@ import {
 // Import Unit User management functions (all unit roles)
 import {
   getUnitUsers,
-  createUnitUser,
   updateUnitUser,
   updateUnitUserPassword,
   deleteUnitUser,
   getUnitUserById,
   getUnitHeadCompanyInfo,
-  bulkImportUnitUsers,
   // Keep existing functions for backward compatibility
   getUnitManagers,
-  createUnitManager,
   updateUnitManager,
   updateUnitManagerPassword,
   deleteUnitManager,
@@ -146,10 +142,8 @@ router.get('/sales-persons/:id',
   getUnitHeadSalesPersonById
 );
 
-router.post('/sales-persons', 
-  checkPermission('unitHead', 'sales', 'add'), 
-  createUnitHeadSalesPerson
-);
+// 17 Dec 2026: the routes that made users here (sales-persons, unit-users, unit-users/bulk-import, unit-managers)
+// were removed: no screen called them and they skipped Add User's checks. People are added with Add User.
 
 router.put('/sales-persons/:id', 
   checkPermission('unitHead', 'sales', 'edit'), 
@@ -324,16 +318,6 @@ router.get('/unit-users/:userId',
   getUnitUserById
 );
 
-router.post('/unit-users', 
-  checkPermission('unitHead', 'userManagement', 'add'), 
-  createUnitUser
-);
-
-router.post('/unit-users/bulk-import', 
-  checkPermission('unitHead', 'userManagement', 'add'), 
-  bulkImportUnitUsers
-);
-
 router.put('/unit-users/:userId', 
   checkPermission('unitHead', 'userManagement', 'edit'), 
   updateUnitUser
@@ -358,11 +342,6 @@ router.get('/unit-managers',
 router.get('/unit-managers/:userId', 
   checkPermission('unitHead', 'userManagement', 'view'), 
   getUnitManagerById
-);
-
-router.post('/unit-managers', 
-  checkPermission('unitHead', 'userManagement', 'add'), 
-  createUnitManager
 );
 
 router.put('/unit-managers/:userId', 

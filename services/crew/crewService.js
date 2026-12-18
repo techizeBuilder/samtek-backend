@@ -95,15 +95,18 @@ async function crewHours(companyId, entries, window, now = Date.now()) {
 // rate that day (docs/client-features-2026-11/02f-labour-cost-logic.md §4–§5).
 async function priceRun(companyId, perPerson) {
   const ids = perPerson.map((p) => p.person);
-  const [salaries, weeklyOff] = await Promise.all([
+  const [salaries, weeklyOff, offPeople] = await Promise.all([
     SalaryStructure.find({ employee: { $in: ids } }).select('employee basic hra otherAllowance').lean(),
     weeklyOffDaysFor(companyId),
+    User.find({ _id: { $in: ids }, 'weeklyOff.0': { $exists: true } }).select('weeklyOff').lean(), // feature 71
   ]);
   const salaryOf = new Map(salaries.map((s) => [String(s.employee), s]));
+  const ownOff = new Map(offPeople.map((u) => [String(u._id), u]));
+  const offFor = (id) => (ownOff.has(String(id)) ? { person: ownOff.get(String(id)), companyDays: weeklyOff } : weeklyOff);
   let labour = 0;
   const byPerson = perPerson.map((p) => {
     const days = (p.days || []).filter((d) => d.hours > 0).map((d) => ({ date: d.date, hours: d.hours, shiftHours: d.shiftHours ?? 8 }));
-    const r = personLabour(days, salaryOf.get(String(p.person)) || null, weeklyOff);
+    const r = personLabour(days, salaryOf.get(String(p.person)) || null, offFor(p.person));
     labour += r.labour;
     return { person: p.person, team: p.team || null, personHours: p.hours, days, labour: r.labour, missing: r.missing };
   });
@@ -909,7 +912,8 @@ export async function unitLabour(companyId, orderRef, unitIndex) {
 export async function refillMissingLabour(companyId, personId) {
   const salary = await SalaryStructure.findOne({ employee: personId }).select('basic hra otherAllowance').lean();
   if (!(grossOf(salary) > 0)) return [];
-  const weeklyOff = await weeklyOffDaysFor(companyId);
+  const [companyOff, me] = await Promise.all([weeklyOffDaysFor(companyId), User.findById(personId).select('weeklyOff').lean()]);
+  const weeklyOff = me?.weeklyOff?.length ? { person: me, companyDays: companyOff } : companyOff; // feature 71
   const runs = await StepRun.find({ company: companyId, byPerson: { $elemMatch: { person: personId, missing: true } } });
   const builds = new Map();
   for (const run of runs) {

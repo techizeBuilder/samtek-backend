@@ -116,6 +116,40 @@ const userSchema = new mongoose.Schema({
     trim: true,
     default: ''
   },
+  // Feature 71 (17 Dec 2026): the rest of HR's employee form, all optional (decision B).
+  // docs/client-features-2026-12/71-employee-details-logic.md. `address` above is the current address,
+  // `email` the official (login) one (decision A). Bank / PAN / Aadhaar are NOT here: models/EmployeePrivate.js
+  // (only the person, HR and the Company Admin read them, decision C). Cleaned by services/people/employeeChecks.js.
+  permanentAddress: { type: String, trim: true },
+  relativeName: { type: String, trim: true }, // Father / Mother / Spouse name
+  maritalStatus: { type: String, enum: ['Single', 'Married', 'Divorced', 'Widowed'] },
+  bloodGroup: { type: String, enum: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] },
+  personalEmail: { type: String, trim: true, lowercase: true },
+  emergencyContact: {
+    name: { type: String, trim: true },
+    relation: { type: String, trim: true },
+    mobile: { type: String, trim: true },
+  },
+  reportingManager2: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, // a record only (decision D): approvals stay with reportingManager
+  officialMobile: { type: String, trim: true },
+  qualification: { type: String, trim: true },
+  passingYear: { type: Number },
+  previousCompany: { type: String, trim: true },
+  previousDesignation: { type: String, trim: true },
+  experienceYears: { type: Number },
+  // Decision E: this person's own weekly off, changed from a date (services/people/weeklyOff.js). On a day, the
+  // entry with the latest `from` on or before it applies; none (or no days) = the company's days. Set only by HR /
+  // the Company Admin (PUT /api/users/:id/weekly-off), never inside a month already paid.
+  weeklyOff: {
+    type: [{
+      _id: false,
+      days: { type: [Number], default: undefined },
+      from: { type: String, required: true }, // 'YYYY-MM-DD'
+      by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      at: Date,
+    }],
+    default: undefined,
+  },
   gender: {
     type: String,
     enum: ['Male', 'Female', 'Other', 'Select', '']

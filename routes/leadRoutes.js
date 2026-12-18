@@ -1,6 +1,7 @@
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
 import { ownLeadParam } from '../middleware/salesOwnRecords.js'; // security S9
+import { getQuotationDraft, saveQuotationDraft } from '../controllers/quotationDraftController.js'; // feature 76
 import {
   createLead,
   getLeads,
@@ -109,6 +110,9 @@ router.post('/:id/material/ask',          leadsView, leadMaterialAsk);
 router.get('/:id/product-warranty',       leadsView, getLeadProductWarranty); // feature 43
 router.get('/:id/quotation',              leadsView, getLeadQuotation);
 router.get('/:id/quotation-history',      leadsView, getLeadQuotationHistory);
+// Feature 76 (18 Dec 2026): the quotation saved on the server for "Update Quotation" (ownLeadParam guards :id).
+router.get('/:id/quotation-draft',        leadsView, getQuotationDraft);
+router.put('/:id/quotation-draft',        leadsEdit, saveQuotationDraft);
 router.get('/:id/quotation-history/:historyId', leadsView, getLeadQuotationHistoryItem);
 router.get('/:id',                        leadsView, getLeadById);
 router.put('/:id',                        leadsEdit, updateLead);

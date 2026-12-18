@@ -21,11 +21,63 @@ import {
 // Feature 34 (26 Nov 2026): custom roles = a cut-down version of one built-in role.
 import { resolveRole, trimToAllowed, defaultsFor, needsCustomApproval, customRoleFields, customRolesOf } from '../services/access/customRoles.js';
 import { applyRoleLimits, exceedsRoleLimits } from '../services/access/roleLimits.js'; // 26 Nov: Store's R&D views
+// Feature 71 (17 Dec 2026): the rest of HR's employee form. docs/client-features-2026-12/71-employee-details-logic.md
+import { cleanDetails, cleanPrivate, firstError } from '../services/people/employeeChecks.js';
+import { cleanDays } from '../services/people/weeklyOff.js';
+import { writePrivate, createMonthlySalary, cleanSalary, duplicateWarnings } from '../services/people/employeeDetails.js';
+import EmployeePrivate from '../models/EmployeePrivate.js';
+import SalaryStructure from '../models/SalaryStructure.js';
 
 // Security re-check M4 (27 Nov 2026): what a colleague may see of someone they don't manage: who they are,
 // not their contact details, date of birth, device code, permissions or HR notes.
 const USER_CARD_FIELDS = '_id fullName username employeeId role customRoleName departmentId designationId companyId profilePicture isActive';
 const userCard = (u) => Object.fromEntries(USER_CARD_FIELDS.split(' ').filter((k) => u?.[k] !== undefined).map((k) => [k, u[k]]));
+
+// Feature 71 (17 Dec 2026): Add User's other details, all checked before anything is saved.
+// → { set (User fields), privateSet, salary, weeklyDays } or { error, errors }.
+const indiaDay = (d) => new Date(new Date(d).getTime() + 19800000).toISOString().slice(0, 10);
+async function extraDetailsFor(body = {}, companyId) {
+  const d = cleanDetails(body);
+  const p = cleanPrivate(body);
+  const errors = { ...d.errors, ...p.errors };
+  const salary = cleanSalary(body.monthlySalary);
+  if (salary?.error) errors.monthlySalary = salary.error;
+  const wk = cleanDays(body.weeklyOffDays);
+  if (wk.error) errors.weeklyOffDays = wk.error;
+  const set = { ...d.set };
+  const rm2 = String(body.reportingManager2 || '').trim();
+  if (rm2) {
+    if (!mongoose.isValidObjectId(rm2) || !(await User.exists({ _id: rm2, companyId }))) errors.reportingManager2 = 'That second reporting manager is not in this company.';
+    else set.reportingManager2 = rm2;
+  }
+  if (Object.keys(errors).length) return { error: firstError(errors), errors };
+  const privateSet = Object.fromEntries(Object.entries(p.set).filter(([, v]) => v));
+  return { set, privateSet, salary: salary || 0, weeklyDays: wk.days };
+}
+/** After the person is saved: bank / ID, the starting salary, HR's documents (Verified). Throws on failure. */
+async function saveExtras(user, extra, files, actor) {
+  const warnings = [];
+  if (Object.keys(extra.privateSet || {}).length) {
+    await writePrivate(user.companyId, user._id, extra.privateSet, actor);
+    warnings.push(...await duplicateWarnings(user.companyId, user._id, extra.privateSet));
+  }
+  if (extra.salary > 0) await createMonthlySalary(user.companyId, user._id, extra.salary);
+  for (const f of (files || []).filter((x) => x.fieldname === 'aadhaar' || x.fieldname.startsWith('doc_'))) {
+    await UserDocument.create({
+      userId: user._id, companyId: user.companyId, type: f.fieldname === 'aadhaar' ? 'AADHAAR' : f.fieldname.slice(4),
+      fileUrl: `uploads/documents/${f.filename}`, status: 'VERIFIED', verifiedBy: actor._id, verifiedAt: new Date(),
+    });
+  }
+  return warnings;
+}
+/** Undo of a half-made person's extras (no transactions: standalone Mongo). */
+async function removeExtras(userId) {
+  await Promise.all([
+    UserDocument.deleteMany({ userId }).catch(() => {}),
+    EmployeePrivate.deleteMany({ user: userId }).catch(() => {}),
+    SalaryStructure.deleteMany({ employee: userId }).catch(() => {}),
+  ]);
+}
 
 // Feature 30 (24 Nov 2026): a user's department and designation must be their own company's.
 // Returns why not, or null. Blank values are fine (nothing to check); so is a user with no company.
@@ -374,7 +426,8 @@ export const getUserById = async (req, res) => {
       .populate('branchId', 'name')
       .populate('departmentId', 'name')
       .populate('designationId', 'name')
-      .populate('reportingManager', 'fullName name email profilePicture');
+      .populate('reportingManager', 'fullName name email profilePicture')
+      .populate('reportingManager2', 'fullName name'); // feature 71
 
     // Feature 27 (24 Nov 2026): another company's user reads as not found.
     if (!user || (!isSuperAdmin(req.user) && !sameCompany(req.user, user.companyId))) {
@@ -398,6 +451,9 @@ export const getUserById = async (req, res) => {
 };
 
 export const createUser = async (req, res) => {
+  // Feature 71: documents come with Add User now; any refusal or failure leaves no file behind.
+  const files = Array.isArray(req.files) ? req.files : [];
+  res.on('finish', () => { if (res.statusCode >= 400) removeFiles(files); });
   try {
     const {
       username, email, password, fullName, role: roleSent, unit, companyId, branchId, departmentId, designationId, permissions, isActive,
@@ -486,6 +542,8 @@ export const createUser = async (req, res) => {
     if (finalDeviceCode && await deviceCodeTaken(finalCompanyId, finalDeviceCode)) {
       return res.status(400).json({ message: `Device code ${finalDeviceCode} is already given to someone in this company.`, success: false });
     }
+    const extra = await extraDetailsFor(req.body, finalCompanyId); // feature 71
+    if (extra.error) return res.status(400).json({ message: extra.error, errors: extra.errors, success: false });
 
     let finalEmployeeId = employeeId;
     if (!finalEmployeeId && finalCompanyId) {
@@ -538,6 +596,11 @@ export const createUser = async (req, res) => {
       serviceZone: role === 'Complaint Management Employee' ? (serviceZone || finalUnit || '') : '',
       ...(finalDeviceCode ? { deviceCode: finalDeviceCode } : {}),
       ...customRoleFields(customRole).set, // feature 34
+      ...extra.set, // feature 71
+      ...(extra.weeklyDays ? { weeklyOff: [{ days: extra.weeklyDays, from: indiaDay(joiningDate || new Date()), by: req.user._id, at: new Date() }] } : {}),
+      // 17 Dec 2026 fix: the photo HR picks on Add User was sent but never saved (as the no-login path and the
+      // profile's own upload do: the file name).
+      ...((() => { const pic = files.find((f) => f.fieldname === 'profilePicture'); return pic ? { profilePicture: pic.filename } : {}; })()),
     };
 
     // Feature 31: a Department Head added by HR is saved inactive and waits for the Company Admin.
@@ -550,6 +613,15 @@ export const createUser = async (req, res) => {
 
     const user = new User(userData);
     await user.save();
+    let warnings = [];
+    try {
+      warnings = await saveExtras(user, extra, files, req.user); // feature 71
+    } catch (e) {
+      console.error('Create user extras error:', e.message);
+      await removeExtras(user._id);
+      await User.deleteOne({ _id: user._id }).catch(() => {});
+      return res.status(500).json({ message: 'Could not save this person\'s details. Nothing was saved; please try again.', success: false });
+    }
     await applyCodeQuietly(finalCompanyId, finalDeviceCode);
     if (waits) await notifyCompanyAdmin(user, req.user);
     const { password: _, ...userWithoutPassword } = user.toObject();
@@ -557,7 +629,7 @@ export const createUser = async (req, res) => {
 
     res.status(201).json({
       message: waits ? SENT_MESSAGE : 'User created successfully',
-      success: true, pendingApproval: waits, user: userWithoutPassword,
+      success: true, pendingApproval: waits, user: userWithoutPassword, warnings,
     });
   } catch (error) {
     console.error('Create user error:', error);
@@ -633,6 +705,8 @@ export const createManpower = async (req, res) => {
     if (await deviceCodeTaken(companyId, deviceCode)) {
       return refuse(`Device code ${deviceCode} is already given to someone in this company.`);
     }
+    const extra = await extraDetailsFor(b, companyId); // feature 71
+    if (extra.error) return refuse(extra.error, extra.errors);
 
     const employeeId = await generateEmployeeId(companyId);
     created = await User.create({
@@ -658,7 +732,10 @@ export const createManpower = async (req, res) => {
       address: b.address || '',
       isActive: true,
       ...(picture ? { profilePicture: picture.filename } : {}),
+      ...extra.set, // feature 71
+      ...(extra.weeklyDays ? { weeklyOff: [{ days: extra.weeklyDays, from: indiaDay(b.joiningDate), by: req.user._id, at: new Date() }] } : {}),
     });
+    const warnings = await saveExtras(created, { ...extra }, [], req.user); // feature 71 (documents below, as before)
 
     for (const [type, file] of [['AADHAAR', aadhaar], ...otherDocuments.map((f) => [f.fieldname.slice(4), f])]) {
       await UserDocument.create({
@@ -673,11 +750,11 @@ export const createManpower = async (req, res) => {
     }
 
     await applyCodeQuietly(companyId, deviceCode);
-    return res.status(201).json({ success: true, message: 'Person added with no login.', user: created });
+    return res.status(201).json({ success: true, message: 'Person added with no login.', user: created, warnings });
   } catch (error) {
     console.error('Create manpower error:', error.message);
     if (created) {
-      await UserDocument.deleteMany({ userId: created._id }).catch(() => {});
+      await removeExtras(created._id); // documents, and feature 71's bank / ID and salary
       await User.deleteOne({ _id: created._id }).catch(() => {});
     }
     removeFiles(files);
@@ -846,6 +923,9 @@ export const updateUser = async (req, res) => {
         has(unit) && String(unit || '') !== String(user.unit || '') && 'unit',
         has(joiningDate) && dayOf(joiningDate) !== dayOf(user.joiningDate) && 'joining date',
         (has(employeeType) || has(employmentType)) && String(employeeType ?? employmentType ?? '') !== String(user.employeeType || '') && 'employment type',
+        // Feature 71: the second manager and the official mobile are job details too.
+        has(req.body.reportingManager2) && idOf(req.body.reportingManager2) !== idOf(user.reportingManager2) && 'second reporting manager',
+        has(req.body.officialMobile) && String(req.body.officialMobile || '').replace(/\D/g, '').slice(-10) !== String(user.officialMobile || '') && 'official mobile',
       ].filter(Boolean);
       if (changedJob.length) {
         return res.status(403).json({ message: `Your ${changedJob.join(', ')} ${changedJob.length === 1 ? 'is' : 'are'} set by HR. You can change your personal details.`, success: false });
@@ -1109,6 +1189,19 @@ export const updateUser = async (req, res) => {
       updateData.employeeType = employeeType || employmentType || '';
     }
     if (address !== undefined) updateData.address = address;
+    // Feature 71: the form's other details (only those sent). Bank / PAN / Aadhaar and the weekly off have their own routes.
+    {
+      const det = cleanDetails(req.body || {});
+      if (has(req.body?.reportingManager2)) {
+        const rm2 = String((req.body.reportingManager2 && typeof req.body.reportingManager2 === 'object' ? req.body.reportingManager2._id : req.body.reportingManager2) || '').trim();
+        if (!rm2) det.unset.reportingManager2 = '';
+        else if (rm2 === String(user._id) || !mongoose.isValidObjectId(rm2) || !(await User.exists({ _id: rm2, companyId: user.companyId }))) det.errors.reportingManager2 = 'That second reporting manager is not in this company.';
+        else det.set.reportingManager2 = rm2;
+      }
+      if (Object.keys(det.errors).length) return res.status(400).json({ message: firstError(det.errors), errors: det.errors, success: false });
+      Object.assign(updateData, det.set);
+      Object.assign(unset, det.unset);
+    }
 
     // Profile Picture
     if (req.file) {

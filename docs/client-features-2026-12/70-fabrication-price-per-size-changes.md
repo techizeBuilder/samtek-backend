@@ -116,3 +116,10 @@
   1. `node scripts/copyFabricationPriceToSizes.mjs --db prod` (dry run: 17 items, 82 sizes);
   2. then the same with `--yes`.
 - **Without it,** every size of those 17 items shows "Price pending".
+
+## Run on production (17 Dec 2026)
+- **After the 16 Dec deploy went live** (the user).
+- **Dry run: 20 items, 90 sizes** (not the 17 / 82 of 16 Dec). The client went on typing ₹/kg prices later on 16 Dec: the four EN items (ENS-001, ENR-001/002/003) were saved at about 16:38 IST, after the count of 17.
+- **Backup first:** all 29 fabrication items, `D:/cs/db-backups/prod-before-f70-size-copy-2026-12-17/items.json`.
+- **Run:** 20 items, 90 sizes copied (`priceSource` ItemCopy). **A second dry run:** 0.
+- **Undo:** `node scripts/copyFabricationPriceToSizes.mjs --db prod --undo --yes` (clears only the ItemCopy prices).
