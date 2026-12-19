@@ -163,12 +163,20 @@ export const getChildPartMasters = async (req, res) => {
       .populate('childPart', 'name code image isDiscontinued specification')
       .sort({ createdAt: -1 })
       .lean();
+    // 19 Dec 2026 (the client): the Machine BOM's "Add Child Part" picker shows each Child Part's materials too — its sub
+    // child parts and its material lines (the list a line is in: feature 78's rule for an old line without one).
+    // docs/client-features-2026-12/bom-picker-spec-materials-2026-12-19-logic.md
+    const lists = boms.length ? await listsOf(req.user.companyId) : [];
     const rows = boms
       .filter(b => b.childPart && (includeDiscontinued === 'true' || !b.childPart.isDiscontinued))
       .map(b => ({
         _id: b.childPart._id, name: b.childPart.name, code: b.childPart.code,
         image: b.childPart.image, specification: b.childPart.specification,
         isDiscontinued: b.childPart.isDiscontinued,
+        subChildParts: (b.subChildParts || []).filter(l => !l.isDiscontinued)
+          .map(l => ({ code: l.code, name: l.name, quantity: l.quantity, unit: l.unit || 'Pieces' })),
+        materials: (b.materials || []).filter(m => !m.isDiscontinued)
+          .map(m => ({ code: m.code, item: m.item, quantity: m.quantity, unit: m.unit, size: m.size || '', materialGrade: m.materialGrade || '', listName: m.materialListName || listOfLine(m, lists)?.name || '' })),
       }));
     res.json({ success: true, data: rows });
   } catch (err) {

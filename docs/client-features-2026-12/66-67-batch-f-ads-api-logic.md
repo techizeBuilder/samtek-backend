@@ -103,7 +103,7 @@
 ### Slices
 1. **Connection:** the settings (Super Admin key, Company Admin card, Test connection), the daily pull and its storage, the health line.
 2. **Use:** linking, spend into the figures, the refusal of double hand entries, the Campaigns page figures, a campaign's daily view, the reconciliation.
-3. **Alerts:** the three bells, their settings, the Marketing Dashboard line.
+3. **Alerts:** the three bells, their settings, the Marketing Dashboard line. **BUILT 19 Dec** ([plan](66-google-ads-slice3-plan.md) · [changes](66-google-ads-slice3-changes.md) · [test](66-google-ads-slice3-test-roadmap.md)).
 
 ---
 
@@ -121,6 +121,10 @@
 | **O** | The rest | **The same rules as Google** (C–M), with Meta's names (ad set for ad group) |
 
 ---
+
+## Feature 67 build (19 Dec)
+- **Two slices** (the logic said one): slice 1 = connection + pull ([plan](67-meta-ads-slice1-plan.md) · [changes](67-meta-ads-slice1-changes.md) · [test](67-meta-ads-slice1-test-roadmap.md)), **BUILT 19 Dec**; slice 2 = use + alerts, reusing 66's services made two-platform.
+- **Meta's API v27.0** (the latest, 4 Nov 2026). **Meta's leads** = the "lead" action, else the lead-form count.
 
 ## Build order
 - **66 slice 1, then 2, then 3, then 67.** Each slice gets its own plan, tests and browser steps.

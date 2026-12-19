@@ -6,7 +6,7 @@ import { INTEGRATION_CHANNELS } from './IntegrationLog.js';
 
 const integrationHealthSchema = new mongoose.Schema({
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true },
-  channel: { type: String, enum: [...INTEGRATION_CHANNELS, 'googleAdsReporting'], required: true }, // feature 66: the figures pull's runs too
+  channel: { type: String, enum: [...INTEGRATION_CHANNELS, 'googleAdsReporting', 'metaAdsReporting'], required: true }, // feature 66 / 67: the figures pulls' runs too
   account: { type: String, default: '' },
   lastOkAt: { type: Date, default: null },
   lastFailAt: { type: Date, default: null },

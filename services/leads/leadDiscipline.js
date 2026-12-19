@@ -19,6 +19,7 @@ export const RESULTS = ['Open', 'Won', 'Lost', 'Nurture'];
 export const DEFAULT_INDUSTRIES = ['Food', 'Masala / Spices', 'Chemical', 'Pharma', 'Agriculture', 'Other'];
 export const DEFAULT_DISCIPLINE = { firstContactHours: 4, staleDays: 7, officeStart: '09:30', officeEnd: '18:30', qualifiedStage: 'Product Qualified',
   campaignNoLeadDays: 7, cplJumpPct: 50, cplJumpMinLeads: 5, // feature 47 slice 4 (campaign bells)
+  adsDropPct: 50, adsDropMinImpressions: 100, // feature 66 slice 3 (the Google Ads delivery-dropped bell)
   qualityFloorPct: 15, qualityDropPct: 25, qualityMinLeads: 20, // feature 58 (the low lead quality bell)
   integrationFailRuns: 2, integrationQuietHours: 48, integrationQuietMinLeads: 5 }; // feature 50 (lead connection bells)
 // Feature 47 slice 2 (9 Dec 2026): the funnel report's product groups, first match wins (Besan first, so "besan atta

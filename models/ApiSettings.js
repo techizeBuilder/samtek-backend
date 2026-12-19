@@ -127,6 +127,21 @@ const apiSettingsSchema = new mongoose.Schema({
     lastPullAt: Date, lastPullFrom: String, lastPullTo: String,
     lastPullCounts: { campaigns: Number, adGroups: Number, ads: Number, rows: Number },
     backfilledAt: Date, pullNowAt: Date,
+  },
+
+  // ─── Feature 67 (19 Dec 2026): Meta ads reporting (read only) ─────────────
+  // The company's own System User token (sealed by utils/secretBox.js; never sent back) + ad account id (decision N),
+  // and what Test connection / the pulls learned. services/ads/metaAdsReporting.js; not a lead source.
+  metaAdsReporting: {
+    enabled: { type: Boolean, default: false },
+    adAccountId: { type: String, default: '' },
+    tokenEnc: { type: String, default: '' },
+    tokenSavedAt: Date,
+    accountName: String, currency: String, timeZone: String, accountStatus: Number,
+    lastTestAt: Date, lastTestOk: Boolean, lastTestMessage: String,
+    lastPullAt: Date, lastPullFrom: String, lastPullTo: String,
+    lastPullCounts: { campaigns: Number, adGroups: Number, ads: Number, rows: Number },
+    backfilledAt: Date, pullNowAt: Date,
   }
 
 }, { timestamps: true });

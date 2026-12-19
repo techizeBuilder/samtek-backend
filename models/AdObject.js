@@ -24,6 +24,12 @@ const adObjectSchema = new mongoose.Schema({
   linkedCampaign: { type: mongoose.Schema.Types.ObjectId, ref: 'Campaign', default: null },
   linkedAt: { type: Date, default: null },
   linkedByName: { type: String, default: '' },
+  // Feature 66 slice 3 (19 Dec 2026): what the alerts already rang for (services/ads/adsAlerts.js). Never touched by the pull.
+  alerts: {
+    stepKey: { type: String, default: '' }, // campaign: the out-of-step state pair that rang ('' = in step)
+    approvalBelled: { type: String, default: '' }, // ad: DISAPPROVED / APPROVED_LIMITED that rang ('' = fine)
+    dropDay: { type: String, default: '' }, // campaign: the day the delivery-dropped bell rang for
+  },
 });
 
 adObjectSchema.index({ company: 1, platform: 1, account: 1, level: 1, extId: 1 }, { unique: true });

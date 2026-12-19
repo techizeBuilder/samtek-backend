@@ -67,6 +67,9 @@ const adminSettingsSchema = new mongoose.Schema({
     campaignNoLeadDays: { type: Number, default: 7 },
     cplJumpPct: { type: Number, default: 50 },
     cplJumpMinLeads: { type: Number, default: 5 },
+    // Feature 66 slice 3 (19 Dec 2026): the Google Ads delivery-dropped bell (services/ads/adsAlerts.js).
+    adsDropPct: { type: Number, default: 50 },
+    adsDropMinImpressions: { type: Number, default: 100 },
     // Feature 58 (14 Dec 2026): the monthly low lead quality bell (services/campaigns/qualityBell.js).
     qualityFloorPct: { type: Number, default: 15 },
     qualityDropPct: { type: Number, default: 25 },

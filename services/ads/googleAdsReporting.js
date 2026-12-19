@@ -13,6 +13,7 @@ import { recordRun } from '../integrations/integrationHealth.js';
 import { seal, open } from '../../utils/secretBox.js';
 import { searchStream, clearTokenCache, GoogleAdsError } from './googleAdsClient.js';
 import { syncSpend } from './adsSpend.js'; // feature 66 slice 2: linked campaigns' spend
+import { runAdsAlerts } from './adsAlerts.js'; // feature 66 slice 3: the alerts
 
 const PLATFORM = 'google', S = 'googleAdsReporting', CHANNEL = 'googleAdsReporting';
 const DAY = 86400000, PULL_GAP_MS = 10 * 60 * 1000, FIRST_DAYS = 90, AGAIN_DAYS = 7;
@@ -204,7 +205,7 @@ async function saveDaily(C, account, level, rows, { from, to, at, currency }) {
  * One company's pull. The window: yesterday + the 7 days before (90 days the first time, or `days`). A level whose report
  * fails keeps its rows; the run is recorded on the health card. → { ok, from, to, counts, error }.
  */
-export async function pullCompany(companyId, { now = new Date(), fetchImpl, send = true, days = null } = {}) {
+export async function pullCompany(companyId, { now = new Date(), fetchImpl, send = true, days = null, onlyStatusAlerts = false } = {}) {
   const C = oid(companyId);
   const s = await settingsOf(C);
   if (!s.enabled || !s.customerId) return { ok: false, skipped: true };
@@ -215,6 +216,7 @@ export async function pullCompany(companyId, { now = new Date(), fetchImpl, send
   const counts = { campaigns: 0, adGroups: 0, ads: 0, rows: 0 };
   const errors = [];
   let campaignSaved = false; // slice 2: the spend follows the campaign level only
+  const statusSaved = new Set(); // slice 3: the alerts follow the statuses saved this run
   try {
     const key = await loadKey();
     const q = (sql) => searchStream(key, s.customerId, sql, { managerId: s.managerId, fetchImpl });
@@ -233,6 +235,7 @@ export async function pullCompany(companyId, { now = new Date(), fetchImpl, send
           const objs = new Map();
           for (const row of await q(statusQuery(level))) { const o = objectOf(level, row); if (o.extId) objs.set(o.extId, o); }
           await saveObjects(C, s.customerId, level, objs, at);
+          statusSaved.add(level);
           for (const id of objs.keys()) seen[level].add(id);
         } catch (e) { if (!(e instanceof GoogleAdsError)) throw e; errors.push(e); }
       }
@@ -241,6 +244,11 @@ export async function pullCompany(companyId, { now = new Date(), fetchImpl, send
     if (campaignSaved) {
       try { await syncSpend(C, { account: s.customerId, from, to, now: at, send }); }
       catch (e) { console.error('[google ads] spend sync failed:', e); errors.push(new GoogleAdsError('spend', `Google figures saved; campaign spend not updated: ${e.message}`)); }
+    }
+    // Slice 3: the alerts (status out of step, ads disapproved / limited, delivery dropped). Never silent, never stop the pull.
+    if (statusSaved.has('campaign')) {
+      try { await runAdsAlerts(C, { account: s.customerId, day: campaignSaved ? to : '', now: at, send, onlyStatus: onlyStatusAlerts }); }
+      catch (e) { console.error('[google ads] alerts failed:', e); errors.push(new GoogleAdsError('alerts', `Google figures saved; alerts not checked: ${e.message}`)); }
     }
     Object.assign(counts, { campaigns: seen.campaign.size, adGroups: seen.adGroup.size, ads: seen.ad.size });
   } catch (e) { if (!(e instanceof GoogleAdsError)) throw e; errors.push(e); }
@@ -260,7 +268,7 @@ export async function pullNow(companyId, { now = new Date(), fetchImpl } = {}) {
     { $set: { [`${S}.pullNowAt`]: now } },
   );
   if (!claimed.modifiedCount) bad(429, 'A pull ran less than 10 minutes ago: wait a little and try again.');
-  return pullCompany(companyId, { now, fetchImpl });
+  return pullCompany(companyId, { now, fetchImpl, onlyStatusAlerts: true }); // slice 3: a part-day, so no delivery-dropped check
 }
 
 /** The 6:30 job: every company with reporting on, one after another; one failing never stops the rest. */

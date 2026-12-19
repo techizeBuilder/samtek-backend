@@ -967,6 +967,13 @@ export const saveLeadDiscipline = async (req, res) => {
       if (v === null) return res.status(400).json({ success: false, message: 'Campaign bells: no leads 1–90 days, CPL jump 10–500%, at least 1–1000 leads.' });
       $set[`leadDiscipline.${k}`] = v;
     }
+    // Feature 66 slice 3: the Google Ads delivery-dropped bell (left out = unchanged).
+    for (const [k, lo, hi] of [['adsDropPct', 10, 90], ['adsDropMinImpressions', 1, 100000]]) {
+      if (b[k] === undefined || b[k] === '') continue;
+      const v = num(b[k], lo, hi);
+      if (v === null) return res.status(400).json({ success: false, message: 'Google Ads delivery dropped: below 10–90% of the week before, campaigns averaging at least 1–100,000 impressions a day.' });
+      $set[`leadDiscipline.${k}`] = v;
+    }
     // Feature 58: the low lead quality bell (left out = unchanged).
     for (const [k, lo, hi] of [['qualityFloorPct', 1, 90], ['qualityDropPct', 5, 90], ['qualityMinLeads', 1, 1000]]) {
       if (b[k] === undefined || b[k] === '') continue;
