@@ -80,6 +80,12 @@ const leadSchema = new mongoose.Schema({
   assignRun: { type: String, default: null },
   googleAdsLeadId: { type: String, default: null }, // for dedup of Google Ads Lead Form leads
   facebookLeadId: { type: String, default: null }, // for dedup of Facebook/Meta Lead Ads leads
+  // Feature 77 (18 Dec 2026): a lead pushed in by the company's AI Bot. botLeadId = the bot's own id (a repeat send →
+  // "exists"); viaBot marks it beside its source; aiLabel = the AI's Hot / Warm / Cold (the status stays New, decision D2).
+  // docs/client-features-2026-12/77-ai-bot-lead-webhook-logic.md
+  botLeadId: { type: String, default: undefined },
+  viaBot: { type: Boolean, default: undefined },
+  aiLabel: { type: String, enum: ['Hot', 'Warm', 'Cold'], default: undefined },
   source: {
     type: String,
     required: true,
@@ -291,6 +297,8 @@ leadSchema.index({ companyId: 1, googleAdsLeadId: 1 }, { sparse: true });
 // Supports the paginated getLeads query (status filter + sort by createdAt).
 leadSchema.index({ companyId: 1, status: 1, createdAt: -1 });
 leadSchema.index({ companyId: 1, facebookLeadId: 1 }, { sparse: true });
+// Feature 77: one lead per bot id in a company (a retry, or two calls racing, can't make a second).
+leadSchema.index({ companyId: 1, botLeadId: 1 }, { unique: true, partialFilterExpression: { botLeadId: { $type: 'string' } } });
 // Feature 47: open work per owner and the follow-up bells.
 leadSchema.index({ companyId: 1, result: 1, assignedTo: 1, nextFollowUpDate: 1 });
 leadSchema.index({ companyId: 1, result: 1, assignedAt: 1, firstContactAt: 1 });

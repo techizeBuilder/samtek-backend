@@ -21,7 +21,7 @@ import { indiaDate } from '../deviceSync/deviceProcess.js';
 const DAY = 86400000;
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 export const HEALTH_DEFAULTS = { integrationFailRuns: 2, integrationQuietHours: 48, integrationQuietMinLeads: 5 };
-const LABEL = { indiamart: 'IndiaMART', website: 'Website', googleAds: 'Google Ads', facebook: 'Facebook', googleAdsReporting: 'Google Ads reporting' }; // feature 66: the daily figures pull
+const LABEL = { indiamart: 'IndiaMART', website: 'Website', googleAds: 'Google Ads', facebook: 'Facebook', aiBot: 'AI Bot', googleAdsReporting: 'Google Ads reporting' }; // aiBot: feature 77 // feature 66: the daily figures pull
 // An IndiaMART account is keyed by its seller mobile (the same account may have a different name in each company);
 // its name is passed separately for the bells and the card.
 export const labelOf = (channel, account = '', name = '') => (channel === 'indiamart' && (name || account) ? `IndiaMART (${name || account})` : LABEL[channel] || channel);
@@ -118,6 +118,7 @@ export function enabledConnections(doc) {
   if (doc.website?.enabled) list.push({ channel: 'website', account: '' });
   if (doc.googleAds?.enabled) list.push({ channel: 'googleAds', account: '' });
   if (doc.facebook?.enabled) list.push({ channel: 'facebook', account: '' });
+  if (doc.aiBot?.enabled) list.push({ channel: 'aiBot', account: '' }); // feature 77
   // Feature 66: Google Ads reporting (figures, not leads: never "quiet", as its runs save 0 leads).
   if (doc.googleAdsReporting?.enabled && doc.googleAdsReporting?.customerId) list.push({ channel: 'googleAdsReporting', account: '' });
   return list;
@@ -178,7 +179,7 @@ export async function healthView(companyId, now = new Date()) {
   const todayOf = (ch, acc) => today.find((t) => t._id.channel === ch && t._id.account === acc)?.saved || 0;
   const on = enabledConnections(doc);
   const all = [...on.map((c) => ({ ...c, enabled: true }))];
-  for (const ch of ['website', 'googleAds', 'facebook']) if (!all.some((c) => c.channel === ch)) all.push({ channel: ch, account: '', enabled: false });
+  for (const ch of ['website', 'googleAds', 'facebook', 'aiBot']) if (!all.some((c) => c.channel === ch)) all.push({ channel: ch, account: '', enabled: false }); // aiBot: feature 77
   if (!all.some((c) => c.channel === 'indiamart')) all.unshift({ channel: 'indiamart', account: '', enabled: false });
   return {
     settings: s,

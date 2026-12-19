@@ -13,6 +13,12 @@ const employeePrivateSchema = new mongoose.Schema({
   ifsc: { type: String, trim: true, default: '' },
   pan: { type: String, trim: true, default: '' },
   aadhaar: { type: String, trim: true, default: '' },
+  // Feature 79 (19 Dec 2026): things HR records about the person, e.g. a company bank account or mobile given to them.
+  // Same readers as the bank details (the person, HR, the Company Admin). docs/client-features-2026-12/79-…-logic.md
+  otherDetails: {
+    type: [{ _id: false, what: { type: String, trim: true }, details: { type: String, trim: true, default: '' }, givenOn: { type: String, default: '' } }],
+    default: [],
+  },
   changes: {
     // batch: set by the response-sheet import (feature 71 slice 3), so its undo removes its own lines.
     type: [{ _id: false, at: Date, by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, byName: String, fields: [String], batch: String }],

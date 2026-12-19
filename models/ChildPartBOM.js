@@ -51,6 +51,10 @@ export const MaterialLineSchema = new mongoose.Schema({
   code: { type: String, required: true, trim: true },
   item: { type: String, required: true, trim: true },
   materialKind: { type: String, enum: ['raw', 'tool'], default: 'raw' },
+  // Feature 78 (18 Dec 2026): the R&D material list this line is in (models/BOMMaterialList.js) + its name then. A line
+  // without one (made before) belongs to the starting list its materialKind points to (services/bom/materialLists.js).
+  materialList: { type: mongoose.Schema.Types.ObjectId, ref: 'BOMMaterialList', default: null },
+  materialListName: { type: String, default: '' },
   isSheetMetal: { type: Boolean, default: false },
   itemType: { type: String, default: '', trim: true },
   quantity: { type: Number, required: true, min: 0 },

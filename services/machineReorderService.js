@@ -35,6 +35,7 @@ import { generateOrderId } from '../controllers/productionMfgController.js';
 import notificationService from './notificationService.js';
 import { buildOrderStepsFromProcessDefinition } from './processStepBuilderService.js';
 import { outsourceMaterialOnOrder } from './outsourceEarmarkService.js';
+import { listsOf, groupLinesByList, sectionOrder } from './bom/materialLists.js'; // feature 78
 
 // Resolves a Machine order's own machine Item — a Machine order (unlike
 // Child Part/Sub Child Part) has no direct ObjectId ref to its own Item,
@@ -362,12 +363,10 @@ export async function computeMachineMaterialRows(order, companyId) {
     });
   }
 
-  // ── Assembly Materials / Consumable — non-fabrication, split by materialKind.
+  // ── Non-fabrication lines, one section per R&D material list (feature 78, 18 Dec 2026: was the fixed pair
+  //    Assembly Materials / Consumables split by materialKind). Names and order from the company's lists.
   const nonFabLines = materialLines.filter(m => !m.fabricationCategory);
-  for (const [category, lines] of [
-    ['Assembly Materials', nonFabLines.filter(m => m.materialKind !== 'tool')],
-    ['Consumables', nonFabLines.filter(m => m.materialKind === 'tool')],
-  ]) {
+  for (const [category, lines] of groupLinesByList(nonFabLines, await listsOf(companyId))) {
     if (!lines.length) continue;
     const totalsByCode = new Map();
     for (const g of plainMaterialGroupsFromBOM({ materials: lines })) {
@@ -477,7 +476,9 @@ export async function computeMachineMaterialRows(order, companyId) {
   return { rows, buildQty };
 }
 
-const CATEGORY_ORDER = ['Child Part', 'Assembly Materials', 'Consumables', 'Sheet Metal', 'Length Fabrication'];
+// Feature 78: the material-list sections sit between the fixed first one and the fabrication ones, in the order the
+// rows were made (= the company's list order); see sectionOrder in services/bom/materialLists.js.
+const FIRST_SECTION = 'Child Part';
 
 export async function buildMachineMaterialList(order, companyId) {
   const { rows } = await computeMachineMaterialRows(order, companyId);
@@ -485,7 +486,7 @@ export async function buildMachineMaterialList(order, companyId) {
   // Store (an Outsource Order's material plan) — Production can't issue it.
   const toVendor = order._id ? await outsourceMaterialOnOrder(order._id) : new Map();
   const categories = [];
-  for (const name of CATEGORY_ORDER) {
+  for (const name of sectionOrder(rows, FIRST_SECTION)) {
     const catRows = rows.filter(r => r.category === name);
     if (!catRows.length) continue;
     const cat = {

@@ -3,7 +3,7 @@
 // Written only through services/integrations/integrationHealth.js recordRun().
 import mongoose from 'mongoose';
 
-export const INTEGRATION_CHANNELS = ['indiamart', 'website', 'googleAds', 'facebook'];
+export const INTEGRATION_CHANNELS = ['indiamart', 'website', 'googleAds', 'facebook', 'aiBot']; // aiBot: feature 77
 export const LOG_DAYS = 90;
 
 const integrationLogSchema = new mongoose.Schema({

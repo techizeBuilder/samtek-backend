@@ -64,7 +64,7 @@
 - **Not shown:** "Without motor" and the machine's power need, in the picker, the builder or the document.
 - **What already works:** a motor can be added as its own line (motors are sellable).
 
-## Decisions (part 2): ALL as recommended (the user, 17 Dec evening). NOT started (end of day): plan mode next
+## Decisions (part 2): ALL as recommended (the user, 17 Dec evening). **BUILT 19 Dec** (frontend only): [plan](73-part2-quotation-lines-motor-plan.md) · [changes](73-part2-quotation-lines-motor-changes.md) · [test](73-part2-quotation-lines-motor-test-roadmap.md)
 | | Question | Decided |
 |---|---|---|
 | **P1** | A line's detail text | **From Product Master's own fields,** the same ones as the price list. Machines: Capacity (Production), Size, Metallurgy, Material Grade, Brand, Model No, Power ("Motor 0.5 HP · 0.37 KW · 1440 RPM · 3 phase"), any extra old specification that doesn't repeat those, "Usage:" **all** applications. Motors: HP, KW, RPM, Pole, Phase, Type, Version, Brand, Model No. Still editable per line as today. A quotation already saved keeps its text |

@@ -24,7 +24,7 @@ import { applyRoleLimits, exceedsRoleLimits } from '../services/access/roleLimit
 // Feature 71 (17 Dec 2026): the rest of HR's employee form. docs/client-features-2026-12/71-employee-details-logic.md
 import { cleanDetails, cleanPrivate, firstError } from '../services/people/employeeChecks.js';
 import { cleanDays } from '../services/people/weeklyOff.js';
-import { writePrivate, createMonthlySalary, cleanSalary, duplicateWarnings } from '../services/people/employeeDetails.js';
+import { writePrivate, createMonthlySalary, cleanSalary, duplicateWarnings, processedMonthBetween } from '../services/people/employeeDetails.js';
 import EmployeePrivate from '../models/EmployeePrivate.js';
 import SalaryStructure from '../models/SalaryStructure.js';
 
@@ -51,7 +51,7 @@ async function extraDetailsFor(body = {}, companyId) {
     else set.reportingManager2 = rm2;
   }
   if (Object.keys(errors).length) return { error: firstError(errors), errors };
-  const privateSet = Object.fromEntries(Object.entries(p.set).filter(([, v]) => v));
+  const privateSet = Object.fromEntries(Object.entries(p.set).filter(([, v]) => (Array.isArray(v) ? v.length : v))); // feature 79: an empty Other Details list too
   return { set, privateSet, salary: salary || 0, weeklyDays: wk.days };
 }
 /** After the person is saved: bank / ID, the starting salary, HR's documents (Verified). Throws on failure. */
@@ -929,6 +929,23 @@ export const updateUser = async (req, res) => {
       ].filter(Boolean);
       if (changedJob.length) {
         return res.status(403).json({ message: `Your ${changedJob.join(', ')} ${changedJob.length === 1 ? 'is' : 'are'} set by HR. You can change your personal details.`, success: false });
+      }
+    }
+
+    // Feature 79 (19 Dec 2026, decision F): the joining date is HR's (the admin tier / the Super Admin), and it never moves
+    // into or across a month whose pay is already Processed or Paid (payroll counts the days from it). Compared by India
+    // day, so a form re-sending the same date still saves. docs/client-features-2026-12/79-hr-other-details-profile-contact-logic.md
+    if (has(joiningDate)) {
+      const indiaDayOf = (v) => { if (!v) return ''; const d = new Date(v); return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() + 19800000).toISOString().slice(0, 10); };
+      const oldDay = indiaDayOf(user.joiningDate), newDay = indiaDayOf(joiningDate);
+      if (oldDay !== newDay) {
+        if (!actorIsSA && !adminTier(req.user)) {
+          return res.status(403).json({ message: 'The joining date is set by HR.', success: false });
+        }
+        const locked = await processedMonthBetween(user._id, oldDay, newDay);
+        if (locked) {
+          return res.status(400).json({ message: `${user.fullName || user.username}'s pay for ${locked} is already processed. The joining date can't move into or across a processed month.`, success: false });
+        }
       }
     }
 

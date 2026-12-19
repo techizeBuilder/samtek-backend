@@ -11,7 +11,9 @@ import { computeSheetMetalPlanCostBreakdown } from '../services/itemPricingServi
 function sheetMetalGroupsFromBOM(bom) {
   const groups = new Map();
   for (const mat of bom.materials || []) {
-    if (mat.isDiscontinued || mat.materialKind === 'tool' || !mat.isSheetMetal || !mat.dimensionVariantId) continue;
+    // Feature 78 (18 Dec 2026): by the sheet-metal mark alone — a sheet-metal line counts whichever R&D list it's in
+    // (before: a line marked 'tool' was skipped; the lists now decide materialKind).
+    if (mat.isDiscontinued || !mat.isSheetMetal || !mat.dimensionVariantId) continue;
     const key = `${mat.code}#${mat.dimensionVariantId}`;
     // Per-line area x that line's own quantity (how many pieces of THIS
     // exact cut this Child Part needs — fabrication quantity is a real piece

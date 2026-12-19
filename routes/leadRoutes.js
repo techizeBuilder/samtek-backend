@@ -31,6 +31,7 @@ import {
   syncIvrLeads,
   receiveIvrCallLog,
   receiveWebsiteWebhook,
+  receiveAiBotWebhook, // feature 77
   receiveIndiamartWebhook,
   receiveGoogleAdsWebhook,
   verifyFacebookWebhook,
@@ -48,6 +49,7 @@ const router = express.Router();
 // ─── Public Webhook Routes (No Auth — called by external services) ───────────
 router.post('/ivr-webhook',        receiveIvrCallLog);
 router.post('/website-webhook',    receiveWebsiteWebhook);
+router.post('/ai-bot-webhook',     receiveAiBotWebhook); // feature 77: the company's AI Bot (key in X-Api-Key or ?q=)
 router.post('/indiamart-webhook',  receiveIndiamartWebhook);
 router.post('/google-ads-webhook', receiveGoogleAdsWebhook);
 router.get('/facebook-webhook',    verifyFacebookWebhook);

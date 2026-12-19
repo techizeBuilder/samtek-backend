@@ -80,6 +80,7 @@
 
 ## At the deploy
 - `node scripts/addHrmsDocTypes.mjs --db prod` (dry run), then `--yes`.
+- **DONE 18 Dec (after the deploy of b9904a6 / 76e52e1):** dry run 2 companies (4 → 6 types) → run: 2 changed → second dry run: 0. Backup of both settings rows: `db-backups/prod-before-f71-doctypes-2026-12-18/adminsettings-hrmsDocumentTypes.json`. **Undo:** `node scripts/addHrmsDocTypes.mjs --db prod --undo --yes` (removes only the two keys, where no document uses them).
 - Nothing else: the new collection and its indexes build at start; people with no own weekly off behave exactly as before.
 
 ## Found while checking (not changed)

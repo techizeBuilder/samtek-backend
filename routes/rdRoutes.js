@@ -104,6 +104,7 @@ import {
   getBOMFieldConfig,
   saveBOMFieldConfig,
 } from '../controllers/rdBOMFieldConfigController.js';
+import { getBOMMaterialLists, saveBOMMaterialLists } from '../controllers/bomMaterialListController.js'; // feature 78
 import {
   getMasterChecklist,
   addMasterChecklistItem,
@@ -456,5 +457,9 @@ router.get('/machine-bom/:machineId/download', bomByCodeView, validIds, download
 // ── BOM Format & Modification ────────────────────────────────────────────────
 router.get('/bom-field-config', bomManagementView, getBOMFieldConfig);
 router.put('/bom-field-config', bomManagementEdit, saveBOMFieldConfig);
+
+// ── Feature 78 (18 Dec 2026): the BOM material lists R&D sets up (same gate as BOM Format) ──
+router.get('/bom-material-lists', bomManagementView, getBOMMaterialLists);
+router.put('/bom-material-lists', bomManagementEdit, saveBOMMaterialLists);
 
 export default router;

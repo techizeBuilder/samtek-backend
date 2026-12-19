@@ -13,7 +13,7 @@ import ApiSettings from '../../models/ApiSettings.js';
 import User from '../../models/User.js';
 import { Company } from '../../models/Company.js';
 
-export const CHANNELS = ['indiamart', 'ivr', 'website', 'googleAds', 'facebook', 'whatsapp'];
+export const CHANNELS = ['indiamart', 'ivr', 'website', 'googleAds', 'facebook', 'whatsapp', 'aiBot']; // aiBot: feature 77
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 // Only per-company documents (never the old shared one, even though it carried a companyId).
 const ONLY_COMPANY_DOCS = { perCompany: true, companyId: { $type: 'objectId' } };
@@ -43,8 +43,8 @@ const mask = (v) => (v ? `••••${String(v).slice(-4)}` : '');
 const isMasked = (v) => typeof v === 'string' && v.startsWith('••••');
 // The secrets per channel. The three we GENERATE and hand out (website key, Google Ads key,
 // Facebook verify token) can be shown in full on request (reveal), the rest never.
-const SECRETS = { ivr: ['apiKey'], website: ['apiKey'], googleAds: ['webhookKey'], facebook: ['verifyToken', 'pageAccessToken'], whatsapp: ['accessToken'] };
-export const REVEALABLE = { website: ['website', 'apiKey'], googleAds: ['googleAds', 'webhookKey'], facebookVerify: ['facebook', 'verifyToken'] };
+const SECRETS = { ivr: ['apiKey'], website: ['apiKey'], googleAds: ['webhookKey'], facebook: ['verifyToken', 'pageAccessToken'], whatsapp: ['accessToken'], aiBot: ['apiKey'] };
+export const REVEALABLE = { website: ['website', 'apiKey'], googleAds: ['googleAds', 'webhookKey'], facebookVerify: ['facebook', 'verifyToken'], aiBot: ['aiBot', 'apiKey'] };
 
 const plain = (x) => (x?.toObject ? x.toObject() : x || {});
 const people = (list) => (list || []).filter((u) => u && u._id).map((u) => ({ _id: u._id, fullName: u.fullName || u.username || '' }));
@@ -114,7 +114,7 @@ export async function saveChannel(companyId, channel, body = {}) {
     next = { ...saved, enabled: bool(b.enabled), apiKey: secret(b.apiKey, saved.apiKey), callerID: str(b.callerID, 30),
       assignmentRule: [1, 2, 3].includes(Number(b.assignmentRule)) ? Number(b.assignmentRule) : (saved.assignmentRule || 2),
       assignedUserIds: await keepOrOwn(companyId, b, saved) };
-  } else if (channel === 'website') {
+  } else if (channel === 'website' || channel === 'aiBot') { // aiBot (feature 77): the same shape as the website key
     next = { ...saved, enabled: bool(b.enabled), apiKey: secret(b.apiKey, saved.apiKey), assignedUserIds: await keepOrOwn(companyId, b, saved) };
   } else if (channel === 'googleAds') {
     next = { ...saved, enabled: bool(b.enabled), webhookKey: secret(b.webhookKey, saved.webhookKey), assignedUserIds: await keepOrOwn(companyId, b, saved) };
@@ -126,7 +126,7 @@ export async function saveChannel(companyId, channel, body = {}) {
   }
   delete next.assignedCompanyIds;
   if (next.enabled) {
-    const need = { ivr: ['apiKey'], website: ['apiKey'], googleAds: ['webhookKey'], facebook: ['verifyToken', 'pageAccessToken', 'pageId'], whatsapp: ['phoneNumberId', 'accessToken'] }[channel] || [];
+    const need = { ivr: ['apiKey'], website: ['apiKey'], aiBot: ['apiKey'], googleAds: ['webhookKey'], facebook: ['verifyToken', 'pageAccessToken', 'pageId'], whatsapp: ['phoneNumberId', 'accessToken'] }[channel] || [];
     const missing = need.filter((k) => !next[k]);
     if (channel === 'indiamart' && !next.accounts.length) missing.push('an account');
     if (missing.length) throw new IntegrationError(400, `To switch it on, fill in: ${missing.join(', ')}.`);
@@ -146,7 +146,7 @@ export async function revealKey(companyId, which, accountId = null) {
     return acc.authKey || '';
   }
   const path = REVEALABLE[which];
-  if (!path) throw new IntegrationError(400, 'Only the website key, the Google Ads key, the Facebook verify token and an IndiaMART account\'s key can be shown.');
+  if (!path) throw new IntegrationError(400, 'Only the website key, the AI Bot key, the Google Ads key, the Facebook verify token and an IndiaMART account\'s key can be shown.');
   return plain(doc[path[0]])[path[1]] || '';
 }
 
