@@ -77,7 +77,36 @@ export function cleanDetails(body = {}, { now = new Date() } = {}) {
 
 // The private details (models/EmployeePrivate.js): bank, PAN, Aadhaar.
 export const PRIVATE_FIELDS = ['bankName', 'accountNumber', 'ifsc', 'pan', 'aadhaar'];
-export const PRIVATE_LABELS = { bankName: 'Bank name', accountNumber: 'Bank account number', ifsc: 'IFSC code', pan: 'PAN number', aadhaar: 'Aadhaar number' };
+export const PRIVATE_LABELS = { bankName: 'Bank name', accountNumber: 'Bank account number', ifsc: 'IFSC code', pan: 'PAN number', aadhaar: 'Aadhaar number', otherDetails: 'Other details' };
+
+// Feature 79 (19 Dec 2026): Other Details = rows of What / Details / Given on (kept with the bank details; not in
+// PRIVATE_FIELDS, which drives feature 71's sheet import and its undo). docs/client-features-2026-12/79-…-logic.md
+export const OTHER_MAX_ROWS = 20;
+/** Other Details as sent (a list, or its JSON from Add User's form post) → { rows } or { error }. All-empty rows dropped. */
+export function cleanOtherDetails(v) {
+  let list = v;
+  if (typeof list === 'string') {
+    if (!list.trim()) return { rows: [] };
+    try { list = JSON.parse(list); } catch { return { error: 'Other details could not be read.' }; }
+  }
+  if (list === null || list === undefined) return { rows: [] };
+  if (!Array.isArray(list)) return { error: 'Other details must be a list.' };
+  const rows = [];
+  for (const r of list) {
+    const what = str(r?.what), details = String(r?.details ?? '').trim(), givenOn = str(r?.givenOn).slice(0, 10);
+    if (!what && !details && !givenOn) continue;
+    if (!what) return { error: 'Each other detail needs a "What" (e.g. Company mobile).' };
+    if (what.length > 80) return { error: `"${what.slice(0, 30)}…" is too long for "What" (80 characters at most).` };
+    if (details.length > 300) return { error: `The details of "${what}" are too long (300 characters at most).` };
+    if (givenOn) {
+      const d = new Date(`${givenOn}T00:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(givenOn) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== givenOn) return { error: `The "Given on" date of "${what}" isn't a valid date.` };
+    }
+    rows.push({ what, details, givenOn });
+  }
+  if (rows.length > OTHER_MAX_ROWS) return { error: `At most ${OTHER_MAX_ROWS} other details.` };
+  return { rows };
+}
 
 /** The private details sent (only those present) → { set, errors }. Empty = cleared (''). */
 export function cleanPrivate(body = {}) {
@@ -87,6 +116,7 @@ export function cleanPrivate(body = {}) {
   if (has(body, 'ifsc')) { const v = String(body.ifsc ?? '').replace(/\s/g, '').toUpperCase(); if (v && !IFSC_RE.test(v)) errors.ifsc = 'IFSC looks like SBIN0001234 (4 letters, 0, then 6 letters or digits).'; else set.ifsc = v; }
   if (has(body, 'pan')) { const v = String(body.pan ?? '').replace(/\s/g, '').toUpperCase(); if (v && !PAN_RE.test(v)) errors.pan = 'PAN looks like ABCDE1234F (5 letters, 4 digits, 1 letter).'; else set.pan = v; }
   if (has(body, 'aadhaar')) { const v = String(body.aadhaar ?? '').replace(/[\s-]/g, ''); if (v && !AADHAAR_RE.test(v)) errors.aadhaar = 'Aadhaar number must be 12 digits.'; else set.aadhaar = v; }
+  if (has(body, 'otherDetails')) { const r = cleanOtherDetails(body.otherDetails); if (r.error) errors.otherDetails = r.error; else set.otherDetails = r.rows; } // feature 79
   return { set, errors };
 }
 

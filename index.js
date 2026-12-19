@@ -863,6 +863,16 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), {
                     } catch (e) { console.error('[CRON] adsPullGoogle failed:', e.message); }
                 }, { timezone: 'Asia/Kolkata' });
                 console.log('✅ Google Ads reporting pull scheduled (06:30)');
+                // Feature 67 (19 Dec 2026): Meta ads reporting, the daily pull (06:40 India time; read only).
+                cron.schedule('40 6 * * *', async () => {
+                    try {
+                        await withCronLock('adsPullMeta', 30 * 60 * 1000, async () => {
+                            const { runMetaPulls } = await import('./services/ads/metaAdsReporting.js');
+                            await runMetaPulls();
+                        });
+                    } catch (e) { console.error('[CRON] adsPullMeta failed:', e.message); }
+                }, { timezone: 'Asia/Kolkata' });
+                console.log('✅ Meta ads reporting pull scheduled (06:40)');
             }
             catch (cronError) {
                 console.warn('⚠️ Google Ads reporting cron setup warning:', cronError.message);

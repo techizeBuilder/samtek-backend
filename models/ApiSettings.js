@@ -65,6 +65,15 @@ const apiSettingsSchema = new mongoose.Schema({
     assignedCompanyIds: [companyRef]
   },
 
+  // ─── AI Bot lead webhook (feature 77, 18 Dec 2026) ─────────────
+  // The company's own AI Bot (sold by subscription) pushes reviewed leads to /api/leads/ai-bot-webhook with this key.
+  // docs/client-features-2026-12/77-ai-bot-lead-webhook-logic.md
+  aiBot: {
+    enabled: { type: Boolean, default: false },
+    apiKey: { type: String, default: '' },
+    assignedUserIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }]
+  },
+
   // ─── Google Ads Lead Form Webhook Settings ─────────────────────
   // webhookKey doubles as both the ?q= tenant identifier (our own
   // convention) AND the "google_key" shared secret Google Ads echoes
@@ -114,6 +123,21 @@ const apiSettingsSchema = new mongoose.Schema({
     customerId: { type: String, default: '' },
     managerId: { type: String, default: '' },
     accountName: String, currency: String, timeZone: String, testAccount: Boolean,
+    lastTestAt: Date, lastTestOk: Boolean, lastTestMessage: String,
+    lastPullAt: Date, lastPullFrom: String, lastPullTo: String,
+    lastPullCounts: { campaigns: Number, adGroups: Number, ads: Number, rows: Number },
+    backfilledAt: Date, pullNowAt: Date,
+  },
+
+  // ─── Feature 67 (19 Dec 2026): Meta ads reporting (read only) ─────────────
+  // The company's own System User token (sealed by utils/secretBox.js; never sent back) + ad account id (decision N),
+  // and what Test connection / the pulls learned. services/ads/metaAdsReporting.js; not a lead source.
+  metaAdsReporting: {
+    enabled: { type: Boolean, default: false },
+    adAccountId: { type: String, default: '' },
+    tokenEnc: { type: String, default: '' },
+    tokenSavedAt: Date,
+    accountName: String, currency: String, timeZone: String, accountStatus: Number,
     lastTestAt: Date, lastTestOk: Boolean, lastTestMessage: String,
     lastPullAt: Date, lastPullFrom: String, lastPullTo: String,
     lastPullCounts: { campaigns: Number, adGroups: Number, ads: Number, rows: Number },

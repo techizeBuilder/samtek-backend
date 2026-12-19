@@ -61,6 +61,7 @@ import { isReleased } from './productApprovalService.js';
 import { buildOrderStepsFromProcessDefinition } from './processStepBuilderService.js';
 import notificationService from './notificationService.js';
 import { outsourceMaterialOnOrder } from './outsourceEarmarkService.js';
+import { listsOf, groupLinesByList, sectionOrder } from './bom/materialLists.js'; // feature 78
 
 const today = () => new Date().toISOString().split('T')[0];
 // A Child Part order still in any of these is "already being worked" —
@@ -338,12 +339,10 @@ export async function computeSubChildPartMaterialRows(order, companyId) {
     });
   }
 
-  // ── Assembly Materials / Consumable — non-fabrication, split by materialKind.
+  // ── Non-fabrication lines, one section per R&D material list (feature 78, 18 Dec 2026: was the fixed pair
+  //    Assembly Materials / Consumables split by materialKind). Names and order from the company's lists.
   const nonFabLines = materialLines.filter(m => !m.fabricationCategory);
-  for (const [category, lines] of [
-    ['Assembly Materials', nonFabLines.filter(m => m.materialKind !== 'tool')],
-    ['Consumables', nonFabLines.filter(m => m.materialKind === 'tool')],
-  ]) {
+  for (const [category, lines] of groupLinesByList(nonFabLines, await listsOf(companyId))) {
     if (!lines.length) continue;
     const totalsByCode = new Map();
     for (const g of plainMaterialGroupsFromBOM({ materials: lines })) {
@@ -485,7 +484,9 @@ export async function getSubChildPartUnissuedJobWorkMaterials(order, companyId) 
 // instead of "every non-Job-Work BOM row" hardcoded to one legacy step name.
 // See the discussion doc's "Per-step material consumable tracking" section.
 
-const CATEGORY_ORDER = ['Sub Child Part', 'Assembly Materials', 'Consumables', 'Sheet Metal', 'Length Fabrication'];
+// Feature 78: the material-list sections sit between the fixed first one and the fabrication ones, in the order the
+// rows were made (= the company's list order); see sectionOrder in services/bom/materialLists.js.
+const FIRST_SECTION = 'Sub Child Part';
 
 export async function buildSubChildPartMaterialList(order, companyId) {
   const { rows } = await computeSubChildPartMaterialRows(order, companyId);
@@ -493,7 +494,7 @@ export async function buildSubChildPartMaterialList(order, companyId) {
   // Store (an Outsource Order's material plan) — Production can't issue it.
   const toVendor = order._id ? await outsourceMaterialOnOrder(order._id) : new Map();
   const categories = [];
-  for (const name of CATEGORY_ORDER) {
+  for (const name of sectionOrder(rows, FIRST_SECTION)) {
     const catRows = rows.filter(r => r.category === name);
     if (!catRows.length) continue;
     const cat = {

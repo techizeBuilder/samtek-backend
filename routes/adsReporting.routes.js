@@ -6,6 +6,7 @@ import { authenticateToken } from '../middleware/auth.js';
 import {
   ReportingError, platformKeyView, savePlatformKey, removePlatformKey, settingsView, saveSettings, testConnection, pullNow,
 } from '../services/ads/googleAdsReporting.js';
+import * as meta from '../services/ads/metaAdsReporting.js'; // feature 67: Meta ads reporting (/meta)
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -15,7 +16,7 @@ const superAdmin = only(['Super Admin', 'Superadmin'], 'Only the Super Admin set
 const companyAdmin = only(['Company Admin'], 'Only the Company Admin sets up Google Ads reporting.');
 const handle = (fn) => async (req, res) => {
   try { res.json({ success: true, ...(await fn(req)) }); } catch (err) {
-    if (err instanceof ReportingError) return res.status(err.status).json({ success: false, message: err.message });
+    if (err instanceof ReportingError || err instanceof meta.MetaReportingError) return res.status(err.status).json({ success: false, message: err.message });
     console.error('[ads reporting]', err);
     res.status(500).json({ success: false, message: 'Something went wrong.' });
   }
@@ -29,5 +30,12 @@ router.get('/google', companyAdmin, handle((req) => settingsView(req.user.compan
 router.put('/google', companyAdmin, handle((req) => saveSettings(req.user.companyId, req.body)));
 router.post('/google/test', companyAdmin, handle(async (req) => ({ result: await testConnection(req.user.companyId) })));
 router.post('/google/pull', companyAdmin, handle(async (req) => ({ result: await pullNow(req.user.companyId) })));
+
+// Feature 67 (19 Dec 2026): Meta ads reporting — the company's own token + ad account id (decision N).
+const metaAdmin = only(['Company Admin'], 'Only the Company Admin sets up Meta ads reporting.');
+router.get('/meta', metaAdmin, handle((req) => meta.settingsView(req.user.companyId)));
+router.put('/meta', metaAdmin, handle((req) => meta.saveSettings(req.user.companyId, req.body)));
+router.post('/meta/test', metaAdmin, handle(async (req) => ({ result: await meta.testConnection(req.user.companyId) })));
+router.post('/meta/pull', metaAdmin, handle(async (req) => ({ result: await meta.pullNow(req.user.companyId) })));
 
 export default router;

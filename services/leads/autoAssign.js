@@ -25,6 +25,7 @@ export const DOORS = [
   { key: 'googleads', name: 'Google Ads' },
   { key: 'facebook', name: 'Facebook' },
   { key: 'ivr', name: 'IVR' },
+  { key: 'aibot', name: 'AI Bot' }, // feature 77: leads pushed in by the company's AI Bot
 ];
 export const ALL = 'all';
 export const ELSE = 'else';

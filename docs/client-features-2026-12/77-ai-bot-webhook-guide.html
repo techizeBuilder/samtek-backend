@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Bot lead webhook — integration guide</title>
+<meta name="claude:search" content="An integration guide for pushing leads from an AI bot into an ERP over a webhook. It gives the address, the key, every lead field the bot may send, example requests and the answers the ERP returns. Styled like an API field reference with tables and code panels.">
+<style>
+:root{color-scheme:light dark;
+--paper:light-dark(#F4F5F1,#111613);--surface:light-dark(#FFFFFF,#171D19);--sunken:light-dark(#ECEEE9,#1D241F);
+--ink:light-dark(#171F1B,#E9EDE8);--muted:light-dark(#5C6660,#9AA39B);--faint:light-dark(#8C958E,#6B746C);
+--accent:light-dark(#1E6F63,#4FC3B0);--accent-ink:light-dark(#0F4F45,#9FE6D7);--soft:light-dark(#DCEAE6,#1D3733);--soft-b:light-dark(#BFD8D2,#2B4B44);
+--warn:light-dark(#8A4B00,#F0B76A);--warn-soft:light-dark(#FBEEDB,#2E2416);
+--rule:light-dark(#D8DAD2,#2A3330);--rule2:light-dark(#C3C6BD,#384039);
+--code-bg:light-dark(#121815,#0C100E);--code-ink:light-dark(#E7F3EF,#DCEAE5);--ck:light-dark(#7FD9C4,#6FCBB6);--cs:light-dark(#E8C07D,#E0B868);--cp:#8C958E;
+--shadow:0 1px 2px rgba(23,31,27,.05),0 8px 24px -12px rgba(23,31,27,.12)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 "Segoe UI",-apple-system,"Helvetica Neue",Arial,sans-serif;padding:40px 16px 96px;overflow-x:clip}
+main{max-width:860px;margin:0 auto}
+.mono,code,pre,.key,.lands{font-family:ui-monospace,"Cascadia Code",Consolas,Menlo,monospace}
+.plate{background:var(--surface);border:1px solid var(--rule);border-radius:10px;box-shadow:var(--shadow);padding:28px 28px 24px}
+.kicker{font-size:13px;font-weight:600;color:var(--accent);margin:0 0 8px}
+h1{margin:0 0 12px;font-size:clamp(28px,5vw,38px);line-height:1.1}
+.dek{margin:0;color:var(--muted);font-size:16px;max-width:66ch}
+.status{margin-top:16px;background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:10px 14px;font-size:14.5px}
+.endpoint{margin-top:18px;background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:14px 18px;font-size:14.5px;overflow-x:auto;white-space:nowrap}
+.endpoint b{color:var(--ck);margin-right:10px}.endpoint i{color:var(--cs);font-style:normal}
+nav.scroll{display:flex;gap:8px;overflow-x:auto;margin:22px 0 0;padding-bottom:4px}
+nav.scroll a{flex:none;font-size:14px;color:var(--accent-ink);background:var(--soft);border:1px solid var(--soft-b);border-radius:999px;padding:6px 12px;text-decoration:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;background:var(--paper);padding:10px 0;z-index:2}}
+section{margin-top:44px}
+h2{font-size:21px;margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--rule)}
+h3{font-size:16px;margin:26px 0 10px}
+p,li{font-size:15.5px}p{margin:0 0 12px}ul,ol{padding-left:22px;margin:0 0 12px}li{margin-bottom:6px}
+code{font-size:.88em;background:var(--sunken);border:1px solid var(--rule);border-radius:4px;padding:.08em .38em;overflow-wrap:anywhere}
+.muted{color:var(--muted)}
+.wrap{overflow-x:auto;border:1px solid var(--rule);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;font-size:14px;min-width:680px}
+th{text-align:left;font-size:12.5px;color:var(--muted);font-weight:700;padding:11px 14px;border-bottom:1px solid var(--rule2);white-space:nowrap}
+td{padding:11px 14px;border-bottom:1px solid var(--rule);vertical-align:top}
+tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even){background:var(--sunken)}
+tr.group td{background:var(--soft)!important;color:var(--accent-ink);font-weight:700;font-size:13px}
+.key{font-size:13.5px;font-weight:600;white-space:nowrap}
+.req{color:var(--accent-ink);font-weight:700;white-space:nowrap;font-size:13px}.opt{color:var(--faint);font-size:13px;white-space:nowrap}
+.notes{color:var(--muted);font-size:13.5px;line-height:1.5}
+.code{position:relative;background:var(--code-bg);color:var(--code-ink);border-radius:10px;box-shadow:var(--shadow);margin:0 0 14px}
+.code pre{margin:0;padding:18px 20px;font-size:13.5px;line-height:1.65;overflow-x:auto}
+.code .k{color:var(--ck)}.code .s{color:var(--cs)}.code .p{color:var(--cp)}
+.copy{position:absolute;top:8px;right:8px;font:600 12.5px/1 "Segoe UI",Arial,sans-serif;color:var(--code-ink);background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:6px;padding:8px 10px;min-height:32px;cursor:pointer}
+.copy:focus-visible{outline:2px solid var(--ck);outline-offset:2px}
+.callout{background:var(--surface);border:1px solid var(--rule);border-left:3px solid var(--accent);border-radius:8px;padding:14px 16px;margin:0 0 12px;box-shadow:var(--shadow)}
+.callout p{margin:0;font-size:15px}
+.codes td:first-child{font-weight:700;white-space:nowrap}
+.steps{counter-reset:s;list-style:none;padding:0}
+.steps li{counter-increment:s;position:relative;padding:12px 14px 12px 52px;background:var(--surface);border:1px solid var(--rule);border-radius:8px;margin-bottom:8px}
+.steps li::before{content:counter(s);position:absolute;left:14px;top:11px;width:26px;height:26px;border-radius:50%;background:var(--soft);color:var(--accent-ink);font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
+footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--rule);font-size:13px;color:var(--faint);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<main>
+
+<div class="plate">
+  <p class="kicker">Integration guide · for the AI Bot's developer</p>
+  <h1>Pushing leads from the AI Bot into the ERP</h1>
+  <p class="dek">The bot sends each lead it has reviewed to one address on the ERP. The ERP makes the lead, hands it to a salesperson by its own rules, and answers with the lead's code. Send whatever fields the bot knows; only a lead id and a mobile or email are required.</p>
+  <div class="status"><strong>Version 1 of the contract, 18 Dec 2026.</strong> Built and tested on the ERP's test server; the address below goes live with the next ERP deploy. The field names and answers here are what it accepts, so the bot side can be built now.</div>
+  <div class="endpoint"><b>POST</b>https://&lt;ERP API address&gt;/api/leads/ai-bot-webhook</div>
+  <nav class="scroll" aria-label="Sections">
+    <a href="#how">How it works</a><a href="#auth">The key</a><a href="#fields">Fields</a><a href="#examples">Examples</a><a href="#answers">Answers</a><a href="#retries">Retries</a><a href="#checklist">Checklist</a>
+  </nav>
+</div>
+
+<section id="how">
+  <h2>How it works</h2>
+  <ul>
+    <li><strong>One call per lead, or up to 100 leads in one call.</strong> Send a single lead object, or <code>{ "leads": [ … ] }</code>. More than 100 is refused (413); split it.</li>
+    <li><strong>JSON only:</strong> header <code>Content-Type: application/json</code>, UTF-8.</li>
+    <li><strong>One key = one company.</strong> Each ERP company that subscribes to the bot has its own key. The key decides which company the lead goes to; nothing in the body can change that.</li>
+    <li><strong>Every lead needs the bot's own id</strong> (<code>botLeadId</code>). If the same id arrives again for the same company, the ERP does not make a second lead; it answers <code>"exists"</code> with the first lead's code. So a call can always be retried safely.</li>
+    <li><strong>A new enquiry from a known buyer</strong> (same mobile, new <code>botLeadId</code>) is a new lead. The ERP links it to the buyer's earlier leads by itself.</li>
+    <li><strong>The salesperson is chosen by the ERP</strong> (its auto-assign rules, where "AI Bot" is a source of its own). The bot can't pick one.</li>
+    <li><strong>Every lead is marked "via AI Bot"</strong> in the ERP, beside the source the bot sends, so reports show both where it came from and that the bot delivered it.</li>
+    <li><strong>Create only.</strong> Version 1 doesn't change a lead after it is made; send everything the bot knows in the first call.</li>
+  </ul>
+</section>
+
+<section id="auth">
+  <h2>The key</h2>
+  <p>The company's admin turns on <strong>Company Admin → Integrations → AI Bot</strong> in the ERP, generates the key there and gives it to you. Send it in a header (preferred, it keeps the key out of URL logs):</p>
+  <div class="code"><button class="copy" type="button">Copy</button><pre>X-Api-Key: &lt;the company's AI Bot key&gt;</pre></div>
+  <p>or in the address: <code>…/api/leads/ai-bot-webhook?q=&lt;key&gt;</code>. A wrong key, or a key the company has switched off (for example when its subscription ends), gets <code>401</code>.</p>
+  <div class="callout"><p>Keep each company's key with that company's bot settings on your side. Never send one company's leads with another company's key.</p></div>
+</section>
+
+<section id="fields">
+  <h2>Fields the bot can send</h2>
+  <p class="muted">The names are the ERP's own lead field names, case as shown. Every field is text unless it says otherwise. Leave out what the bot doesn't know; an empty string counts as not sent. Unknown fields are ignored, never an error.</p>
+  <div class="wrap">
+    <table>
+      <thead><tr><th>Send as</th><th>Required?</th><th>What it is</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr class="group"><td colspan="4">Required</td></tr>
+        <tr><td><span class="key">botLeadId</span></td><td><span class="req">required</span></td><td>The bot's own id for this lead</td><td class="notes">Stable and unique per company on your side, up to 100 characters. Used to answer "exists" on a repeat.</td></tr>
+        <tr><td><span class="key">mobile</span></td><td><span class="req">mobile or email</span></td><td>Main mobile number</td><td class="notes">10-digit Indian number preferred; <code>+91</code>, spaces and dashes are removed.</td></tr>
+        <tr><td><span class="key">email</span></td><td><span class="req">mobile or email</span></td><td>Main email</td><td class="notes">At least one of mobile / email.</td></tr>
+
+        <tr class="group"><td colspan="4">Contact</td></tr>
+        <tr><td><span class="key">contactPerson</span></td><td><span class="opt">optional</span></td><td>The person's name</td><td class="notes">Blank → "AI Bot Lead".</td></tr>
+        <tr><td><span class="key">companyName</span></td><td><span class="opt">optional</span></td><td>The buyer's company</td><td class="notes">Blank → the contact person's name.</td></tr>
+        <tr><td><span class="key">designation</span></td><td><span class="opt">optional</span></td><td>Their role</td><td class="notes">e.g. "Owner", "Purchase Manager".</td></tr>
+        <tr><td><span class="key">alternateMobile</span></td><td><span class="opt">optional</span></td><td>Second mobile</td><td class="notes">&mdash;</td></tr>
+        <tr><td><span class="key">alternateEmail</span></td><td><span class="opt">optional</span></td><td>Second email</td><td class="notes">&mdash;</td></tr>
+        <tr><td><span class="key">address</span></td><td><span class="opt">optional</span></td><td>Street address</td><td class="notes">&mdash;</td></tr>
+        <tr><td><span class="key">city</span></td><td><span class="opt">optional</span></td><td>City</td><td class="notes">&mdash;</td></tr>
+        <tr><td><span class="key">state</span></td><td><span class="opt">optional</span></td><td>State</td><td class="notes">Full name, e.g. "Madhya Pradesh".</td></tr>
+        <tr><td><span class="key">pincode</span></td><td><span class="opt">optional</span></td><td>PIN code</td><td class="notes">&mdash;</td></tr>
+        <tr><td><span class="key">country</span></td><td><span class="opt">optional</span></td><td>Country</td><td class="notes">Blank → "India".</td></tr>
+        <tr><td><span class="key">website</span></td><td><span class="opt">optional</span></td><td>The buyer's website</td><td class="notes">&mdash;</td></tr>
+        <tr><td><span class="key">contacts</span></td><td><span class="opt">optional · list</span></td><td>More people at the buyer</td><td class="notes">A list of <code>{ contactPerson, designation, department, mobile, email, alternateMobile, alternateEmail }</code>; <code>contactPerson</code> required in each.</td></tr>
+
+        <tr class="group"><td colspan="4">Business</td></tr>
+        <tr><td><span class="key">customerType</span></td><td><span class="opt">optional</span></td><td>Kind of buyer</td><td class="notes">e.g. "Manufacturer", "Trader", "Dealer". Free text.</td></tr>
+        <tr><td><span class="key">gstNumber</span></td><td><span class="opt">optional</span></td><td>GSTIN</td><td class="notes">&mdash;</td></tr>
+        <tr><td><span class="key">pan</span> · <span class="key">iec</span> · <span class="key">tan</span> · <span class="key">cin</span></td><td><span class="opt">optional</span></td><td>Tax / registration numbers</td><td class="notes">Each its own field.</td></tr>
+        <tr><td><span class="key">profile</span></td><td><span class="opt">optional</span></td><td>About the buyer's business</td><td class="notes">Free text.</td></tr>
+        <tr><td><span class="key">reference</span></td><td><span class="opt">optional</span></td><td>Who referred them</td><td class="notes">&mdash;</td></tr>
+
+        <tr class="group"><td colspan="4">Requirement</td></tr>
+        <tr><td><span class="key">productRequired</span></td><td><span class="opt">optional</span></td><td>The product they want</td><td class="notes">Blank → "General Enquiry". When the text matches exactly one product or plant in the company's catalogue, the ERP links it too.</td></tr>
+        <tr><td><span class="key">describeRequirements</span></td><td><span class="opt">optional</span></td><td>Their requirement in their words</td><td class="notes">Free text.</td></tr>
+        <tr><td><span class="key">industry</span></td><td><span class="opt">optional</span></td><td>The buyer's industry</td><td class="notes">e.g. "Food Processing".</td></tr>
+        <tr><td><span class="key">capacity</span></td><td><span class="opt">optional</span></td><td>Capacity needed</td><td class="notes">e.g. "200 kg/hr". Free text.</td></tr>
+        <tr><td><span class="key">budget</span></td><td><span class="opt">optional</span></td><td>What they plan to spend</td><td class="notes">e.g. "2–3 Lakh". Free text.</td></tr>
+        <tr><td><span class="key">purchaseTimeline</span></td><td><span class="opt">optional</span></td><td>When they plan to buy</td><td class="notes">e.g. "Within 1 month". Free text.</td></tr>
+
+        <tr class="group"><td colspan="4">The lead and the AI's review</td></tr>
+        <tr><td><span class="key">source</span></td><td><span class="opt">optional</span></td><td>Where the lead first came from</td><td class="notes">e.g. "IndiaMART", "WhatsApp", "Website", "Call". Blank → "AI Bot". The lead is marked "via AI Bot" either way.</td></tr>
+        <tr><td><span class="key">leadDate</span></td><td><span class="opt">optional · date</span></td><td>When the buyer enquired</td><td class="notes"><code>YYYY-MM-DD</code> (India date). Blank → the day the ERP receives it. A future date, or any other format, makes that lead <code>failed</code>.</td></tr>
+        <tr><td><span class="key">label</span></td><td><span class="opt">optional</span></td><td>The AI's warmth label</td><td class="notes">One of <code>Hot</code>, <code>Warm</code>, <code>Cold</code> (any case). Anything else is ignored.</td></tr>
+        <tr><td><span class="key">summary</span></td><td><span class="opt">optional</span></td><td>The AI's review of the lead</td><td class="notes">Saved as a note "by AI Bot" on the lead, for the salesperson. Up to 5,000 characters.</td></tr>
+        <tr><td><span class="key">notes</span></td><td><span class="opt">optional · list</span></td><td>More notes</td><td class="notes">A list of strings, each saved as its own note "by AI Bot".</td></tr>
+        <tr><td><span class="key">nextFollowUpDate</span></td><td><span class="opt">optional · date</span></td><td>A suggested first follow-up</td><td class="notes"><code>YYYY-MM-DD</code>, today or later. A date before today, or any other format, makes that lead <code>failed</code>. The salesperson can change it.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>Fields the bot can't set</h3>
+  <p class="muted">The ERP decides these itself; if sent, they are ignored: the lead code, status, stage, result (won / lost), the salesperson and observer, quotations, payments, campaign, the repeat-buyer link and the lead's history.</p>
+  <p class="muted">Text fields are trimmed; one over 1,000 characters (5,000 for <code>summary</code> and <code>describeRequirements</code>) is cut to that length.</p>
+</section>
+
+<section id="examples">
+  <h2>Examples</h2>
+  <h3>One lead</h3>
+  <div class="code"><button class="copy" type="button">Copy</button><pre><span class="p">POST /api/leads/ai-bot-webhook</span>
+<span class="p">X-Api-Key: </span><span class="s">&lt;key&gt;</span>
+<span class="p">Content-Type: application/json</span>
+
+<span class="p">{</span>
+  <span class="k">"botLeadId"</span><span class="p">:</span> <span class="s">"bot-7f3a91"</span><span class="p">,</span>
+  <span class="k">"contactPerson"</span><span class="p">:</span> <span class="s">"Rakesh Sharma"</span><span class="p">,</span>
+  <span class="k">"companyName"</span><span class="p">:</span> <span class="s">"Sharma Foods"</span><span class="p">,</span>
+  <span class="k">"mobile"</span><span class="p">:</span> <span class="s">"9876543210"</span><span class="p">,</span>
+  <span class="k">"city"</span><span class="p">:</span> <span class="s">"Indore"</span><span class="p">,</span>
+  <span class="k">"state"</span><span class="p">:</span> <span class="s">"Madhya Pradesh"</span><span class="p">,</span>
+  <span class="k">"productRequired"</span><span class="p">:</span> <span class="s">"Aata Chakki"</span><span class="p">,</span>
+  <span class="k">"capacity"</span><span class="p">:</span> <span class="s">"200 kg/hr"</span><span class="p">,</span>
+  <span class="k">"budget"</span><span class="p">:</span> <span class="s">"2-3 Lakh"</span><span class="p">,</span>
+  <span class="k">"purchaseTimeline"</span><span class="p">:</span> <span class="s">"Within 1 month"</span><span class="p">,</span>
+  <span class="k">"source"</span><span class="p">:</span> <span class="s">"IndiaMART"</span><span class="p">,</span>
+  <span class="k">"leadDate"</span><span class="p">:</span> <span class="s">"2026-12-18"</span><span class="p">,</span>
+  <span class="k">"label"</span><span class="p">:</span> <span class="s">"Hot"</span><span class="p">,</span>
+  <span class="k">"summary"</span><span class="p">:</span> <span class="s">"Runs a flour mill; wants a second chakki before Holi. Asked for price with motor. Ready to visit."</span>
+<span class="p">}</span></pre></div>
+  <h3>Several leads</h3>
+  <div class="code"><button class="copy" type="button">Copy</button><pre><span class="p">{</span>
+  <span class="k">"leads"</span><span class="p">: [</span>
+    <span class="p">{</span> <span class="k">"botLeadId"</span><span class="p">:</span> <span class="s">"bot-7f3a91"</span><span class="p">,</span> <span class="k">"mobile"</span><span class="p">:</span> <span class="s">"9876543210"</span><span class="p">,</span> <span class="k">"productRequired"</span><span class="p">:</span> <span class="s">"Aata Chakki"</span> <span class="p">},</span>
+    <span class="p">{</span> <span class="k">"botLeadId"</span><span class="p">:</span> <span class="s">"bot-7f3a92"</span><span class="p">,</span> <span class="k">"email"</span><span class="p">:</span> <span class="s">"buyer@example.com"</span><span class="p">,</span> <span class="k">"label"</span><span class="p">:</span> <span class="s">"Warm"</span> <span class="p">}</span>
+  <span class="p">]</span>
+<span class="p">}</span></pre></div>
+</section>
+
+<section id="answers">
+  <h2>Answers</h2>
+  <p>When the key and the body are fine, the ERP answers <code>200</code> with one result per lead, in the order sent, even if some leads failed:</p>
+  <div class="code"><button class="copy" type="button">Copy</button><pre><span class="p">{</span>
+  <span class="k">"success"</span><span class="p">:</span> <span class="s">true</span><span class="p">,</span>
+  <span class="k">"results"</span><span class="p">: [</span>
+    <span class="p">{</span> <span class="k">"botLeadId"</span><span class="p">:</span> <span class="s">"bot-7f3a91"</span><span class="p">,</span> <span class="k">"result"</span><span class="p">:</span> <span class="s">"created"</span><span class="p">,</span> <span class="k">"leadCode"</span><span class="p">:</span> <span class="s">"LD-2026-01234"</span> <span class="p">},</span>
+    <span class="p">{</span> <span class="k">"botLeadId"</span><span class="p">:</span> <span class="s">"bot-7f3a90"</span><span class="p">,</span> <span class="k">"result"</span><span class="p">:</span> <span class="s">"exists"</span><span class="p">,</span> <span class="k">"leadCode"</span><span class="p">:</span> <span class="s">"LD-2026-01229"</span> <span class="p">},</span>
+    <span class="p">{</span> <span class="k">"botLeadId"</span><span class="p">:</span> <span class="s">"bot-7f3a92"</span><span class="p">,</span> <span class="k">"result"</span><span class="p">:</span> <span class="s">"failed"</span><span class="p">,</span> <span class="k">"message"</span><span class="p">:</span> <span class="s">"Mobile or email is required"</span> <span class="p">},</span>
+    <span class="p">{</span> <span class="k">"botLeadId"</span><span class="p">:</span> <span class="s">"bot-7f3a93"</span><span class="p">,</span> <span class="k">"result"</span><span class="p">:</span> <span class="s">"queued"</span><span class="p">,</span> <span class="k">"message"</span><span class="p">:</span> <span class="s">"Received; it will be saved shortly"</span> <span class="p">}</span>
+  <span class="p">]</span>
+<span class="p">}</span></pre></div>
+  <div class="wrap">
+    <table class="codes">
+      <thead><tr><th>result</th><th>Meaning</th><th>What the bot does</th></tr></thead>
+      <tbody>
+        <tr><td><code>created</code></td><td>The lead is in the ERP.</td><td>Store <code>leadCode</code> against your lead.</td></tr>
+        <tr><td><code>exists</code></td><td>This <code>botLeadId</code> was already sent; nothing new made.</td><td>Treat as done; store <code>leadCode</code>.</td></tr>
+        <tr><td><code>queued</code></td><td>Received, but the ERP couldn't save it this moment. It keeps it and saves it on its own.</td><td>Treat as done. Don't resend (if you do, you'll get <code>exists</code> once saved).</td></tr>
+        <tr><td><code>failed</code></td><td>The lead itself is wrong (the message says what).</td><td>Fix the data, then resend that lead. Resending unchanged gets the same answer.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>Whole-call errors</h3>
+  <div class="wrap">
+    <table class="codes">
+      <thead><tr><th>HTTP</th><th>Meaning</th><th>What the bot does</th></tr></thead>
+      <tbody>
+        <tr><td>400</td><td>Not JSON, or no lead in it.</td><td>Fix the request. Don't retry as is.</td></tr>
+        <tr><td>401</td><td>Missing, wrong or switched-off key.</td><td>Stop sending for that company and alert someone. Don't retry.</td></tr>
+        <tr><td>413</td><td>More than 100 leads in one call.</td><td>Split into calls of 100 or fewer.</td></tr>
+        <tr><td>5xx, timeout, no answer</td><td>The ERP or the network had a problem.</td><td>Retry the same call (see below).</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="retries">
+  <h2>Retries</h2>
+  <ul>
+    <li><strong>Retry on 5xx, a timeout or a lost connection</strong>, with the same body: thanks to <code>botLeadId</code>, nothing is doubled.</li>
+    <li><strong>Wait longer each time:</strong> for example after 1 minute, 5 minutes, 30 minutes, then every 2 hours for a day.</li>
+    <li><strong>Wait up to 30 seconds</strong> for an answer to a call of 100 leads before calling it a timeout.</li>
+    <li><strong>Never retry</strong> a 400, 401 or 413, or a lead whose result was <code>failed</code>, without changing it first.</li>
+  </ul>
+</section>
+
+<section id="checklist">
+  <h2>Checklist to go live</h2>
+  <ol class="steps">
+    <li>The company's admin turns on AI Bot in the ERP (Company Admin → Integrations), generates the key and gives it to you.</li>
+    <li>Store the key with that company's bot settings; send it as <code>X-Api-Key</code>.</li>
+    <li>Give every lead a stable <code>botLeadId</code> before the first send.</li>
+    <li>Map the bot's fields to the names in the table; send dates as <code>YYYY-MM-DD</code>.</li>
+    <li>Send one test lead with the company's admin watching the Leads page; check the lead, its "via AI Bot" mark and the AI's note.</li>
+    <li>Send the same lead again: the answer must be <code>exists</code> with the same lead code.</li>
+    <li>Turn on the retry rules above, and an alert for <code>401</code> and for <code>failed</code> results.</li>
+  </ol>
+</section>
+
+<footer>
+  <span>ERP feature 77 · <code>server/docs/client-features-2026-12/77-ai-bot-lead-webhook-logic.md</code></span>
+  <span>Version 1 · 18 Dec 2026</span>
+</footer>
+
+</main>
+<script>
+{
+  for (const b of document.querySelectorAll('.copy')) {
+    b.addEventListener('click', async () => {
+      const text = b.parentElement.querySelector('pre').innerText;
+      try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
+      catch (e) { b.textContent = 'Select and copy'; }
+      setTimeout(() => { b.textContent = 'Copy'; }, 1600);
+    });
+  }
+}
+</script>
+</body>
+</html>

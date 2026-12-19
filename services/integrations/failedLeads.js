@@ -10,6 +10,7 @@ import FailedLead, { RETRY_MINUTES, RETRY_HOURS } from '../../models/FailedLead.
 import Lead from '../../models/Lead.js';
 import ApiSettings from '../../models/ApiSettings.js';
 import { websiteLeadFields, googleAdsLeadFields, fetchFacebookLead, facebookLeadFields } from './leadBuilders.js';
+import { aiBotLead, productMatcher } from './aiBotLeads.js'; // feature 77
 import { indiamartLeadFields } from './indiamartLeads.js';
 import { recordRun, integrationBell, labelOf } from './integrationHealth.js';
 
@@ -64,6 +65,13 @@ async function attempt(doc) {
     if (!got.ok) return { ok: false, error: got.error };
     ({ fields } = facebookLeadFields(got.leadData, doc.externalId, p.changeValue || {}));
     dedupeQuery = { facebookLeadId: doc.externalId };
+  } else if (doc.channel === 'aiBot') { // feature 77: the bot's lead as it was sent (never its key)
+    const b = aiBotLead(p, new Date(), { retry: true });
+    if (!b.ok) return { ok: false, error: b.error };
+    fields = b.fields; door = 'aibot';
+    const picks = (await productMatcher(C))(fields.productRequired);
+    if (picks.length) fields.productPicks = picks;
+    dedupeQuery = { botLeadId: b.botLeadId };
   } else return { ok: false, error: `Unknown connection ${doc.channel}` };
   try {
     if (dedupeQuery) {

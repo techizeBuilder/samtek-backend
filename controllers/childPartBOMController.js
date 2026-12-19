@@ -32,6 +32,7 @@ import { cleanProcessDefinition, validateProcessDefinition, stepsForChangeCheck,
 import { tellStandardEdits } from '../services/standards/standardService.js'; // feature 19
 import { refreshBomMaterialLines } from '../utils/bomMaterialPrice.js';
 import { invalidateBomApproval } from '../services/productApprovalService.js';
+import { pickListForLine, listsOf, listOfLine, itemFits, kindOf, ListError } from '../services/bom/materialLists.js'; // feature 78
 
 // R&D changed what this is built from: its BOM approval and Release no longer
 // match (2026-11-02). Only these user edits call it, never a cost refresh.
@@ -162,12 +163,20 @@ export const getChildPartMasters = async (req, res) => {
       .populate('childPart', 'name code image isDiscontinued specification')
       .sort({ createdAt: -1 })
       .lean();
+    // 19 Dec 2026 (the client): the Machine BOM's "Add Child Part" picker shows each Child Part's materials too — its sub
+    // child parts and its material lines (the list a line is in: feature 78's rule for an old line without one).
+    // docs/client-features-2026-12/bom-picker-spec-materials-2026-12-19-logic.md
+    const lists = boms.length ? await listsOf(req.user.companyId) : [];
     const rows = boms
       .filter(b => b.childPart && (includeDiscontinued === 'true' || !b.childPart.isDiscontinued))
       .map(b => ({
         _id: b.childPart._id, name: b.childPart.name, code: b.childPart.code,
         image: b.childPart.image, specification: b.childPart.specification,
         isDiscontinued: b.childPart.isDiscontinued,
+        subChildParts: (b.subChildParts || []).filter(l => !l.isDiscontinued)
+          .map(l => ({ code: l.code, name: l.name, quantity: l.quantity, unit: l.unit || 'Pieces' })),
+        materials: (b.materials || []).filter(m => !m.isDiscontinued)
+          .map(m => ({ code: m.code, item: m.item, quantity: m.quantity, unit: m.unit, size: m.size || '', materialGrade: m.materialGrade || '', listName: m.materialListName || listOfLine(m, lists)?.name || '' })),
       }));
     res.json({ success: true, data: rows });
   } catch (err) {
@@ -513,6 +522,10 @@ export const addChildPartMasterMaterial = async (req, res) => {
     if (!sourceItem) {
       return res.status(400).json({ success: false, message: `"${code}" does not match any Inventory item. Materials must be selected from Inventory.` });
     }
+    // Feature 78: the R&D material list it goes in (on, for the Child Part BOM, its Item Type ticked).
+    let pickedList;
+    try { ({ list: pickedList } = await pickListForLine(req.user.companyId, req.body.materialList, sourceItem, 'childPart')); }
+    catch (e) { if (e instanceof ListError) return res.status(e.status).json({ success: false, message: e.message }); throw e; }
 
     let bomDimensions = {};
     let fabWeight = null;
@@ -539,7 +552,8 @@ export const addChildPartMasterMaterial = async (req, res) => {
 
     bom.materials.push({
       code, item, itemType: itemType || '',
-      materialKind: /tool/i.test(sourceItem.itemType || '') ? 'tool' : 'raw',
+      materialKind: kindOf(pickedList), // feature 78: follows the list (the cost split), no longer the word "tool"
+      materialList: pickedList._id, materialListName: pickedList.name,
       isSheetMetal: !!sourceItem.isSheetMetal,
       quantity: Number(quantity), unit, unitPrice, totalPrice,
       pricePending: !!fabWeight && sizePricePerKg(sourceItem, dimensionVariantId) == null, // feature 70
@@ -597,6 +611,12 @@ export const updateChildPartMasterMaterial = async (req, res) => {
     if (!sourceItem) {
       return res.status(400).json({ success: false, message: `"${body.code || newCode}" does not match any Inventory item.` });
     }
+    // Feature 78: a line stays in its list; a new item must be one that list offers.
+    delete body.materialList; delete body.materialListName; delete body.materialKind;
+    const lineList = listOfLine(mat, await listsOf(req.user.companyId));
+    if (newCode !== mat.code && lineList && !itemFits(sourceItem, lineList)) {
+      return res.status(400).json({ success: false, message: `"${sourceItem.name || newCode}" (Item Type ${sourceItem.itemType || 'none'}) isn't in the list "${lineList.name}".` });
+    }
 
     const prevVariantId = mat.dimensionVariantId;
     Object.assign(mat, body);
@@ -637,7 +657,7 @@ export const updateChildPartMasterMaterial = async (req, res) => {
     mat.category = sourceItem.category || '';
     mat.subCategory = sourceItem.subCategory || '';
     mat.inventoryItemType = sourceItem.itemType || '';
-    mat.materialKind = /tool/i.test(sourceItem.itemType || '') ? 'tool' : 'raw';
+    if (lineList) { mat.materialKind = kindOf(lineList); mat.materialList = lineList._id; mat.materialListName = lineList.name; } // feature 78
     mat.isSheetMetal = !!sourceItem.isSheetMetal;
     mat.sourceType = sourceItem.sourceType || '';
     mat.itemSourceType = sourceItem.itemSourceType || '';

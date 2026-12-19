@@ -25,6 +25,10 @@ import MarketingExpense from '../../models/MarketingExpense.js'; // feature 62 s
 import { userHasPermission } from '../../middleware/permissions.js';
 import { listTasks } from '../kraTasks/kraTaskService.js';
 import { todayIndia, addDays, dayEnd } from '../kraTasks/kraCalendar.js';
+import AdDailyMetric from '../../models/AdDailyMetric.js'; // feature 66 slice 3: the Google Ads line
+import AdObject from '../../models/AdObject.js';
+import { googleSettings } from '../ads/adsSpend.js';
+import { openProblems } from '../ads/adsAlerts.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const DAY = 86400000;
@@ -109,6 +113,30 @@ async function attentionFor(user, parts, { C, camps, spend, now }) {
   return out;
 }
 
+/**
+ * Feature 66 slice 3 (19 Dec 2026): the last pulled day on Google Ads (the current account's campaigns) and the ERP leads
+ * of that India day on the linked campaigns, plus the Google problems still open. null when reporting is off / never pulled.
+ */
+async function googleYesterday(C, now) {
+  const g = await googleSettings(C);
+  if (!g.enabled || !g.customerId || !g.lastPullTo) return null;
+  const day = g.lastPullTo;
+  const [[m], links] = await Promise.all([
+    AdDailyMetric.aggregate([
+      { $match: { company: C, platform: 'google', account: g.customerId, level: 'campaign', date: day } },
+      { $group: { _id: null, cost: { $sum: '$cost' }, clicks: { $sum: '$clicks' }, impressions: { $sum: '$impressions' }, currency: { $first: '$currency' } } },
+    ]),
+    AdObject.find({ company: C, platform: 'google', account: g.customerId, level: 'campaign', linkedCampaign: { $ne: null } }).select('linkedCampaign').lean(),
+  ]);
+  const ids = [...new Set(links.map((l) => String(l.linkedCampaign)))].map(oid);
+  const start = new Date(`${day}T00:00:00+05:30`), end = new Date(start.getTime() + DAY);
+  const leads = ids.length ? await mongoose.model('Lead').countDocuments({ companyId: C, campaignId: { $in: ids }, createdAt: { $gte: start, $lt: end } }) : 0;
+  return {
+    line: { day, cost: Math.round((m?.cost || 0) * 100) / 100, clicks: m?.clicks || 0, impressions: m?.impressions || 0, leads, linked: ids.length, currency: m?.currency || g.currency || 'INR' },
+    problems: await openProblems(C, g.customerId, day, now),
+  };
+}
+
 /** My open tasks due up to 7 days from now, and the campaigns I own. */
 async function myWork(user, { C, camps, spend, R, now }) {
   const me = oid(user._id), today = todayIndia(), endToday = dayEnd(today);
@@ -150,10 +178,12 @@ export async function marketingDashboard(user, now = new Date()) {
       { $sort: { n: -1, _id: 1 } }, { $limit: 5 },
     ]) : null,
   ]);
-  const [attention, mine] = await Promise.all([
+  const [attention, mine, google] = await Promise.all([
     attentionFor(user, parts, { C, camps, spend: spent.byCampaign, now }),
     parts.mine ? myWork(user, { C, camps, spend: spent.byCampaign, R, now }) : null,
+    parts.campaigns ? googleYesterday(C, now) : null, // feature 66 slice 3 (decision J: the Campaigns people)
   ]);
+  if (google?.problems?.length) attention.unshift(...google.problems);
   const budget = liveBudget(camps, now);
   return {
     period: { start: R.start, end: R.end },
@@ -170,6 +200,7 @@ export async function marketingDashboard(user, now = new Date()) {
     } : {}),
     ...(machines ? { machines: machines.map((m) => ({ name: String(m.name || '').trim() || 'Not given', count: m.n })) } : {}),
     attention,
+    ...(google ? { googleYesterday: google.line } : {}),
     ...(mine ? { mine } : {}),
   };
 }

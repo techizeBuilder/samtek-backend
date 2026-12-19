@@ -36,7 +36,15 @@ async function loadTarget(actor, id) {
 }
 
 const emptyPrivate = () => Object.fromEntries(PRIVATE_FIELDS.map((k) => [k, '']));
-const shape = (p) => ({ ...emptyPrivate(), ...Object.fromEntries(PRIVATE_FIELDS.map((k) => [k, p?.[k] || ''])) });
+const shape = (p) => ({
+  ...emptyPrivate(), ...Object.fromEntries(PRIVATE_FIELDS.map((k) => [k, p?.[k] || ''])),
+  // Feature 79: Other Details (rows).
+  otherDetails: (p?.otherDetails || []).map((r) => ({ what: r?.what || '', details: r?.details || '', givenOn: r?.givenOn || '' })),
+});
+// A list (Other Details) is compared as a whole, so an unchanged one isn't logged as a change.
+const sameValue = (a, b) => (Array.isArray(a) || Array.isArray(b)
+  ? JSON.stringify(a || []) === JSON.stringify((b || []).map((r) => ({ what: r?.what || '', details: r?.details || '', givenOn: r?.givenOn || '' })))
+  : String(a ?? '') === String(b ?? ''));
 
 /** GET /api/users/:id/private → { private, changes } (the last 20 changes, newest first). */
 export async function readPrivate(actor, id) {
@@ -65,7 +73,7 @@ export async function duplicateWarnings(companyId, userId, { pan, aadhaar }) {
  */
 export async function writePrivate(companyId, userId, set, actor) {
   const before = await EmployeePrivate.findOne({ user: oid(userId) }).lean();
-  const changed = Object.keys(set).filter((k) => String(set[k] ?? '') !== String(before?.[k] ?? ''));
+  const changed = Object.keys(set).filter((k) => !sameValue(set[k], before?.[k]));
   if (!changed.length) return { changed, record: before };
   const change = { at: new Date(), by: actor?._id || null, byName: nameOf(actor) || 'System', fields: changed };
   const record = await EmployeePrivate.findOneAndUpdate(
@@ -94,6 +102,18 @@ export async function savePrivate(actor, id, body) {
 export async function earliestWeeklyOffChange(userId) {
   const last = await Payroll.findOne({ employee: oid(userId), status: { $in: ['Processed', 'Paid'] } }).sort({ month: -1 }).select('month').lean();
   return last?.month ? `${nextMonth(last.month)}-01` : '';
+}
+
+/**
+ * Feature 79 (19 Dec 2026): the first month between two days (inclusive, by month) whose pay for this person is already
+ * Processed or Paid, as "November 2026"; '' when none. A joining date may not move into or across such a month.
+ */
+export async function processedMonthBetween(userId, dayA, dayB) {
+  const months = [dayA, dayB].filter(Boolean).map((d) => String(d).slice(0, 7)).sort();
+  if (!months.length) return '';
+  const hit = await Payroll.findOne({ employee: oid(userId), status: { $in: ['Processed', 'Paid'] }, month: { $gte: months[0], $lte: months[months.length - 1] } })
+    .sort({ month: 1 }).select('month').lean();
+  return hit?.month ? monthName(hit.month) : '';
 }
 
 /**

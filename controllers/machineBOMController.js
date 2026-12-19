@@ -40,6 +40,7 @@ import PDFDocument from 'pdfkit';
 import fs from 'fs';
 import path from 'path';
 import { invalidateBomApproval } from '../services/productApprovalService.js';
+import { pickListForLine, listsOf, listOfLine, itemFits, kindOf, ListError } from '../services/bom/materialLists.js'; // feature 78
 
 // R&D changed what this is built from: its BOM approval and Release no longer
 // match (2026-11-02). Only these user edits call it, never a cost refresh.
@@ -372,6 +373,10 @@ export const addMachineBOMMaterial = async (req, res) => {
     if (!sourceItem) {
       return res.status(400).json({ success: false, message: `"${code}" does not match any Inventory item. Materials must be selected from Inventory.` });
     }
+    // Feature 78: the R&D material list it goes in (on, for the Machine BOM, its Item Type ticked).
+    let pickedList;
+    try { ({ list: pickedList } = await pickListForLine(req.user.companyId, req.body.materialList, sourceItem, 'machine')); }
+    catch (e) { if (e instanceof ListError) return res.status(e.status).json({ success: false, message: e.message }); throw e; }
 
     let bomDimensions = {};
     let fabWeight = null;
@@ -398,7 +403,8 @@ export const addMachineBOMMaterial = async (req, res) => {
 
     bom.materials.push({
       code, item: itemName, itemType: itemType || '',
-      materialKind: /tool/i.test(sourceItem.itemType || '') ? 'tool' : 'raw',
+      materialKind: kindOf(pickedList), // feature 78: follows the list (the cost split), no longer the word "tool"
+      materialList: pickedList._id, materialListName: pickedList.name,
       isSheetMetal: !!sourceItem.isSheetMetal,
       quantity: Number(quantity), unit, unitPrice, totalPrice,
       pricePending: !!fabWeight && sizePricePerKg(sourceItem, dimensionVariantId) == null, // feature 70
@@ -456,6 +462,12 @@ export const updateMachineBOMMaterial = async (req, res) => {
     if (!sourceItem) {
       return res.status(400).json({ success: false, message: `"${body.code || newCode}" does not match any Inventory item.` });
     }
+    // Feature 78: a line stays in its list; a new item must be one that list offers.
+    delete body.materialList; delete body.materialListName; delete body.materialKind;
+    const lineList = listOfLine(mat, await listsOf(req.user.companyId));
+    if (newCode !== mat.code && lineList && !itemFits(sourceItem, lineList)) {
+      return res.status(400).json({ success: false, message: `"${sourceItem.name || newCode}" (Item Type ${sourceItem.itemType || 'none'}) isn't in the list "${lineList.name}".` });
+    }
 
     const prevVariantId = mat.dimensionVariantId;
     Object.assign(mat, body);
@@ -496,7 +508,7 @@ export const updateMachineBOMMaterial = async (req, res) => {
     mat.category = sourceItem.category || '';
     mat.subCategory = sourceItem.subCategory || '';
     mat.inventoryItemType = sourceItem.itemType || '';
-    mat.materialKind = /tool/i.test(sourceItem.itemType || '') ? 'tool' : 'raw';
+    if (lineList) { mat.materialKind = kindOf(lineList); mat.materialList = lineList._id; mat.materialListName = lineList.name; } // feature 78
     mat.isSheetMetal = !!sourceItem.isSheetMetal;
     mat.sourceType = sourceItem.sourceType || '';
     mat.itemSourceType = sourceItem.itemSourceType || '';

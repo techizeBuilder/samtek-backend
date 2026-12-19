@@ -7,6 +7,7 @@ import ApiSettings from '../models/ApiSettings.js';
 import { integrationsOf, companiesWithKey, companiesWith } from '../services/integrations/companyIntegrations.js';
 import { fetchIndiamartLeads, indiamartQueryIdOf, indiamartLeadFields } from '../services/integrations/indiamartLeads.js';
 import { recordRun } from '../services/integrations/integrationHealth.js'; // feature 50
+import { aiBotLead, productMatcher, MAX_LEADS as AI_BOT_MAX } from '../services/integrations/aiBotLeads.js'; // feature 77
 import { relatedOf, buyerCheck } from '../services/leads/relatedLeads.js'; // feature 51
 import { applySourceLock } from '../services/leads/sourceLock.js'; // feature 52
 import { detailsLine } from '../services/leads/fieldAudit.js'; // feature 53
@@ -431,6 +432,10 @@ export const getLeads = async (req, res) => {
     if (city) query.city = { $regex: escRe(city), $options: 'i' };
     if (source && String(source).trim()) query.source = sourceRe(source); // any case / spaces (16 Dec)
     if (customerType) query.customerType = customerType;
+    // Feature 77: the AI Bot's leads — by the AI's label, or every lead the bot delivered ("any").
+    const aiLabelQ = String(req.query.aiLabel || '');
+    if (['Hot', 'Warm', 'Cold'].includes(aiLabelQ)) query.aiLabel = aiLabelQ;
+    else if (aiLabelQ === 'any') query.viaBot = true;
     // Feature 65: one import's leads (the import page's "See in Leads"), whatever their result.
     const importFilter = /^[0-9a-f]{24}$/i.test(String(req.query.leadImport || '')) ? new mongoose.Types.ObjectId(String(req.query.leadImport)) : null;
     if (importFilter) query.leadImport = importFilter;
@@ -960,6 +965,13 @@ export const saveLeadDiscipline = async (req, res) => {
       if (b[k] === undefined || b[k] === '') continue;
       const v = num(b[k], lo, hi);
       if (v === null) return res.status(400).json({ success: false, message: 'Campaign bells: no leads 1–90 days, CPL jump 10–500%, at least 1–1000 leads.' });
+      $set[`leadDiscipline.${k}`] = v;
+    }
+    // Feature 66 slice 3: the Google Ads delivery-dropped bell (left out = unchanged).
+    for (const [k, lo, hi] of [['adsDropPct', 10, 90], ['adsDropMinImpressions', 1, 100000]]) {
+      if (b[k] === undefined || b[k] === '') continue;
+      const v = num(b[k], lo, hi);
+      if (v === null) return res.status(400).json({ success: false, message: 'Google Ads delivery dropped: below 10–90% of the week before, campaigns averaging at least 1–100,000 impressions a day.' });
       $set[`leadDiscipline.${k}`] = v;
     }
     // Feature 58: the low lead quality bell (left out = unchanged).
@@ -2036,6 +2048,64 @@ export const receiveWebsiteWebhook = async (req, res) => {
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // GET CALL LOGS FOR A LEAD
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ─── AI BOT WEBHOOK (feature 77, 18 Dec 2026; no login — the company's AI Bot pushes the leads it reviewed) ───
+// The contract: docs/client-features-2026-12/77-ai-bot-webhook-guide.html (v1). The key: X-Api-Key or ?q=; one key =
+// one company. Body: one lead, or { leads: [...] } (≤ 100). Each lead → created | exists (same botLeadId) | failed
+// (its data) | queued (couldn't save now; kept and retried, feature 50). 200 with the results in the order sent.
+export const receiveAiBotWebhook = async (req, res) => {
+  let C = null;
+  try {
+    const apiKey = textKey(req.get('x-api-key')) || textKey(req.query.q);
+    if (!apiKey) return res.status(401).json({ success: false, message: 'API key missing (X-Api-Key header or ?q=)' });
+    const docs = await companiesWithKey({ 'aiBot.apiKey': apiKey, 'aiBot.enabled': true }, { populate: ['aiBot.assignedUserIds'] });
+    if (!docs.length) return res.status(401).json({ success: false, message: 'Invalid or switched-off AI Bot key' });
+    if (docs.length > 1) return res.status(401).json({ success: false, message: 'This key is saved by more than one company: generate a new key' });
+    C = docs[0].companyId;
+    const people = docs[0].aiBot?.assignedUserIds || [];
+
+    const body = req.body;
+    const list = Array.isArray(body) ? body
+      : Array.isArray(body?.leads) ? body.leads
+      : (body && typeof body === 'object' && Object.keys(body).length ? [body] : []);
+    if (!list.length) return res.status(400).json({ success: false, message: 'No lead in the request (send one lead, or { "leads": [ ... ] })' });
+    if (list.length > AI_BOT_MAX) return res.status(413).json({ success: false, message: `At most ${AI_BOT_MAX} leads in one call: split them` });
+
+    const match = await productMatcher(C);
+    const results = [], made = [];
+    let failedCount = 0;
+    const existing = async (botLeadId) => Lead.findOne({ companyId: C, botLeadId }).select('_id leadCode').lean();
+    for (const raw of list) {
+      const sentId = typeof raw?.botLeadId === 'string' || typeof raw?.botLeadId === 'number' ? String(raw.botLeadId).trim() : '';
+      const b = aiBotLead(raw);
+      if (!b.ok) { failedCount++; results.push({ botLeadId: sentId, result: 'failed', message: b.error }); continue; }
+      const there = await existing(b.botLeadId);
+      if (there) { results.push({ botLeadId: b.botLeadId, result: 'exists', leadCode: there.leadCode }); continue; }
+      const picks = match(b.fields.productRequired);
+      const fields = picks.length ? { ...b.fields, productPicks: picks } : b.fields;
+      try {
+        const [lead] = await fanOutLeadToCompanies({ companyIds: [C], assignedUserIds: people, dedupeQuery: null, door: 'aibot', buildFields: () => fields });
+        made.push(lead);
+        results.push({ botLeadId: b.botLeadId, result: 'created', leadCode: lead.leadCode });
+      } catch (e) {
+        // Two calls with the same bot id at once: the unique index lets one through; the other is "exists".
+        const again = e?.code === 11000 ? await existing(b.botLeadId) : null;
+        if (again) { results.push({ botLeadId: b.botLeadId, result: 'exists', leadCode: again.leadCode }); continue; }
+        console.error(`[ai-bot] lead ${b.botLeadId} not saved for company ${C}, kept for retry:`, e.message);
+        const { api_key, q, ...payload } = raw; // eslint-disable-line no-unused-vars
+        await keepFailed({ companyId: C, channel: 'aiBot', externalId: b.botLeadId, payload, buyer: { name: b.fields.contactPerson, mobile: b.fields.mobile }, error: e.message });
+        await recordRun({ companyIds: [C], channel: 'aiBot', how: 'push', ok: false, error: `The lead could not be saved: ${e.message}` });
+        results.push({ botLeadId: b.botLeadId, result: 'queued', message: 'Received; it will be saved shortly' });
+      }
+    }
+    await recordRun({ companyIds: [C], channel: 'aiBot', how: 'push', ok: true, created: made, skipped: failedCount });
+    res.json({ success: true, results });
+  } catch (error) {
+    console.error('Error receiving AI Bot webhook:', error);
+    if (C) await recordRun({ companyIds: [C], channel: 'aiBot', how: 'push', ok: false, error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
 export const receiveIndiamartWebhook = async (req, res) => {
   let logTo = [], pushMobile = ''; // feature 50
   try {

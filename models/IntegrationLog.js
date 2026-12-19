@@ -3,12 +3,12 @@
 // Written only through services/integrations/integrationHealth.js recordRun().
 import mongoose from 'mongoose';
 
-export const INTEGRATION_CHANNELS = ['indiamart', 'website', 'googleAds', 'facebook'];
+export const INTEGRATION_CHANNELS = ['indiamart', 'website', 'googleAds', 'facebook', 'aiBot']; // aiBot: feature 77
 export const LOG_DAYS = 90;
 
 const integrationLogSchema = new mongoose.Schema({
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true },
-  channel: { type: String, enum: [...INTEGRATION_CHANNELS, 'googleAdsReporting'], required: true }, // feature 66: the figures pull's runs too
+  channel: { type: String, enum: [...INTEGRATION_CHANNELS, 'googleAdsReporting', 'metaAdsReporting'], required: true }, // feature 66 / 67: the figures pulls' runs too
   account: { type: String, default: '' },            // an IndiaMART account's name / mobile; '' for the others
   how: { type: String, enum: ['pull', 'push', 'button', 'retry'], required: true },
   ok: { type: Boolean, required: true },
