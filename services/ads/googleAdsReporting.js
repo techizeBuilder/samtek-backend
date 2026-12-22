@@ -75,7 +75,9 @@ export async function settingsView(companyId, now = new Date()) {
   const s = await settingsOf(companyId);
   const key = await platformKeyView();
   let yesterdayCost = null;
-  if (s.customerId) {
+// 19 Dec 2026 (walkthrough): the counts and "yesterday" only once a pull has worked (an empty nested record read as counts)
+  const pulled = !!s.lastPullAt && Number.isFinite(s.lastPullCounts?.campaigns);
+  if (s.customerId && pulled) {
     const [r] = await AdDailyMetric.aggregate([
       { $match: { company: oid(companyId), platform: PLATFORM, account: s.customerId, level: 'campaign', date: addDays(indiaDay(now), -1) } },
       { $group: { _id: null, cost: { $sum: '$cost' }, clicks: { $sum: '$clicks' } } },
@@ -86,7 +88,7 @@ export async function settingsView(companyId, now = new Date()) {
     settings: {
       enabled: !!s.enabled, customerId: s.customerId || '', managerId: s.managerId || '', accountName: s.accountName || '', currency: s.currency || '',
       timeZone: s.timeZone || '', testAccount: !!s.testAccount, lastTestAt: s.lastTestAt || null, lastTestOk: s.lastTestOk ?? null, lastTestMessage: s.lastTestMessage || '',
-      lastPullAt: s.lastPullAt || null, lastPullFrom: s.lastPullFrom || '', lastPullTo: s.lastPullTo || '', lastPullCounts: s.lastPullCounts || null, backfilledAt: s.backfilledAt || null,
+      lastPullAt: s.lastPullAt || null, lastPullFrom: s.lastPullFrom || '', lastPullTo: s.lastPullTo || '', lastPullCounts: pulled ? s.lastPullCounts : null, backfilledAt: s.backfilledAt || null,
     },
     platform: { ready: !!key.saved, clientEmail: key.clientEmail || '' },
     yesterday: yesterdayCost,

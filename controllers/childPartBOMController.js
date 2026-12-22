@@ -24,6 +24,7 @@
 import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
 import { Item } from '../models/Inventory.js';
 import ChildPartBOM from '../models/ChildPartBOM.js';
+import { renameChildPartLines } from '../services/bom/lineNames.js'; // rename fix, 21 Dec 2026
 import { findCodeHolder, codeTakenMessage, nextSequentialCode, exactRe, duplicateKeyMessage } from '../services/itemCodeService.js';
 import { buildFabricationBomDimensions, resolveFabricationWeight, discontinuedSizeError } from '../services/fabricationDemandService.js';
 import { activeCost } from '../services/makeBuyService.js';
@@ -353,6 +354,7 @@ export const updateChildPartMaster = async (req, res) => {
     const { item } = resolved;
 
     const { name, image, specification } = req.body;
+    const nameBefore = item.name;
     if (name !== undefined) {
       if (!name.trim()) return res.status(400).json({ success: false, message: 'Name is required.' });
       if (name.trim().toLowerCase() !== String(item.name || '').trim().toLowerCase()) {
@@ -367,6 +369,8 @@ export const updateChildPartMaster = async (req, res) => {
     }
     if (specification !== undefined) item.specification = specification.trim();
     await item.save();
+    // Rename fix (21 Dec 2026): the Machine BOM lines' copy of the name follows.
+    if (item.name !== nameBefore) await renameChildPartLines(req.user.companyId, item._id, item.name);
     res.json({ success: true, data: item });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

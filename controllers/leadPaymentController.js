@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import LeadPayment from '../models/LeadPayment.js';
 import Lead from '../models/Lead.js';
+import { isNoNumber, NO_NUMBER_MESSAGE } from '../services/leads/buyerKey.js'; // F2
 import { ownRecordsOnly, isCruncher } from '../middleware/salesOwnRecords.js'; // security S11
 import { userHasPermission } from '../middleware/permissions.js';
 import { Account } from '../models/Account.js';
@@ -36,6 +37,8 @@ export const addLeadPayment = async (req, res) => {
     if (!lead) {
       return res.status(404).json({ success: false, message: 'Lead not found' });
     }
+    // F2 decision D (21 Dec 2026): no payment on a lead without a real number.
+    if (isNoNumber(lead.mobile)) return res.status(400).json({ success: false, message: NO_NUMBER_MESSAGE });
 
     // Validate and fetch bank account if provided
     // Bank accounts live in the Account model (same as Bank & Cash page)

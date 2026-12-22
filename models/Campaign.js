@@ -20,8 +20,11 @@ const campaignSchema = new mongoose.Schema({
   paused: { type: Boolean, default: false },
   // How its leads are found (decision C): the lead's source, and (optional) ad ids the lead must carry —
   // a Google Ads campaign id / name, a Facebook form id or ad id.
+  // 21 Dec 2026: one or more sources (match.sources); match.source is kept only on campaigns saved before, read as a
+  // list of one (services/campaigns/sources.js). docs/client-features-2026-12/campaign-sources-logic-2026-12-21.md
   match: {
-    source: { type: String, required: true, trim: true },
+    sources: { type: [String], default: undefined },
+    source: { type: String, trim: true },
     adIds: { type: [String], default: [] },
   },
   notes: { type: String, default: '' },

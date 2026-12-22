@@ -2,12 +2,27 @@
 // lead's mobile / email (decision C). Pure: the Lead model's save hook uses it, so it imports no model.
 // docs/client-features-2026-12/51-repeat-buyer-link-logic.md
 
-/** The matching key: the last 10 digits ("+91 98765-43210" → "9876543210"); '' when fewer, or all zeros (a placeholder). */
+/**
+ * F2 (21 Dec 2026): "no number" — nothing given, or a made-up number: the last 10 digits are one digit repeated
+ * (0000000000 … 9999999999; no real mobile looks like that). docs/client-features-2026-12/lead-no-number-logic-2026-12-21.md
+ */
+export function isNoNumber(mobile) {
+  const d = String(mobile ?? '').replace(/\D/g, '');
+  if (!d) return true;
+  return d.length >= 10 && /^(\d)\1{9}$/.test(d.slice(-10));
+}
+
+/** F2 decision D: what Won / a payment answers for a lead with no number. */
+export const NO_NUMBER_MESSAGE = "Add the buyer's mobile number first (Edit Buyer): a deal or a payment needs a number to reach the customer.";
+
+/** The mobile as given, or '' when it is no number (a made-up one included). */
+export const realMobile = (mobile) => (isNoNumber(mobile) ? '' : String(mobile).trim());
+
+/** The matching key: the last 10 digits ("+91 98765-43210" → "9876543210"); '' when fewer, or no number (F2). */
 export function keyOf(mobile) {
   const d = String(mobile ?? '').replace(/\D/g, '');
-  if (d.length < 10) return '';
-  const k = d.slice(-10);
-  return /^0+$/.test(k) ? '' : k;
+  if (d.length < 10 || isNoNumber(d)) return '';
+  return d.slice(-10);
 }
 
 /** An Indian mobile (10 digits starting 6–9, with or without +91 / 91 / 0) → the 10 digits; anything else trimmed as given. */

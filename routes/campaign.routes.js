@@ -13,6 +13,8 @@ import MarketingExpense, { MARKETING_EXPENSE_CATEGORIES, COUNTED } from '../mode
 import { campaignName, uniqueName } from '../services/campaigns/naming.js';
 import { spreadAmount } from '../services/campaigns/spread.js';
 import { linkPastLeads, clearCampaignCache } from '../services/campaigns/match.js';
+import { cleanSources, sourcesOf, sourceKeysOf, MAX_SOURCES } from '../services/campaigns/sources.js'; // 21 Dec 2026
+import { sourceKey } from '../services/salesFunnel/clean.js';
 import { funnelReport } from '../services/salesFunnel/funnel.js';
 import { checkBudgetBell, bellTo, companyAdmins } from '../services/campaigns/alerts.js'; // slice 4
 import User from '../models/User.js';
@@ -21,8 +23,8 @@ import { FUNNEL_PERIODS, RangeError400 } from '../services/salesFunnel/ranges.js
 import { agencyForCampaign, AgencyError } from '../services/marketing/agencies.js'; // feature 62
 import MarketingAgency from '../models/MarketingAgency.js';
 // Feature 66 slice 2: Google Ads linked to campaigns (spend, figures, reconciliation).
-import { linkGoogle, unlinkGoogle, refuseHandAdsCost, hasLinks, clearLinksOf, AdsError, LINKABLE_PLATFORMS } from '../services/ads/adsSpend.js';
-import { adsByCampaign, googleCampaignsFor, campaignDaily, notLinked, adsOverview, reconciliation } from '../services/ads/adsReport.js';
+import { linkGoogle, unlinkGoogle, linkAds, unlinkAds, refuseHandAdsCost, platformChangeRefusal, clearLinksOf, AdsError } from '../services/ads/adsSpend.js'; // feature 67 slice 2: + Meta
+import { adsByCampaign, googleCampaignsFor, adsCampaignsFor, campaignDaily, notLinked, adsOverview, reconciliation } from '../services/ads/adsReport.js';
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -65,8 +67,11 @@ function readCampaign(b = {}) {
   if (endDate && endDate < startDate) throw new Bad('The end date must not be before the start.');
   const monthlyBudget = b.monthlyBudget === '' || b.monthlyBudget == null ? 0 : Number(b.monthlyBudget);
   if (!(monthlyBudget >= 0 && monthlyBudget <= 1e9)) throw new Bad('The monthly budget must be 0 or more.');
-  const source = text(b.match?.source, 80, 'Source');
-  if (!source) throw new Bad('Say which lead source brings this campaign\'s leads.');
+  // 21 Dec 2026: one or more sources (match.sources); an older client's single match.source is taken too.
+  const sources = cleanSources(Array.isArray(b.match?.sources) ? b.match.sources : [b.match?.source]);
+  if (!sources.length) throw new Bad('Pick at least one lead source for this campaign.');
+  if (sources.length > MAX_SOURCES) throw new Bad(`At most ${MAX_SOURCES} sources.`);
+  for (const x of sources) text(x, 80, 'Source');
   const rawIds = Array.isArray(b.match?.adIds) ? b.match.adIds : String(b.match?.adIds || '').split(',');
   const adIds = [...new Set(rawIds.map((x) => String(x ?? '').trim()).filter(Boolean))];
   if (adIds.length > 20 || adIds.some((x) => x.length > 80)) throw new Bad('At most 20 ad ids, 80 letters each.');
@@ -74,7 +79,7 @@ function readCampaign(b = {}) {
     platform: b.platform, objective, startDate, endDate, monthlyBudget,
     product: text(b.product, 60, 'Product') || 'All products',
     region: text(b.region, 60, 'Region') || 'All India',
-    paused: !!b.paused, notes: text(b.notes, 500, 'Notes'), match: { source, adIds },
+    paused: !!b.paused, notes: text(b.notes, 500, 'Notes'), match: { sources, adIds },
   };
 }
 /** Feature 62: the campaign's agency (an active one of the company, '' to clear). */
@@ -101,6 +106,26 @@ async function askBudget(c, amount, user) {
 }
 const tellAdmins = async (c, user) => bellTo(await companyAdmins(c.companyId), c.companyId, 'Campaign budget waiting for you',
   `${who(user)} asks for a monthly budget of ${rupees(c.budgetRequest.amount)} on ${c.name} (now ${rupees(c.monthlyBudget)}).`, { data: { campaignId: String(c._id), link: '/hrms/CompanyAdmin/campaigns' } });
+
+/**
+ * 21 Dec 2026 (decision E): the company's other campaigns that would take the same leads: a shared source, dates that
+ * overlap, and neither with ad ids. Those leads fit both, so they'd go to "No campaign". A warning only; never refuses.
+ */
+async function overlapWarnings(c) {
+  if ((c.match?.adIds || []).length) return [];
+  const mine = sourceKeysOf(c);
+  const start = new Date(c.startDate).getTime(), end = c.endDate ? new Date(c.endDate).getTime() : Infinity;
+  const others = await Campaign.find({ companyId: c.companyId, _id: { $ne: c._id } }).select('name match startDate endDate').lean();
+  const out = [];
+  for (const o of others) {
+    if ((o.match?.adIds || []).length) continue;
+    const os = new Date(o.startDate).getTime(), oe = o.endDate ? new Date(o.endDate).getTime() : Infinity;
+    if (os > end || oe < start) continue;
+    const shared = sourcesOf(o).filter((x) => mine.has(sourceKey(x)));
+    if (shared.length) out.push(`${o.name} also takes source ${shared.map((x) => `"${x}"`).join(', ')} over the same dates, so those leads would go to No campaign: give one an end date or ad ids.`);
+  }
+  return out;
+}
 
 async function own(req, res) {
   if (!isObjectIdString(req.params.id)) { res.status(400).json({ success: false, message: 'Unknown campaign.' }); return null; }
@@ -140,13 +165,24 @@ router.get('/owners', can('view'), async (req, res) => {
 router.get('/sources', can('view'), async (req, res) => {
   try {
     const cid = companyOf(req);
+    // 21 Dec 2026 (decision D): each source with its leads of the last 12 months (one bounded aggregate), merged by
+    // spelling (case / spaces), shown as its most-used spelling; the company's own list adds the rest with 0.
     const [s, used] = await Promise.all([
       AdminSettings.findOne({ companyId: cid }).select('leadSources').lean(),
-      Lead.distinct('source', { companyId: cid, createdAt: { $gte: new Date(Date.now() - 365 * 86400000) } }),
+      Lead.aggregate([{ $match: { companyId: new mongoose.Types.ObjectId(String(cid)), createdAt: { $gte: new Date(Date.now() - 365 * 86400000) } } }, { $group: { _id: '$source', n: { $sum: 1 } } }]),
     ]);
-    const seen = new Map();
-    for (const x of [...(s?.leadSources || []).map((l) => l.name), ...used]) { const t = String(x || '').trim(); if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t); }
-    res.json({ success: true, sources: [...seen.values()].sort((a, b) => a.localeCompare(b)), platforms: CAMPAIGN_PLATFORMS, objectives: CAMPAIGN_OBJECTIVES, categories: MARKETING_EXPENSE_CATEGORIES });
+    const byKey = new Map(); // key → { name, leads, top }
+    for (const u of used) {
+      const t = String(u._id ?? '').trim().replace(/\s+/g, ' '), k = sourceKey(t);
+      if (!k) continue;
+      const r = byKey.get(k) || { name: t, leads: 0, top: 0 };
+      r.leads += u.n; if (u.n > r.top || (u.n === r.top && /[A-Z]/.test(t) && !/[A-Z]/.test(r.name))) { r.top = u.n; r.name = t; }
+      byKey.set(k, r);
+    }
+    // The company's own list adds its sources with 0, and its spelling is the one shown.
+    for (const l of s?.leadSources || []) { const t = String(l.name || '').trim().replace(/\s+/g, ' '), k = sourceKey(t); if (!k) continue; if (byKey.has(k)) byKey.get(k).name = t; else byKey.set(k, { name: t, leads: 0, top: 0 }); }
+    const sourceCounts = [...byKey.values()].map(({ name, leads }) => ({ name, leads })).sort((a, b) => b.leads - a.leads || a.name.localeCompare(b.name));
+    res.json({ success: true, sources: sourceCounts.map((x) => x.name).sort((a, b) => a.localeCompare(b)), sourceCounts, platforms: CAMPAIGN_PLATFORMS, objectives: CAMPAIGN_OBJECTIVES, categories: MARKETING_EXPENSE_CATEGORIES });
   } catch (err) { fail(res, err, 'sources'); }
 });
 
@@ -207,6 +243,19 @@ router.post('/:id/google-links', can('edit'), async (req, res) => {
 router.delete('/:id/google-links/:extId', can('edit'), async (req, res) => {
   try { res.json({ success: true, ...(await unlinkGoogle(companyOf(req), req.params.id, req.params.extId)) }); } catch (err) { fail(res, err, 'google unlink'); }
 });
+// Feature 67 slice 2 (19 Dec 2026): the same for any platform (google | meta). The /google-… routes above stay.
+// GET /:id/ad-campaigns?platform=meta: the link dialog's list
+router.get('/:id/ad-campaigns', can('view'), async (req, res) => {
+  try { res.json({ success: true, ...(await adsCampaignsFor(companyOf(req), req.params.id, { platform: String(req.query.platform || 'google') })) }); } catch (err) { fail(res, err, 'ad campaigns'); }
+});
+// POST /:id/ad-links { platform, extIds: [...], move }
+router.post('/:id/ad-links', can('edit'), async (req, res) => {
+  try { res.json({ success: true, ...(await linkAds(companyOf(req), req.user, req.params.id, String(req.body?.platform || 'google'), req.body?.extIds, { move: req.body?.move === true })) }); } catch (err) { fail(res, err, 'ad link'); }
+});
+// DELETE /:id/ad-links/:platform/:extId: unlink (its locked spend entries go)
+router.delete('/:id/ad-links/:platform/:extId', can('edit'), async (req, res) => {
+  try { res.json({ success: true, ...(await unlinkAds(companyOf(req), req.params.id, req.params.platform, req.params.extId)) }); } catch (err) { fail(res, err, 'ad unlink'); }
+});
 // GET /:id/ads?days=30: the day-by-day view, its ad groups and ads
 router.get('/:id/ads', can('view'), async (req, res) => {
   try { res.json({ success: true, ...(await campaignDaily(companyOf(req), req.params.id, { days: req.query.days })) }); } catch (err) { fail(res, err, 'campaign ads'); }
@@ -226,7 +275,7 @@ router.post('/', can('add'), async (req, res) => {
     await c.save();
     clearCampaignCache(cid);
     if (waits) await tellAdmins(c, req.user);
-    res.status(201).json({ success: true, campaign: { ...c.toObject(), status: statusOf(c) } });
+    res.status(201).json({ success: true, campaign: { ...c.toObject(), status: statusOf(c) }, warnings: await overlapWarnings(c) });
   } catch (err) { fail(res, err, 'create'); }
 });
 
@@ -235,8 +284,9 @@ router.put('/:id', can('edit'), async (req, res) => {
   try {
     const c = await own(req, res); if (!c) return;
     const f = readCampaign(req.body);
-    // Feature 66 slice 2: Google campaigns are linked only to Google Ads / YouTube campaigns.
-    if (f.platform !== c.platform && !LINKABLE_PLATFORMS.includes(f.platform) && await hasLinks(c.companyId, c._id)) throw new Bad('This campaign has linked Google campaigns: unlink them first (Google campaigns button), then change the platform.');
+    // Feature 66 slice 2 / 67 slice 2: a linked platform takes only its own kinds of campaign (Google: Google Ads /
+    // YouTube; Meta: Meta).
+    if (f.platform !== c.platform) { const why = await platformChangeRefusal(c.companyId, c._id, f.platform); if (why) throw new Bad(why); }
     const asked = f.monthlyBudget;
     let waits = false;
     if (asked !== c.monthlyBudget && !decides(req.user)) {
@@ -266,11 +316,12 @@ router.put('/:id', can('edit'), async (req, res) => {
     }
     if (req.body.agency !== undefined) c.agency = await agencyOf(c.companyId, req.body.agency, c.agency); // feature 62
     Object.assign(c, f, { name: await nameFor(c.companyId, f, c._id) });
+    if (c.match?.source !== undefined) c.set('match.source', undefined); // 21 Dec 2026: the list replaces the old single source
     await c.save();
     clearCampaignCache(c.companyId);
     if (waits) await tellAdmins(c, req.user);
     if (decides(req.user) && asked > 0) await checkBudgetBell(c._id, [new Date()]);
-    res.json({ success: true, campaign: { ...c.toObject(), status: statusOf(c) } });
+    res.json({ success: true, campaign: { ...c.toObject(), status: statusOf(c) }, warnings: await overlapWarnings(c) });
   } catch (err) { fail(res, err, 'update'); }
 });
 

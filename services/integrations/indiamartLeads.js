@@ -9,6 +9,7 @@
 // IndiaMART's rules: at most one call per key every 5 minutes (more than 5 in a minute blocks the
 // key for 15 minutes), a date window of at most 7 days, and the key expires after 7 days unused.
 // Docs: https://help.indiamart.com/knowledge-base/lms-crm-integration-v2
+import { realMobile } from '../leads/buyerKey.js'; // F2: no made-up number
 
 const PULL_URL = 'https://mapi.indiamart.com/wservce/crm/crmListing/v2/';
 const DAYS_BACK = 3; // the window each pull asks for (IndiaMART allows 7)
@@ -108,7 +109,8 @@ export function indiamartLeadFields(item, { apiName = 'Default', via, performedB
     companyName: item.SENDER_COMPANY || senderName,
     contactPerson: senderName,
     designation: item.DESIGNATION || '',
-    mobile: cleanNum(item.SENDER_MOBILE) || cleanNum(item.SENDER_MOBILE_ALT) || '0000000000',
+    // F2 (21 Dec 2026): no number → no mobile (was the made-up 0000000000).
+    mobile: realMobile(cleanNum(item.SENDER_MOBILE)) || realMobile(cleanNum(item.SENDER_MOBILE_ALT)) || undefined,
     alternateMobile: cleanNum(item.SENDER_MOBILE_ALT),
     email: item.SENDER_EMAIL || `indiamartlead_${queryId}@noemail.com`,
     alternateEmail: item.SENDER_EMAIL_ALT || '',

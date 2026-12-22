@@ -13,6 +13,7 @@ import Campaign from '../../models/Campaign.js';
 import User from '../../models/User.js';
 import { funnelReport } from '../salesFunnel/funnel.js';
 import { sourceKey } from '../salesFunnel/clean.js';
+import { sourceKeysOf } from './sources.js'; // 21 Dec 2026: one or more sources
 import { indiaDate } from '../deviceSync/deviceProcess.js';
 import { monthKey, monthStart, addMonth, marketingHeads, ownerIds, bellTo } from './alerts.js';
 
@@ -47,9 +48,9 @@ export async function lowQuality(companyId, month, settings = {}) {
   const campaigns = check('campaign', (r) => ['none', 'gone'].includes(r.key));
   let sources = check('source', (r) => !r.key);
   if (campaigns.length && sources.length) {
-    const docs = await Campaign.find({ _id: { $in: campaigns.map((c) => c.key) } }).select('match.source').lean();
-    const sourceOf = new Map(docs.map((d) => [String(d._id), sourceKey(d.match?.source)]));
-    sources = sources.filter((s) => !campaigns.some((c) => sourceOf.get(c.key) === s.key && c.leads >= SAME_LEADS * s.leads));
+    const docs = await Campaign.find({ _id: { $in: campaigns.map((c) => c.key) } }).select('match').lean();
+    const keysOf = new Map(docs.map((d) => [String(d._id), sourceKeysOf(d)]));
+    sources = sources.filter((s) => !campaigns.some((c) => keysOf.get(c.key)?.has(s.key) && c.leads >= SAME_LEADS * s.leads));
   }
   return [...campaigns, ...sources].sort((a, b) => a.pct - b.pct || b.leads - a.leads);
 }

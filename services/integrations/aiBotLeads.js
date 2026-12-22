@@ -8,6 +8,7 @@ import mongoose from 'mongoose';
 import { Item } from '../../models/Inventory.js';
 import RDPlant from '../../models/RDPlant.js';
 import { productLabel, plantLabel } from '../../utils/productLabel.js';
+import { realMobile } from '../leads/buyerKey.js'; // F2
 
 export const MAX_LEADS = 100;
 const IST_MS = 5.5 * 3600000;
@@ -43,7 +44,7 @@ export function aiBotLead(input, now = new Date(), { retry = false } = {}) {
 
   const f = {};
   for (const [k, max] of Object.entries(TEXT)) { const v = text(input[k], max); if (v) f[k] = v; }
-  const mobile = cleanMobileText(input.mobile);
+  const mobile = realMobile(cleanMobileText(input.mobile)); // F2: a made-up number counts as none
   if (!mobile && !f.email) return { ok: false, error: 'Mobile or email is required' };
   const altMobile = cleanMobileText(input.alternateMobile);
   if (altMobile) f.alternateMobile = altMobile; else delete f.alternateMobile;
@@ -80,7 +81,7 @@ export function aiBotLead(input, now = new Date(), { retry = false } = {}) {
     ...f,
     contactPerson,
     companyName: f.companyName || contactPerson,
-    mobile: mobile || '0000000000',
+    mobile: mobile || undefined, // F2: no made-up 0000000000
     country: f.country || 'India',
     productRequired: f.productRequired || 'General Enquiry',
     source: f.source || 'AI Bot',

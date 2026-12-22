@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { pickCampaign } from '../services/campaigns/match.js'; // feature 47 slice 3
-import { keyOf, cleanMobile, cleanEmail } from '../services/leads/buyerKey.js'; // feature 51
+import { keyOf, cleanMobile, cleanEmail, isNoNumber } from '../services/leads/buyerKey.js'; // feature 51, F2
 import { applyLabel } from '../services/leads/warmth.js'; // feature 55
 
 const leadHistorySchema = new mongoose.Schema({
@@ -195,11 +195,13 @@ const leadSchema = new mongoose.Schema({
     required: true
   },
   designation: String,
+  // F2 (21 Dec 2026): optional — a lead that came with no number keeps it empty (no made-up 0000000000). Add Lead by
+  // hand still requires 10 digits (leadController). docs/client-features-2026-12/lead-no-number-logic-2026-12-21.md
   mobile: {
-    type: String,
-    required: true
+    type: String
   },
   alternateMobile: String,
+  fakeMobileBatch: { type: String, default: undefined }, // F2: the clean-up run that emptied a made-up number (its undo)
   phone: {
     areaCode: String,
     number: String
@@ -316,7 +318,8 @@ leadSchema.index({ companyId: 1, leadImport: 1 }, { sparse: true });
 // Registered before the hook below, so auto-assign sees the clean mobile. A failure never stops the save.
 leadSchema.pre('save', async function buyerKeyAndRepeat() {
   try {
-    if (this.isNew || this.isModified('mobile')) { this.mobile = cleanMobile(this.mobile); this.mobileKey = keyOf(this.mobile); }
+    // F2: a made-up number (0000000000 … 9999999999) or nothing → no mobile at all, whatever door saved it.
+    if (this.isNew || this.isModified('mobile')) { this.mobile = isNoNumber(this.mobile) ? undefined : cleanMobile(this.mobile); this.mobileKey = keyOf(this.mobile); }
     else if (this.mobileKey === undefined) this.mobileKey = keyOf(this.mobile); // an old lead, saved before the backfill
     if (this.isNew || this.isModified('email')) this.email = cleanEmail(this.email);
     if (this.isNew && this.mobileKey && this.companyId) {

@@ -18,7 +18,7 @@ import { addressOf, MARKS } from './library.js';
 import { APPROVED } from './approval.js';
 import { sendWhatsAppText } from '../whatsappService.js';
 import { sendMaterialEmail } from '../emailService.js';
-import { isPlaceholderEmail } from '../leads/buyerKey.js';
+import { isPlaceholderEmail, realMobile } from '../leads/buyerKey.js';
 import notificationService from '../notificationService.js';
 
 export class MaterialError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -108,7 +108,7 @@ async function requestsOf(user, lead) {
 /** The buyer's details the window starts from (never a placeholder number or email). */
 const buyerOf = (lead) => (lead ? {
   name: lead.contactPerson || lead.companyName || '',
-  mobile: /^0+$/.test(String(lead.mobile || '').replace(/\D/g, '')) ? '' : (lead.mobile || ''),
+  mobile: realMobile(lead.mobile), // F2: no made-up number offered
   email: isPlaceholderEmail(lead.email) ? '' : (lead.email || ''),
 } : null);
 

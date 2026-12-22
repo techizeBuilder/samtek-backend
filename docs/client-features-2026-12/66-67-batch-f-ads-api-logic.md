@@ -122,8 +122,13 @@
 
 ---
 
+## OPEN again (the user, 19 Dec): whose Google key
+- **Decision B** (one service account for the ERP, the Super Admin pastes its key; each company only its account number) is **re-opened**: the user will ask the client. The user's view: an API used at company level is set by the Company Admin (as IndiaMART); most likely the client wants **each company its own key**.
+- **What each choice means** (explained to the user 19 Dec): with the ERP key, a company only enters its account number and its Google Ads admin adds the ERP's email as Read-only (Google approves the API for the software's Cloud project once). With each company's own key, every company makes its own Google Cloud project, gets Google's API approval (Explorer) and uploads its service account key on its card. A middle way: the ERP key, and a company may paste its own instead.
+- **Built today:** the ERP key. The browser test of the Google card (walkthrough 1.12–1.18) waits for the answer.
+
 ## Feature 67 build (19 Dec)
-- **Two slices** (the logic said one): slice 1 = connection + pull ([plan](67-meta-ads-slice1-plan.md) · [changes](67-meta-ads-slice1-changes.md) · [test](67-meta-ads-slice1-test-roadmap.md)), **BUILT 19 Dec**; slice 2 = use + alerts, reusing 66's services made two-platform.
+- **Two slices** (the logic said one): slice 1 = connection + pull ([plan](67-meta-ads-slice1-plan.md) · [changes](67-meta-ads-slice1-changes.md) · [test](67-meta-ads-slice1-test-roadmap.md)), **BUILT 19 Dec**; slice 2 = use + alerts, reusing 66's services made two-platform: **BUILT 19 Dec** ([plan](67-meta-ads-slice2-plan.md) · [changes](67-meta-ads-slice2-changes.md) · [test](67-meta-ads-slice2-test-roadmap.md)). **Batch F is complete.**
 - **Meta's API v27.0** (the latest, 4 Nov 2026). **Meta's leads** = the "lead" action, else the lead-form count.
 
 ## Build order

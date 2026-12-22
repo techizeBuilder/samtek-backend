@@ -12,7 +12,7 @@ import GlobalAdminSettings from '../../models/GlobalAdminSettings.js';
 import notificationService from '../notificationService.js';
 import { ImportError, readSheet, workbook, text, openWorkbook, matchIn, sortProblems, MAX_ROWS } from '../bulkImport/common.js';
 import { parseDay } from '../bulkImport/peopleImport.js';
-import { keyOf, cleanEmail } from './buyerKey.js';
+import { keyOf, cleanEmail, isNoNumber, realMobile } from './buyerKey.js';
 import { hasLeadsPage, autoAssignSettings } from './autoAssign.js';
 
 export const IMPORT_ROLES = ['Sales Head', 'Marketing Head', 'Company Admin'];
@@ -91,12 +91,13 @@ function openFile(buffer, fileName) {
   return openWorkbook(buffer);
 }
 
-/** A mobile → 10 digits ('' when none), or null when it isn't one. */
+/** A mobile → 10 digits ('' when none, or a made-up 0000000000 … 9999999999: F2), or null when it isn't one. */
 function mobileOf(raw) {
   const t = text(raw).replace(/\.0$/, '');
   if (!t) return '';
   const m = t.replace(/[\s\-().]/g, '').match(/^(?:\+?91|0)?(\d{10})$/);
-  return m && !/^0+$/.test(m[1]) ? m[1] : null;
+  if (m && isNoNumber(m[1])) return ''; // F2 (21 Dec 2026): a made-up number is no number (the row then needs an email)
+  return m ? m[1] : null;
 }
 
 /** A row's lead date: the day at noon (India), now for today; null when unreadable, 'future' when after today. */
@@ -157,7 +158,7 @@ export async function check(user, buffer, { fileName = '', source = '' } = {}, n
     good.push({
       row, key: mobile ? keyOf(mobile) : '', owner,
       doc: {
-        contactPerson: name, companyName: cut(v.company, MAX.company) || name, mobile: mobile || '0000000000', email: email || undefined,
+        contactPerson: name, companyName: cut(v.company, MAX.company) || name, mobile: mobile || undefined, email: email || undefined,
         productRequired: product, describeRequirements: cut(v.requirement, MAX.requirement) || undefined,
         city: cut(v.city, MAX.city) || undefined, state: cut(v.state, MAX.state) || undefined, leadDate, assignedTo: owner?._id || undefined,
       },
@@ -175,7 +176,7 @@ export async function check(user, buffer, { fileName = '', source = '' } = {}, n
     total: rows.length, toMake: good.length, problems,
     skipped: [...skippedRows].map(([row, reasons]) => ({ row, reason: reasons.join('; ') })),
     preview: good.slice(0, PREVIEW).map((g) => ({
-      row: g.row, name: g.doc.contactPerson, company: g.doc.companyName, mobile: g.doc.mobile === '0000000000' ? '' : g.doc.mobile, email: g.doc.email || '',
+      row: g.row, name: g.doc.contactPerson, company: g.doc.companyName, mobile: g.doc.mobile || '', email: g.doc.email || '',
       product: g.doc.productRequired, city: g.doc.city || '', state: g.doc.state || '', leadDate: g.doc.leadDate, repeat: g.repeat,
       owner: g.owner ? (g.owner.fullName || g.owner.username) : mode === 'off' ? 'No owner' : 'Auto-assign',
     })),
@@ -333,7 +334,7 @@ export async function importLeads(user, id, { page } = {}) {
   ]);
   return {
     leads: rows.map((l) => ({
-      id: String(l._id), leadCode: l.leadCode, contact: l.contactPerson, company: l.companyName, mobile: l.mobile === '0000000000' ? '' : l.mobile, email: l.email || '',
+      id: String(l._id), leadCode: l.leadCode, contact: l.contactPerson, company: l.companyName, mobile: realMobile(l.mobile), email: l.email || '',
       product: l.productRequired, owner: l.assignedTo ? (l.assignedTo.fullName || l.assignedTo.username) : '', repeatOf: l.repeatOf?.leadCode || '',
     })),
     total, page: pg, pages: Math.max(1, Math.ceil(total / PAGE)),

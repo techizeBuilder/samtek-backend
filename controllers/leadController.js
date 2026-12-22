@@ -9,6 +9,7 @@ import { fetchIndiamartLeads, indiamartQueryIdOf, indiamartLeadFields } from '..
 import { recordRun } from '../services/integrations/integrationHealth.js'; // feature 50
 import { aiBotLead, productMatcher, MAX_LEADS as AI_BOT_MAX } from '../services/integrations/aiBotLeads.js'; // feature 77
 import { relatedOf, buyerCheck } from '../services/leads/relatedLeads.js'; // feature 51
+import { isNoNumber, NO_NUMBER_MESSAGE, cleanMobile } from '../services/leads/buyerKey.js'; // F2
 import { applySourceLock } from '../services/leads/sourceLock.js'; // feature 52
 import { detailsLine } from '../services/leads/fieldAudit.js'; // feature 53
 import { moneyOf, seesLeadMoney } from '../services/leads/leadMoney.js'; // feature 57
@@ -184,6 +185,8 @@ export const createLead = async (req, res) => {
     // Mobile: 10 digits only
     if (leadData.mobile && !/^[0-9]{10}$/.test(leadData.mobile.trim())) {
       errors.push('Mobile number sirf 10 digits ka hona chahiye');
+    } else if (leadData.mobile && leadData.mobile.trim() && isNoNumber(leadData.mobile)) {
+      errors.push(FAKE_NUMBER_MESSAGE); // F2 decision A: hand entry needs a real number
     }
     // Alternate mobile
     if (leadData.alternateMobile && !/^[0-9]{10}$/.test(leadData.alternateMobile.trim())) {
@@ -216,6 +219,24 @@ export const createLead = async (req, res) => {
     if (errors.length > 0) {
       return res.status(400).json({ success: false, message: errors[0], errors });
     }
+    // F1 (19 Dec 2026): the form's "Enquiry Received Date" is a day ("2026-12-19"). Today → now (the real time); a past
+    // day → 12:00 India time; a future day refused. A full date-time is kept as sent. It was saved as midnight UTC (5:30 AM).
+    let leadDateIn;
+    if (leadData.enquiryDate) {
+      const raw = String(leadData.enquiryDate).trim();
+      const todayIn = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+        const asDay = new Date(`${raw}T00:00:00Z`); // "2026-02-31" would roll over to 3 March: refused instead
+        if (Number.isNaN(asDay.getTime()) || asDay.toISOString().slice(0, 10) !== raw) return res.status(400).json({ success: false, message: 'The enquiry date is not a valid date.' });
+        if (raw > todayIn) return res.status(400).json({ success: false, message: 'The lead date cannot be in the future.' });
+        leadDateIn = raw === todayIn ? new Date() : new Date(`${raw}T12:00:00+05:30`);
+      } else {
+        const d = new Date(raw);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ success: false, message: 'The enquiry date is not a valid date.' });
+        if (d.getTime() > Date.now() + 60000) return res.status(400).json({ success: false, message: 'The lead date cannot be in the future.' });
+        leadDateIn = d;
+      }
+    }
     // Security row 16 (V2): the owner is someone the form's list offers: an active person of this company in the list's
     // roles (getAssignableUsers), or with the Leads page. No owner sent = the person adding it, as before.
     if (leadData.assignedTo) {
@@ -238,7 +259,7 @@ export const createLead = async (req, res) => {
       // Frontend's "Enquiry Received Date" field (enquiryDate) maps onto the
       // schema's leadDate — that field doesn't exist on Lead, so without this
       // it would be silently dropped and leadDate would default to "now".
-      leadDate: leadData.enquiryDate ? new Date(leadData.enquiryDate) : undefined,
+      leadDate: leadDateIn, // F1: see above (undefined → the schema's default, now)
       history: [{
         action: 'Lead Created',
         notes: 'Initial lead entry',
@@ -753,6 +774,11 @@ const LEAD_EDITABLE = [
   'contacts', 'closureDate', 'dealValue', 'leadDate', 'qualification', 'quotationItems', 'quotationCharges',
   'productPicks', // feature 68: checked and rebuilt by cleanProductPicks before saving
 ];
+// F2 (21 Dec 2026): a lead with no number (none, or a made-up 0000000000 … 9999999999) can't be Won or sent for a
+// payment: the customer and the order need a number. docs/client-features-2026-12/lead-no-number-logic-2026-12-21.md
+const noNumber = (res) => res.status(400).json({ success: false, message: NO_NUMBER_MESSAGE });
+const FAKE_NUMBER_MESSAGE = "This isn't a real mobile number (one digit repeated). Leave it empty if the buyer gave none.";
+
 const pickEditable = (body = {}) => Object.fromEntries(LEAD_EDITABLE.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
 // Security row 16 (V2, 15 Dec 2026): a new lead's fields — the edit's list without the outcome / money / second-owner
 // fields the Add Lead form never sends, plus its enquiry date (saved as the lead date).
@@ -768,6 +794,20 @@ export const updateLead = async (req, res) => {
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
 
     const updates = pickEditable(req.body);
+    // F2: a number can be changed or added, never removed; a new one is 10 digits and real. The same value sent back
+    // (an old spelling) is accepted as it is.
+    if (updates.mobile !== undefined) {
+      // Cleaned first (feature 51: "+91 98765-43210" → 9876543210), then checked (f53-audit found the order, 21 Dec).
+      const m = String(cleanMobile(String(updates.mobile ?? '')) ?? '').trim();
+      if (!m) {
+        if (!isNoNumber(lead.mobile)) return res.status(400).json({ success: false, message: "A lead's mobile number can be changed, not removed." });
+        if (lead.mobile) updates.mobile = ''; else delete updates.mobile; // a made-up one is emptied by the save hook
+      } else if (m !== String(lead.mobile || '').trim()) {
+        if (!/^[0-9]{10}$/.test(m)) return res.status(400).json({ success: false, message: 'Mobile number sirf 10 digits ka hona chahiye' });
+        if (isNoNumber(m)) return res.status(400).json({ success: false, message: FAKE_NUMBER_MESSAGE });
+        updates.mobile = m;
+      } else delete updates.mobile;
+    }
     // Feature 68: the picker's picks by id, rebuilt from the database (a wrong one → 400).
     if (updates.productPicks !== undefined) {
       try { updates.productPicks = await cleanProductPicks(lead.companyId, updates.productPicks); }
@@ -803,6 +843,7 @@ export const updateLead = async (req, res) => {
     // Deal Won requires Accounts-verified payment (full or partial) — same rule as markLeadAsWon
     const wantsWon = (updates.status === 'Won' && lead.status !== 'Won') ||
                      (updates.stage === 'Deal Won' && lead.stage !== 'Deal Won');
+    if (wantsWon && isNoNumber(updates.mobile ?? lead.mobile)) return noNumber(res); // F2 decision D
     if (wantsWon && lead.paymentCheckStatus !== 'Paid' && lead.paymentCheckStatus !== 'Partially Paid') {
       return res.status(400).json({ success: false, message: 'Deal cannot be won until payment is verified by Accounts (partial payment is also accepted).' });
     }
@@ -1232,6 +1273,7 @@ export const markLeadAsWon = async (req, res) => {
     if (lead.status === 'Won') {
       return res.status(400).json({ success: false, message: 'Lead already marked as won' });
     }
+    if (isNoNumber(lead.mobile)) return noNumber(res); // F2 decision D: the customer needs a real number
 
     if (lead.paymentCheckStatus !== 'Paid' && lead.paymentCheckStatus !== 'Partially Paid') {
       return res.status(400).json({ success: false, message: 'Deal cannot be won until payment is verified by Accounts.' });
@@ -1401,6 +1443,7 @@ export const requestPaymentCheck = async (req, res) => {
     const lead = await Lead.findById(req.params.id);
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
     if (!lead.quotation) return res.status(400).json({ success: false, message: 'Please send Quotation first.' });
+    if (isNoNumber(lead.mobile)) return noNumber(res); // F2 decision D
     // Same one-request-at-a-time rule as uploadLeadDocuments (which the Leads
     // page calls first) — guards a direct call too.
     if (lead.paymentCheckStatus === 'Pending') {
@@ -1592,6 +1635,7 @@ export const uploadLeadDocuments = async (req, res) => {
     if (lead.paymentCheckStatus === 'Pending') {
       return res.status(400).json({ success: false, message: 'A payment is already waiting for Accounts to verify. You can send the next one once Accounts has decided on it.' });
     }
+    if (isNoNumber(lead.mobile)) return noNumber(res); // F2 decision D: checked before any file is saved
 
     const files = req.files; // { po: [...], paymentProof: [...], quotation: [...] }
     if (!files || Object.keys(files).length === 0) {

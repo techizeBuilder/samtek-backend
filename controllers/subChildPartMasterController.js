@@ -9,6 +9,7 @@
 // wiring is the next build pass, not this one).
 import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
 import { Item } from '../models/Inventory.js';
+import { renameSubChildPartLines } from '../services/bom/lineNames.js'; // rename fix, 21 Dec 2026
 import { findCodeHolder, codeTakenMessage, nextSequentialCode, exactRe, duplicateKeyMessage } from '../services/itemCodeService.js';
 import { buildFabricationBomDimensions, resolveFabricationWeight, discontinuedSizeError } from '../services/fabricationDemandService.js';
 import { resolveLineWeightKg } from '../utils/bomWeightCalc.js';
@@ -289,6 +290,7 @@ export const updateSubChildPart = async (req, res) => {
     const item = await Item.findOne({ _id: req.params.id, companyId: req.user.companyId, productKind: 'SubChildPart' });
     if (!item) return res.status(404).json({ success: false, message: 'Sub Child Part not found.' });
     const shapeBefore = buildShape(item);
+    const nameBefore = item.name;
 
     const { name, image, specification, sourceItemId, sourceQty, sourceUnit, sourceDimensionVariantId, processDefinition } = req.body;
     if (name !== undefined) {
@@ -359,6 +361,8 @@ export const updateSubChildPart = async (req, res) => {
     }
 
     await item.save();
+    // Rename fix (21 Dec 2026): the Child Part BOM lines' copy of the name follows.
+    if (item.name !== nameBefore) await renameSubChildPartLines(req.user.companyId, item._id, item.name);
     if (processDefinition !== undefined) tellStandardEdits(req.user.companyId, item.name, item.subChildPartDetails?.processDefinition, stampAt); // feature 19
     if (buildShape(item) !== shapeBefore) await invalidateBomApproval(item._id, req.user.companyId, { byName: req.user.fullName || req.user.username || '', what: 'source material or steps changed' });
     // Slice 4 (2026-10-24): its cost may have changed — climb it to every

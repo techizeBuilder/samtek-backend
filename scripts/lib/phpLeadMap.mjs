@@ -3,6 +3,8 @@
 // Old times are India time ("2026-12-05 11:59:10"). The old system's statuses, stages and regret reasons are the
 // new app's own, word for word.
 
+import { realMobile } from '../../services/leads/buyerKey.js'; // F2 (21 Dec 2026): pure, no database
+
 const STATUSES = ['Hot', 'Warm', 'Cold', 'Pending', 'Star Lead', 'Followup', 'New'];
 const SOURCE_NAMES = { youtube: 'YouTube', ivr: 'IVR', 'whatsapp api': 'WhatsApp', whatsapp: 'WhatsApp', instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', website: 'Website', reference: 'Reference', 'direct visit': 'Direct Visit' };
 // The old lead's own query type, used when its buyer is missing (W / B / P are IndiaMART's short codes).
@@ -90,7 +92,7 @@ export function mapLead(old, { buyer = null, comments = [], history = [], regret
   let product = text(old.product_name);
   if (!product) { product = text(old.subject) || 'General Enquiry'; gaps.push('product'); }
   if (!text(b.company_name)) gaps.push('companyName');
-  const mobile = text(b.mobile).replace(/[^\d+]/g, '');
+  const mobile = realMobile(text(b.mobile).replace(/[^\d+]/g, '')); // F2: 9999999999-style counts as none
   if (!mobile) gaps.push('mobile');
   if (!buyer) gaps.push('buyer');
 
@@ -139,7 +141,7 @@ export function mapLead(old, { buyer = null, comments = [], history = [], regret
     country: text(b.country) || 'India',
     contactPerson: name,
     designation: text(b.designation),
-    mobile: mobile || '0000000000',
+    mobile: mobile || undefined,
     alternateMobile: text(b.alternate_mobile),
     phone: text(b.phone),
     alternatePhone: text(b.alternate_phone),

@@ -27,7 +27,7 @@ import { listTasks } from '../kraTasks/kraTaskService.js';
 import { todayIndia, addDays, dayEnd } from '../kraTasks/kraCalendar.js';
 import AdDailyMetric from '../../models/AdDailyMetric.js'; // feature 66 slice 3: the Google Ads line
 import AdObject from '../../models/AdObject.js';
-import { googleSettings } from '../ads/adsSpend.js';
+import { adsSettings } from '../ads/adsSpend.js';
 import { openProblems } from '../ads/adsAlerts.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
@@ -117,23 +117,25 @@ async function attentionFor(user, parts, { C, camps, spend, now }) {
  * Feature 66 slice 3 (19 Dec 2026): the last pulled day on Google Ads (the current account's campaigns) and the ERP leads
  * of that India day on the linked campaigns, plus the Google problems still open. null when reporting is off / never pulled.
  */
-async function googleYesterday(C, now) {
-  const g = await googleSettings(C);
-  if (!g.enabled || !g.customerId || !g.lastPullTo) return null;
-  const day = g.lastPullTo;
+// Feature 67 slice 2 (19 Dec 2026): the same for Meta (platform 'meta'; its "conversions" are Meta's leads).
+async function adsYesterday(C, now, platform = 'google') {
+  const g = await adsSettings(C, platform);
+  if (!g.enabled || !g.account || !g.lastPullTo) return null;
+  const day = g.lastPullTo, account = g.account;
   const [[m], links] = await Promise.all([
     AdDailyMetric.aggregate([
-      { $match: { company: C, platform: 'google', account: g.customerId, level: 'campaign', date: day } },
-      { $group: { _id: null, cost: { $sum: '$cost' }, clicks: { $sum: '$clicks' }, impressions: { $sum: '$impressions' }, currency: { $first: '$currency' } } },
+      { $match: { company: C, platform, account, level: 'campaign', date: day } },
+      { $group: { _id: null, cost: { $sum: '$cost' }, clicks: { $sum: '$clicks' }, impressions: { $sum: '$impressions' }, conversions: { $sum: '$conversions' }, currency: { $first: '$currency' } } },
     ]),
-    AdObject.find({ company: C, platform: 'google', account: g.customerId, level: 'campaign', linkedCampaign: { $ne: null } }).select('linkedCampaign').lean(),
+    AdObject.find({ company: C, platform, account, level: 'campaign', linkedCampaign: { $ne: null } }).select('linkedCampaign').lean(),
   ]);
   const ids = [...new Set(links.map((l) => String(l.linkedCampaign)))].map(oid);
   const start = new Date(`${day}T00:00:00+05:30`), end = new Date(start.getTime() + DAY);
   const leads = ids.length ? await mongoose.model('Lead').countDocuments({ companyId: C, campaignId: { $in: ids }, createdAt: { $gte: start, $lt: end } }) : 0;
   return {
-    line: { day, cost: Math.round((m?.cost || 0) * 100) / 100, clicks: m?.clicks || 0, impressions: m?.impressions || 0, leads, linked: ids.length, currency: m?.currency || g.currency || 'INR' },
-    problems: await openProblems(C, g.customerId, day, now),
+    line: { day, cost: Math.round((m?.cost || 0) * 100) / 100, clicks: m?.clicks || 0, impressions: m?.impressions || 0, leads, linked: ids.length, currency: m?.currency || g.currency || 'INR',
+      ...(platform === 'meta' ? { platformLeads: Math.round((m?.conversions || 0) * 100) / 100 } : {}) },
+    problems: await openProblems(C, account, day, now, platform),
   };
 }
 
@@ -178,11 +180,13 @@ export async function marketingDashboard(user, now = new Date()) {
       { $sort: { n: -1, _id: 1 } }, { $limit: 5 },
     ]) : null,
   ]);
-  const [attention, mine, google] = await Promise.all([
+  const [attention, mine, google, meta] = await Promise.all([
     attentionFor(user, parts, { C, camps, spend: spent.byCampaign, now }),
     parts.mine ? myWork(user, { C, camps, spend: spent.byCampaign, R, now }) : null,
-    parts.campaigns ? googleYesterday(C, now) : null, // feature 66 slice 3 (decision J: the Campaigns people)
+    parts.campaigns ? adsYesterday(C, now, 'google') : null, // feature 66 slice 3 (decision J: the Campaigns people)
+    parts.campaigns ? adsYesterday(C, now, 'meta') : null, // feature 67 slice 2
   ]);
+  if (meta?.problems?.length) attention.unshift(...meta.problems);
   if (google?.problems?.length) attention.unshift(...google.problems);
   const budget = liveBudget(camps, now);
   return {
@@ -201,6 +205,7 @@ export async function marketingDashboard(user, now = new Date()) {
     ...(machines ? { machines: machines.map((m) => ({ name: String(m.name || '').trim() || 'Not given', count: m.n })) } : {}),
     attention,
     ...(google ? { googleYesterday: google.line } : {}),
+    ...(meta ? { metaYesterday: meta.line } : {}),
     ...(mine ? { mine } : {}),
   };
 }

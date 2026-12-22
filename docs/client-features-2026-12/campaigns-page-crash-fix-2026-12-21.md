@@ -1,0 +1,11 @@
+# Campaigns page crashed on opening (fix, 21 Dec 2026)
+- **Found in the marketing walkthrough, step 3.1** (the user, as the Company Admin): opening Campaigns showed "Cannot read properties of undefined (reading 'totals')" in `CampaignAdsDialog.jsx`.
+- **Why:**
+  - The Google / Meta "day by day" window (feature 66 slice 2, 16 Dec) is always on the Campaigns page, closed until a campaign's calendar button is pressed.
+  - Closed, its query is off. In React Query 5 that query isn't "loading" and has no data, yet the window still worked out its figures from `d.totals`. So the whole page crashed for everyone who can open it.
+- **Since when:** the 16 Dec push (frontend `f8846fa`), live on 17 Dec. **The live Campaigns page has very likely been broken since then** for the Marketing Head and the Company Admin. Not checked on the live site. It was never browser-tested: feature 66's tests are server suites.
+- **Fixed** (`client/src/components/marketing/CampaignAdsDialog.jsx`, one line): the figures are drawn only once the data is there; before that "Loading…", or the error.
+- **Checked the other marketing windows** that load on open (Google / Meta link, spend list, library, testimonials, sales requests): they already guard their data.
+- **Checks:** esbuild; the full `vite build`.
+- **Backup:** scratchpad `pre159fe/`. Patch `kit/p159.cjs`.
+- **Goes live with the next push** (frontend), with the rest of what's waiting.

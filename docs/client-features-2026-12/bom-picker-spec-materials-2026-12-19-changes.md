@@ -36,3 +36,6 @@
 | 3 | Machine BOM → a machine → **Add Child Part** | Each Child Part: Spec, its sub child parts, its materials (with their list) |
 | 4 | A Child Part with more than 3 → **+N more** | All of them; the card is not selected by the click; **Show less** folds back |
 | 5 | Select → Next → quantity → Add | Added as before |
+
+## Log
+- 19 Dec: built, pushed (backend 1adefe8, frontend 631a49e). **Browser test PASSED** (the user, with screenshots: Sub Child Part cards with spec + material and size, "No specification or materials recorded", Child Part cards with sub child parts + materials and their list, "+1 more" / "Show less").

@@ -10,7 +10,7 @@
 //      compare-and-set so two leads at once don't both read the same turn.
 // Not importing models/Lead.js (the Lead hook imports this file): Lead is reached through mongoose.model.
 import mongoose from 'mongoose';
-import { buyerMatchQuery } from './buyerKey.js'; // feature 51
+import { buyerMatchQuery, isNoNumber } from './buyerKey.js'; // feature 51, F2
 import AdminSettings from '../../models/AdminSettings.js';
 import User from '../../models/User.js';
 import { disciplineContext, resultFilter } from './leadDiscipline.js';
@@ -151,7 +151,7 @@ export async function autoAssign(lead, now = new Date()) {
   // 2. A repeat enquiry → the owner of the earlier open lead.
   const { settings, reasons } = await disciplineContext(C);
   const tail = mobileTail(lead.mobile);
-  if (tail.length === 10 && !/^0+$/.test(tail)) { // 0000000000 = the lead came with no number: not the same customer
+  if (tail.length === 10 && !isNoNumber(tail)) { // F2: no number / a made-up one (0000000000 … 9999999999) is not the same customer
     // Feature 51: the buyer key (any spelling), or an old spelling of a lead not yet given a key.
     const earlier = await Lead.findOne({
       $and: [buyerMatchQuery(C, tail), resultFilter('Open', reasons)], assignedTo: { $ne: null },

@@ -9,6 +9,7 @@
 import mongoose from 'mongoose';
 import Campaign from '../../models/Campaign.js';
 import { sourceKey } from '../salesFunnel/clean.js';
+import { sourceKeysOf } from './sources.js'; // 21 Dec 2026: one or more sources
 
 const idStr = (v) => (v == null ? '' : String(v).trim().toLowerCase());
 const leadAdIds = (lead) => {
@@ -19,7 +20,7 @@ const leadAdIds = (lead) => {
 /** Does the campaign fit the lead? → 'ad' (fits by an ad id), 'source' (fits by source only) or null. Pure. */
 export function fits(campaign, lead) {
   if (!campaign || !lead) return null;
-  if (sourceKey(campaign.match?.source) !== sourceKey(lead.source) || !sourceKey(lead.source)) return null;
+  if (!sourceKey(lead.source) || !sourceKeysOf(campaign).has(sourceKey(lead.source))) return null; // any of its sources
   const at = new Date(lead.createdAt || Date.now()).getTime();
   if (at < new Date(campaign.startDate).getTime()) return null;
   if (campaign.endDate && at > new Date(campaign.endDate).getTime()) return null;
@@ -74,8 +75,8 @@ export async function linkPastLeads(campaign, now = new Date()) {
   const companyId = campaign.companyId;
   await Lead.updateMany({ companyId, campaignId: campaign._id, campaignBy: 'auto' }, { $unset: { campaignId: '', campaignBy: '', campaignAt: '' } });
   const range = { $gte: new Date(campaign.startDate), $lte: campaign.endDate ? new Date(campaign.endDate) : now };
-  const want = sourceKey(campaign.match?.source);
-  const rawSources = (await Lead.distinct('source', { companyId, createdAt: range })).filter((s) => sourceKey(s) === want);
+  const want = sourceKeysOf(campaign);
+  const rawSources = (await Lead.distinct('source', { companyId, createdAt: range })).filter((s) => want.has(sourceKey(s)));
   if (!rawSources.length) return { linked: 0, ambiguous: 0 };
   // No campaign, and not cleared by hand (campaignBy 'hand' with no campaign stays as the head left it).
   const candidates = await Lead.find({ companyId, createdAt: range, source: { $in: rawSources }, campaignId: null, campaignBy: { $ne: 'hand' } })

@@ -16,7 +16,9 @@ import MarketingExpense, { COUNTED } from '../../models/MarketingExpense.js';
 import MarketingAgency from '../../models/MarketingAgency.js';
 import { funnelReport } from '../salesFunnel/funnel.js';
 import { funnelRange } from '../salesFunnel/ranges.js';
-import { googleSettings, AdsError, ADS_CATEGORY, LINKABLE_PLATFORMS } from './adsSpend.js';
+import { googleSettings, adsSettings, PLATFORMS, AdsError, ADS_CATEGORY, LINKABLE_PLATFORMS } from './adsSpend.js';
+// Feature 67 slice 2 (19 Dec 2026): Meta too — the link dialog's list per platform, "on" per platform, the reconciliation
+// per platform (docs/client-features-2026-12/67-meta-ads-slice2-plan.md). Google's answers keep their shape.
 
 const TZ = 'Asia/Kolkata';
 const DAY = 86400000;
@@ -59,31 +61,37 @@ async function figuresByLink(C, links, fromDay, toDay, { byDate = false } = {}) 
 
 /** The Campaigns table's Google columns. → { on, byCampaign: { id: { linked, cost, impressions, clicks, conversions, ctr, cpc } } } */
 export async function adsByCampaign(C, start, end) {
-  const [s, links] = await Promise.all([googleSettings(C), allLinks(C)]);
+  const [s, m, links] = await Promise.all([googleSettings(C), adsSettings(C, 'meta'), allLinks(C)]);
   const by = new Map();
-  for (const l of links) { const k = String(l.linkedCampaign); if (!by.has(k)) by.set(k, { linked: 0, f: ZERO() }); by.get(k).linked += 1; }
+  for (const l of links) {
+    const k = String(l.linkedCampaign);
+    if (!by.has(k)) by.set(k, { linked: 0, linkedBy: { google: 0, meta: 0 }, f: ZERO() });
+    by.get(k).linked += 1; by.get(k).linkedBy[l.platform] = (by.get(k).linkedBy[l.platform] || 0) + 1;
+  }
   const linkOf = new Map(links.map((l) => [keyOf(l), l]));
   for (const r of await figuresByLink(C, links, indiaDay(start), indiaDay(end))) {
     const l = linkOf.get(keyOf(r._id));
     if (l) add(by.get(String(l.linkedCampaign)).f, r);
   }
-  return { on: !!s.enabled, byCampaign: Object.fromEntries([...by].map(([k, v]) => [k, { linked: v.linked, ...tidy(v.f) }])) };
+  return { on: !!s.enabled || m.enabled, onBy: { google: !!s.enabled, meta: m.enabled }, byCampaign: Object.fromEntries([...by].map(([k, v]) => [k, { linked: v.linked, linkedBy: v.linkedBy, ...tidy(v.f) }])) };
 }
 
 /** The link dialog: the current account's Google campaigns (not removed, or linked), with the last 30 days' cost. */
-export async function googleCampaignsFor(C, campaignId, { now = new Date() } = {}) {
+export async function adsCampaignsFor(C, campaignId, { platform = 'google', now = new Date() } = {}) {
   C = oid(C);
+  if (!PLATFORMS[platform]) throw new AdsError(400, 'Unknown ads platform.');
   if (!isId(campaignId)) throw new AdsError(400, 'Unknown campaign.');
   const c = await Campaign.findOne({ _id: campaignId, companyId: C }).select('name platform match').lean();
   if (!c) throw new AdsError(404, 'Campaign not found.');
-  const s = await googleSettings(C);
-  const account = s.customerId || '';
-  const objs = account ? await AdObject.find({ company: C, platform: 'google', account, level: 'campaign', $or: [{ status: { $ne: 'REMOVED' } }, { linkedCampaign: { $ne: null } }] })
+  const s = await adsSettings(C, platform);
+  const account = s.account || '';
+  const gone = platform === 'meta' ? ['DELETED', 'ARCHIVED'] : ['REMOVED'];
+  const objs = account ? await AdObject.find({ company: C, platform, account, level: 'campaign', $or: [{ status: { $nin: gone } }, { linkedCampaign: { $ne: null } }] })
     .select('account extId name status servingStatus channelType linkedCampaign').sort({ name: 1 }).limit(300).lean() : [];
-  const other = await AdObject.find({ company: C, platform: 'google', level: 'campaign', linkedCampaign: c._id, account: { $ne: account } }).select('account extId name status linkedCampaign').lean();
+  const other = await AdObject.find({ company: C, platform, level: 'campaign', linkedCampaign: c._id, account: { $ne: account } }).select('account extId name status linkedCampaign').lean();
   const today = indiaDay(now);
   const cost = account && objs.length ? await AdDailyMetric.aggregate([
-    { $match: { company: C, platform: 'google', account, level: 'campaign', date: { $gte: addDays(today, -30), $lte: addDays(today, -1) }, extId: { $in: objs.map((o) => o.extId) } } },
+    { $match: { company: C, platform, account, level: 'campaign', date: { $gte: addDays(today, -30), $lte: addDays(today, -1) }, extId: { $in: objs.map((o) => o.extId) } } },
     { $group: { _id: '$extId', cost: { $sum: '$cost' } } },
   ]) : [];
   const costOf = new Map(cost.map((r) => [r._id, r2(r.cost)]));
@@ -102,11 +110,14 @@ export async function googleCampaignsFor(C, campaignId, { now = new Date() } = {
     };
   };
   return {
-    campaign: { id: String(c._id), name: c.name, platform: c.platform, linkable: LINKABLE_PLATFORMS.includes(c.platform) },
+    platform, platformName: PLATFORMS[platform].label,
+    campaign: { id: String(c._id), name: c.name, platform: c.platform, linkable: PLATFORMS[platform].linkable.includes(c.platform) },
     account, accountName: s.accountName || '', on: !!s.enabled, currency: s.currency || '',
     campaigns: objs.map(view), otherAccount: other.map(view),
   };
 }
+/** Feature 66's name (Google), kept for its route. */
+export const googleCampaignsFor = (C, campaignId, opts = {}) => adsCampaignsFor(C, campaignId, { ...opts, platform: 'google' });
 
 /** Lead counts per India day for the campaigns, between two days. */
 async function leadsPerDay(C, campaignIds, fromDay, toDay) {
@@ -160,7 +171,7 @@ export async function campaignDaily(C, campaignId, { days = 30, now = new Date()
   return {
     campaign: { id: String(c._id), name: c.name, platform: c.platform },
     from, to, days: list, totals: { ...tidy(total), leads: leadTotal, cpl: per(total.cost, leadTotal) },
-    googleCampaigns: links.map((l) => ({ extId: l.extId, account: l.account, name: l.name, status: l.status, servingStatus: l.servingStatus, channelType: l.channelType })),
+    googleCampaigns: links.map((l) => ({ platform: l.platform, platformName: PLATFORM_NAME[l.platform] || l.platform, extId: l.extId, account: l.account, name: l.name, status: l.status, servingStatus: l.servingStatus, channelType: l.channelType })),
     adGroups, ads,
   };
 }
@@ -192,8 +203,8 @@ export async function adsOverview(C, { period = 'month', from, to, platform = 'a
   const fromDay = indiaDay(range.start), toDay = indiaDay(range.end);
   const p = ['google', 'meta'].includes(platform) ? platform : null;
   const camp = campaign && isId(campaign) ? campaign : null;
-  const [s, links, rep] = await Promise.all([
-    googleSettings(C), allLinks(C, { campaign: camp, platform: p }),
+  const [s, m, links, rep] = await Promise.all([
+    googleSettings(C), adsSettings(C, 'meta'), allLinks(C, { campaign: camp, platform: p }),
     funnelReport(String(C), { period: range.key, from, to, now }), // leads + Pakka billed per campaign, the Campaigns tab's rule
   ]);
   const linkOf = new Map(links.map((l) => [keyOf(l), l]));
@@ -220,15 +231,22 @@ export async function adsOverview(C, { period = 'month', from, to, platform = 'a
   const leads = ours.reduce((a, id) => a + leadsOf(id), 0);
   const billed = ours.reduce((a, id) => a + billedOf(id), 0);
   const byDay = new Map();
-  for (const r of daily) { if (!linkOf.has(keyOf(r._id))) continue; if (!byDay.has(r._id.date)) byDay.set(r._id.date, 0); byDay.set(r._id.date, byDay.get(r._id.date) + r.cost); }
+  const byDayP = new Map(); // feature 67 slice 2: spend per platform per day
+  for (const r of daily) {
+    if (!linkOf.has(keyOf(r._id))) continue;
+    if (!byDay.has(r._id.date)) byDay.set(r._id.date, 0); byDay.set(r._id.date, byDay.get(r._id.date) + r.cost);
+    const k = `${r._id.platform}|${r._id.date}`; byDayP.set(k, (byDayP.get(k) || 0) + r.cost);
+  }
   const series = [];
-  for (let d = fromDay; d <= toDay; d = addDays(d, 1)) series.push({ date: d, spend: r2(byDay.get(d) || 0), leads: leadsDay.get(d) || 0 });
+  for (let d = fromDay; d <= toDay; d = addDays(d, 1)) series.push({ date: d, spend: r2(byDay.get(d) || 0), google: r2(byDayP.get(`google|${d}`) || 0), meta: r2(byDayP.get(`meta|${d}`) || 0), leads: leadsDay.get(d) || 0 });
   const status = new Map();
-  for (const l of links) { const k = String(l.linkedCampaign); if (!status.has(k)) status.set(k, []); status.get(k).push({ extId: l.extId, name: l.name, status: l.status }); }
+  for (const l of links) { const k = String(l.linkedCampaign); if (!status.has(k)) status.set(k, []); status.get(k).push({ platform: l.platform, extId: l.extId, name: l.name, status: l.status, servingStatus: l.servingStatus || '' }); }
   const name = new Map(campDocs.map((d) => [String(d._id), d]));
   const unlinkedTotal = r2(unlinked.filter((u) => !p || u.platform === p).reduce((a, u) => a + u.cost, 0));
   return {
     on: !!s.enabled, currency: s.currency || '', period: { key: range.key, start: range.start, end: range.end, from: fromDay, to: toDay },
+    platformsOn: { google: { on: !!s.enabled, currency: s.currency || '' }, meta: { on: m.enabled, currency: m.currency || '' } }, // feature 67 slice 2
+    platform: p || 'all',
     cards: { ...tidy(total), leads, cpl: per(total.cost, leads), roas: total.cost ? r2(billed / total.cost) : null, billed: r2(billed), notLinkedSpend: unlinkedTotal },
     daily: series,
     platforms: [...perPlatform].map(([k, v]) => {
@@ -268,8 +286,17 @@ export async function reconciliation(C, month, { now = new Date() } = {}) {
   ]);
   const perCamp = new Map(ours.map((id) => [id, ZERO()]));
   const linkedTotal = ZERO();
-  for (const r of linkedRows) { const l = linkOf.get(keyOf(r._id)); if (!l) continue; add(linkedTotal, r); add(perCamp.get(String(l.linkedCampaign)), r); }
+  const linkedBy = { google: ZERO(), meta: ZERO() }; // feature 67 slice 2: each platform its own block
+  const campPlatforms = new Map();
+  for (const r of linkedRows) {
+    const l = linkOf.get(keyOf(r._id)); if (!l) continue;
+    add(linkedTotal, r); add(perCamp.get(String(l.linkedCampaign)), r);
+    if (linkedBy[l.platform]) add(linkedBy[l.platform], r);
+  }
+  for (const l of links) { const k = String(l.linkedCampaign); if (!campPlatforms.has(k)) campPlatforms.set(k, new Set()); campPlatforms.get(k).add(l.platform); }
   const unlinkedTotal = r2(unlinked.reduce((a, u) => a + u.cost, 0));
+  const unlinkedOf = (p) => r2(unlinked.filter((u) => u.platform === p).reduce((a, u) => a + u.cost, 0));
+  const block = (p) => ({ total: r2(linkedBy[p].cost + unlinkedOf(p)), linked: r2(linkedBy[p].cost), notLinked: unlinkedOf(p) });
   const lockedTotal = r2(locked[0]?.s || 0);
   const nameOf = new Map(campDocs.map((d) => [String(d._id), d.name]));
   const linkedAgencies = new Set(campDocs.map((d) => d.agency).filter(Boolean).map(String));
@@ -279,11 +306,11 @@ export async function reconciliation(C, month, { now = new Date() } = {}) {
   const handTotal = r2(hand.reduce((a, e) => a + e.amount, 0));
   return {
     month: m, beforeGst: true,
-    google: { total: r2(linkedTotal.cost + unlinkedTotal), linked: r2(linkedTotal.cost), notLinked: unlinkedTotal },
+    google: block('google'), meta: block('meta'), all: { total: r2(linkedTotal.cost + unlinkedTotal), linked: r2(linkedTotal.cost), notLinked: unlinkedTotal },
     locked: { total: lockedTotal, entries: locked[0]?.n || 0, differs: Math.abs(lockedTotal - r2(linkedTotal.cost)) >= 1 },
     possibleDoubles: { total: handTotal, rows: hand.map((e) => ({ id: String(e._id), date: indiaDay(e.date), amount: e.amount, campaign: nameOf.get(String(e.campaignId)) || '', notes: e.notes || '', by: e.addedBy?.fullName || e.addedBy?.username || '' })) },
     agencyBills: { total: r2(bills.reduce((a, b) => a + b.s, 0)), rows: bills.map((b) => ({ agency: agName.get(String(b._id)) || 'Removed agency', amount: r2(b.s), bills: b.n, runsLinked: linkedAgencies.has(String(b._id)) })).sort((a, b) => b.amount - a.amount) },
     notLinked: unlinked,
-    campaigns: ours.map((id) => { const f = perCamp.get(id); return { id, name: nameOf.get(id) || 'Removed campaign', cost: r2(f.cost), conversions: r2(f.conversions), leads: leadsOf.get(id) || 0 }; }).sort((a, b) => b.cost - a.cost),
+    campaigns: ours.map((id) => { const f = perCamp.get(id); return { id, name: nameOf.get(id) || 'Removed campaign', platforms: [...(campPlatforms.get(id) || [])], cost: r2(f.cost), conversions: r2(f.conversions), leads: leadsOf.get(id) || 0 }; }).sort((a, b) => b.cost - a.cost),
   };
 }

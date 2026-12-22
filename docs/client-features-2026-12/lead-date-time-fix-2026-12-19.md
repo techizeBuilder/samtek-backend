@@ -1,0 +1,13 @@
+# Add Lead: the lead date keeps the real time (fix F1, 19 Dec 2026)
+- **Found in the marketing browser walkthrough, step 2.3:** a lead added by hand at 5:25 PM showed Lead Date "12/19/2026, 5:30:00 AM".
+- **Cause:** Add Lead sends its "Enquiry Received Date" as a day ("2026-12-19"); `createLead` turned it into a date with no time = midnight UTC = 5:30 AM India time.
+- **Fixed** (`controllers/leadController.js`, `createLead`), the lead import's rule (`services/leads/leadImport.js` `leadDateOf`):
+  - **today** → the real time the lead is added;
+  - **a past day** → 12:00 India time of that day;
+  - **a future day** → refused: "The lead date cannot be in the future." (as the Sales Head's correction, feature 52);
+  - **an impossible day** (e.g. 31 Feb, which JavaScript would turn into 3 March) → refused: "The enquiry date is not a valid date.";
+  - no date sent → now, as before; a full date-time sent → kept as sent.
+- **Older leads keep their 5:30 AM time** (only new leads change). Their day is right; only the time shown is midnight UTC.
+- **Tests:** `f1-leaddate` 8 passed (today, yesterday at 12:00, future, 31 Feb, none, a full date-time, text). Regression: f51-repeat 35, f52-sourcelock 22, f47-campaigns 62, f53-audit 20.
+- **Backup:** scratchpad `pre146/`. Patches `kit/p146.cjs`, `p146b.cjs`.
+- **Browser check:** Add Lead now → the card's Lead Date shows the current time; Add Lead with yesterday → 12:00 PM.

@@ -2,6 +2,8 @@
 // The budget keeps its own history (feature 47 slice 4), so it isn't repeated here.
 // docs/client-features-2026-12/53-audit-and-campaign-owner-logic.md
 
+import { sourcesOf } from './sources.js'; // 21 Dec 2026: one or more sources (pure)
+
 export const HISTORY_KEEP = 100;
 /** Who may pick / change a campaign's owner. */
 export const changesOwner = (u) => ['Company Admin', 'Super Admin', 'Superadmin', 'Marketing Head'].includes(u?.role);
@@ -22,7 +24,8 @@ export function campaignChanges(old, f, { ownerFrom = '', ownerTo = '' } = {}) {
   for (const [k, label] of [['platform', 'Platform'], ['product', 'Product'], ['region', 'Region'], ['objective', 'Objective']]) {
     if (s(old[k]) !== s(f[k])) out.push(`${label}: ${s(old[k]) || '–'} → ${s(f[k]) || '–'}`);
   }
-  if (s(old.match?.source) !== s(f.match?.source)) out.push(`Source: ${s(old.match?.source) || '–'} → ${s(f.match?.source) || '–'}`);
+  const sa = sourcesOf(old).join(', '), sb = sourcesOf(f).join(', ');
+  if (sa !== sb) out.push(`Sources: ${sa || '–'} → ${sb || '–'}`);
   const a = (old.match?.adIds || []).join(', '), b = (f.match?.adIds || []).join(', ');
   if (a !== b) out.push(`Ad ids: ${a || '–'} → ${b || '–'}`);
   if (s(old.notes) !== s(f.notes)) out.push('Notes edited');

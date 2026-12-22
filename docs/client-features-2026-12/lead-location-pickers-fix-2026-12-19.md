@@ -1,0 +1,14 @@
+# Edit Buyer and Add contact: Country → State → City from lists (fix F3, 19 Dec 2026)
+- **Found in the marketing browser walkthrough, step 2.8** (the user): Add Lead picks Country → State → City from lists, but **Edit Buyer** (and a lead's **Add contact**, whose country offered only India / USA) took free text. The city was saved as " Bhopal" (a leading space), and different spellings split the Sales Funnel's Region rows.
+- **Fixed** (`client/src/pages/sales/Leads.jsx`, client only): a `LocationPicker` used by both forms.
+  - **Country, State, City** are picked (searchable) from the same lists as Add Lead (the country-state-city package); the lead still stores the names.
+  - **An old value not in the lists is kept,** at the top of its list (e.g. "Delhi (NCT)" from the old system); matching ignores letter case and spaces.
+  - **A state with no cities in the list** (or an old state) takes a typed city. Picking a new state keeps the city when that state has it (an old " Bhopal" becomes "Bhopal" once Madhya Pradesh is picked).
+  - **Country, state and city are trimmed on save** (Edit Buyer and Add contact).
+- **Checked:**
+  - esbuild; the full `vite build`;
+  - the picker's rules on the real lists by a script: Madhya Pradesh has Bhopal once; "india" / "uttar pradesh" in lower case found; an old state not in the list kept first, with a typed city; an old city not in the state's list kept first.
+  - No server change (the lead update already takes these fields; feature 53's field history logs a corrected spelling like any change).
+- **Backup:** scratchpad `pre147fe/`. Patches `kit/p147.cjs`, `p147c.cjs`.
+- **Browser check:** Edit Buyer on LD-13418 (city " Bhopal", no state): Country India, State → Madhya Pradesh: the city shows Bhopal; Save: History "City:  Bhopal → Bhopal; State: – → Madhya Pradesh". Add contact: the same three pickers.
+- **21 Dec: browser check PASSED** (the user): Edit Buyer on LD-13418 → Madhya Pradesh / Bhopal saved (leading space gone); Add contact has the same pickers (test contact removed after).

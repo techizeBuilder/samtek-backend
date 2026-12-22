@@ -2,13 +2,15 @@
 // controllers/leadController.js unchanged, so a kept lead is retried through exactly the same code
 // (services/integrations/failedLeads.js). IndiaMART's builder already lives in indiamartLeads.js.
 
+import { realMobile } from '../leads/buyerKey.js'; // F2 (21 Dec 2026): no number → no mobile (was 0000000000)
+
 const s = (v) => String(v ?? '').trim();
 
 /** Website form → { fields, name, mobile, email }. The form's keys, or the form_field-… ones. */
 export function websiteLeadFields(input = {}) {
   const pick = (k) => s(input[k] || input[`form_field-${k}`]);
   const name = pick('name');
-  const mobile = pick('mobile');
+  const mobile = realMobile(pick('mobile')); // F2: a made-up number counts as none
   const email = pick('email');
   const product = s(input.product_service || input['form_field-product_service'] || 'General Enquiry');
   const companyNameInput = pick('company_name');
@@ -20,7 +22,7 @@ export function websiteLeadFields(input = {}) {
     describeRequirements: pick('describe_requirement'),
     companyName: companyNameInput || name || 'Website Lead',
     contactPerson: name || 'Website Lead',
-    mobile: mobile || '0000000000',
+    mobile: mobile || undefined,
     email: email || `website_${Date.now()}@noemail.com`,
     city: pick('city'),
     state: pick('state'),
@@ -43,7 +45,7 @@ export function googleAdsLeadFields(payload = {}) {
     if (id) columns[id] = col.string_value || '';
   }
   const name = columns.FULL_NAME || [columns.FIRST_NAME, columns.LAST_NAME].filter(Boolean).join(' ') || 'Google Ads Lead';
-  const mobile = (columns.PHONE_NUMBER || columns.WORK_PHONE_NUMBER || '').replace(/\D/g, '').slice(-10) || '0000000000';
+  const mobile = realMobile((columns.PHONE_NUMBER || columns.WORK_PHONE_NUMBER || '').replace(/\D/g, '').slice(-10));
   const email = columns.EMAIL || columns.WORK_EMAIL || `googleadslead_${leadId || Date.now()}@noemail.com`;
   const fields = {
     source: 'Google Ads',
@@ -57,7 +59,7 @@ export function googleAdsLeadFields(payload = {}) {
     adRef: { campaignId: String(payload.campaign_id || ''), campaignName: String(payload.campaign_name || ''), formId: String(payload.form_id || '') },
     companyName: columns.COMPANY_NAME || name,
     contactPerson: name,
-    mobile,
+    mobile: mobile || undefined,
     email,
     city: columns.CITY || '',
     state: columns.STATE || '',
@@ -94,7 +96,7 @@ export function facebookLeadFields(leadData = {}, leadgenId = '', changeValue = 
   const f = {};
   for (const x of (leadData.field_data || [])) f[(x.name || '').toLowerCase()] = (x.values || [])[0] || '';
   const name = f.full_name || [f.first_name, f.last_name].filter(Boolean).join(' ') || 'Facebook Lead';
-  const mobile = (f.phone_number || '').replace(/\D/g, '').slice(-10) || '0000000000';
+  const mobile = realMobile((f.phone_number || '').replace(/\D/g, '').slice(-10));
   const email = f.email || `fblead_${leadgenId}@noemail.com`;
   const fields = {
     source: 'Facebook Ads',
@@ -107,7 +109,7 @@ export function facebookLeadFields(leadData = {}, leadgenId = '', changeValue = 
     adRef: { formId: String(changeValue.form_id || ''), adId: String(changeValue.ad_id || '') }, // feature 47 slice 3
     companyName: f.company_name || name,
     contactPerson: name,
-    mobile,
+    mobile: mobile || undefined,
     email,
     city: f.city || '',
     state: f.state || '',
