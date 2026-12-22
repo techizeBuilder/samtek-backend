@@ -109,7 +109,7 @@ notificationSchema.methods.isReadByUser = function(userId) {
 
 // Static method to get unread count for user
 notificationSchema.statics.getUnreadCount = async function(userId, userRole, userUnit = null, userCompanyId = null) {
-  const globalRoles = ['Superadmin', 'Super Admin', 'MIS Admin'];
+  const globalRoles = ['Superadmin', 'Super Admin']; // Security row 18 (22 Dec 2026), I1: the MIS Admin is a company role here, not global (it saw every company's notifications)
   const isGlobal = globalRoles.includes(userRole);
 
   let query;

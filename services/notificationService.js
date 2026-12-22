@@ -52,11 +52,11 @@ const getRoleSlug = (role) => {
 
 /**
  * Company-scoped channel: notifications-{roleSlug}-{companyId}
- * Global roles (Superadmin, MIS Admin) get a single global channel.
+ * The global role (Superadmin) gets a single global channel. Security row 18 (22 Dec 2026), I1: the MIS Admin is a company role here, not global (it saw every company's notifications).
  */
 const getRoleChannel = (role, companyId = null) => {
   const slug = getRoleSlug(role);
-  const globalRoles = ['superadmin', 'mis-admin'];
+  const globalRoles = ['superadmin']; // Security row 18 (22 Dec 2026), I1: the MIS Admin is a company role here, not global (it saw every company's notifications)
   if (globalRoles.includes(slug) || !companyId) {
     return `notifications-${slug}`;
   }
@@ -200,7 +200,7 @@ class NotificationService {
       }
 
       const skip = (page - 1) * limit;
-      const globalRoles = ['Superadmin', 'Super Admin', 'MIS Admin'];
+      const globalRoles = ['Superadmin', 'Super Admin']; // Security row 18 (22 Dec 2026), I1: the MIS Admin is a company role here, not global (it saw every company's notifications)
       const isGlobal = globalRoles.includes(userRole);
 
       // ✅ FIX 2: Proper role + company + personal isolation
@@ -214,7 +214,7 @@ class NotificationService {
       let query;
 
       if (isGlobal) {
-        // Superadmin / MIS Admin — see everything
+        // Superadmin — sees everything
         query = {};
       } else {
         // Build company/unit scope filter
@@ -295,7 +295,7 @@ class NotificationService {
 
   // Mark all as read
   async markAllAsRead(userId, userRole, userUnit = null, userCompanyId = null) {
-    const globalRoles = ['Superadmin', 'Super Admin', 'MIS Admin'];
+    const globalRoles = ['Superadmin', 'Super Admin']; // Security row 18 (22 Dec 2026), I1: the MIS Admin is a company role here, not global (it saw every company's notifications)
     const isGlobal = globalRoles.includes(userRole);
 
     let query;

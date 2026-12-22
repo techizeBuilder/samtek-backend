@@ -153,8 +153,23 @@ export const markContentCompleted = async (req, res) => {
             return res.status(404).json({ success: false, message: "Progress or Module not found." });
         }
 
-        // Add to completed array if not already there
-        if (!progress.completedContents.includes(contentId)) {
+        // Security row 19 (22 Dec 2026), T1: the server no longer takes the page's word for it.
+        // - The content must be one of this module's.
+        // - Real time in the module (since the trainee first opened it: progress.createdAt) must be at least half the
+        //   minimum watch time of everything marked done so far, this one included. Half leaves room for 2x playback;
+        //   a call that comes too early is refused and the player simply sends it again as the video plays on.
+        const content = (module.contents || []).find((c) => String(c._id) === String(contentId));
+        if (!content) {
+            return res.status(400).json({ success: false, message: "This content isn't part of the module." });
+        }
+        const alreadyDone = (progress.completedContents || []).some((id) => String(id) === String(contentId));
+        if (!alreadyDone) {
+            const doneIds = new Set([...(progress.completedContents || []).map(String), String(contentId)]);
+            const neededSeconds = module.contents.filter((c) => doneIds.has(String(c._id))).reduce((sum, c) => sum + (c.minWatchTime || 0), 0);
+            const spentSeconds = progress.createdAt ? (Date.now() - new Date(progress.createdAt).getTime()) / 1000 : Infinity;
+            if (neededSeconds > 0 && spentSeconds < neededSeconds / 2) {
+                return res.status(400).json({ success: false, message: "Watch the content first: its minimum time isn't reached yet." });
+            }
             progress.completedContents.push(contentId);
         }
 
@@ -184,6 +199,11 @@ export const markContentCompleted = async (req, res) => {
 export const getModuleTestInfo = async (req, res) => {
     try {
         const { moduleId } = req.params;
+        // Security row 19 (22 Dec 2026), T3: only for a module assigned to this trainee (any module of any company before).
+        const assigned = await TrainingProfile.exists({ user: req.user._id, assignedModules: moduleId });
+        if (!assigned) {
+            return res.status(403).json({ success: false, message: "This module is not assigned to you." });
+        }
         const module = await Module.findById(moduleId).select('testDurationMinutes').lean();
         if (!module) {
             return res.status(404).json({ success: false, message: "Module not found." });

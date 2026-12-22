@@ -3,6 +3,8 @@ import { authenticateToken, authorizeRoles } from '../middleware/auth.js';
 import { userHasPermission } from '../middleware/permissions.js';
 import { isSuperAdmin } from '../services/access/companyAccess.js';
 import { lmsUpload } from '../middleware/lmsUpload.js';
+import mongoose from 'mongoose';
+import { TrainingProfile } from '../models/TrainingmanagementModel.js';
 
 // Import all controllers
 import {
@@ -77,7 +79,21 @@ router.get('/admin/dashboard', authenticateToken, authorizeRoles(...ALL_MANAGEME
 // A. TRAINEE MANAGEMENT ROUTES (Admin/Manager)
 // ==========================================
 
-router.get('/certificate/download/:id', authenticateToken, downloadCertificate);
+// Security row 19 (22 Dec 2026), T2: a certificate for its own trainee, or for the people who see it on the Trainees page
+// (HR / the Company Admin / a Head with the Trainees view switch, the Super Admin). Before: any login in the company.
+const ownCertificateOrTrainees = async (req, res, next) => {
+  try {
+    if (mongoose.isValidObjectId(req.params.id)) {
+      const p = await TrainingProfile.findById(req.params.id).select('user').lean();
+      if (p && String(p.user) === String(req.user._id)) return next();
+    }
+  } catch { /* fall through to the management check */ }
+  if (!isSuperAdmin(req.user) && !ALL_MANAGEMENT.includes(req.user.role)) {
+    return res.status(403).json({ success: false, message: "You can download only your own certificate." });
+  }
+  return trainees('view')(req, res, next);
+};
+router.get('/certificate/download/:id', authenticateToken, ownCertificateOrTrainees, downloadCertificate);
 
 // Get fresh hires ready to be staged
 router.get('/available-trainees', authenticateToken, authorizeRoles(...ALL_MANAGEMENT), trainees('view'), getAvailableTrainees);

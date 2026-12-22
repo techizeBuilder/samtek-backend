@@ -5,7 +5,6 @@ import {
   getUnreadCount,
   markAsRead,
   markAllAsRead,
-  createTestNotification,
   deleteNotification
 } from '../controllers/notificationController.js';
 
@@ -23,8 +22,8 @@ router.patch('/notifications/:id/read', auth, markAsRead);
 // Mark all notifications as read
 router.patch('/notifications/mark-all-read', auth, markAllAsRead);
 
-// Create test notification (development only)
-router.post('/notifications/test', auth, createTestNotification);
+// Security row 18 (22 Dec 2026), I2: POST /notifications/test is removed: any login could put any message in any
+// company's bells (or every company's). No screen used it.
 
 // Delete notification
 router.delete('/notifications/:id', auth, deleteNotification);

@@ -20,6 +20,12 @@ router.use(authenticateToken);
 // MIS Admin + Super Admin can access these
 const MIS_ROLES = ['MIS Admin', 'Super Admin', 'Superadmin'];
 router.use(authorizeRoles(...MIS_ROLES));
+// Security row 18 (22 Dec 2026), I3: an MIS Admin must belong to a company (without one, the reports left out the
+// company filter and showed every company's figures). The Super Admin keeps the all-company view.
+router.use((req, res, next) => {
+  if (req.user.role === 'MIS Admin' && !req.user.companyId) return res.status(403).json({ success: false, message: 'This MIS Admin has no company' });
+  next();
+});
 
 // roleModulesConfig.js MODULES['mis'].features = dashboard, salesReport,
 // financeReport, productionReport, inventoryReport, complaintReport,

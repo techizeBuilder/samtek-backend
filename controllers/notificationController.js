@@ -104,35 +104,7 @@ export const markAllAsRead = async (req, res) => {
   }
 };
 
-// Create test notification (for development)
-export const createTestNotification = async (req, res) => {
-  try {
-    const { title, message, type, targetRole, targetUnit, targetCompanyId } = req.body;
-
-    const notification = await notificationService.createNotification({
-      title: title || 'Test Notification',
-      message: message || 'This is a test notification',
-      type: type || 'general',
-      targetRole: targetRole || 'all',
-      targetUnit: targetUnit || null,
-      targetCompanyId: targetCompanyId || null,
-      priority: 'medium'
-    });
-
-    res.json({
-      success: true,
-      message: 'Test notification created',
-      notification
-    });
-  } catch (error) {
-    console.error('Error creating test notification:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to create test notification',
-      error: error.message
-    });
-  }
-};
+// Security row 18 (22 Dec 2026), I2: createTestNotification removed with its route (any login could post to any company).
 
 // Delete notification
 export const deleteNotification = async (req, res) => {

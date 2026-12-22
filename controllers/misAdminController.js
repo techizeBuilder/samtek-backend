@@ -13,7 +13,7 @@ import mongoose from 'mongoose';
 const getCompanyFilter = (user) => {
   if (user.role === 'Super Admin' || user.role === 'Superadmin') return {};
   if (user.companyId) return { companyId: new mongoose.Types.ObjectId(user.companyId) };
-  return {};
+  return { companyId: { $in: [] } }; // security row 18, I3: no company = nothing (the route also refuses)
 };
 
 // ProductionOrder's own company field is literally named `company`, not
@@ -23,7 +23,7 @@ const getCompanyFilter = (user) => {
 const getProductionCompanyFilter = (user) => {
   if (user.role === 'Super Admin' || user.role === 'Superadmin') return {};
   if (user.companyId) return { company: new mongoose.Types.ObjectId(user.companyId) };
-  return {};
+  return { company: { $in: [] } }; // security row 18, I3: no company = nothing (the route also refuses)
 };
 
 // ────────────────────────────────────────────────────────────
