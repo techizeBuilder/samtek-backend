@@ -1,7 +1,13 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-in-production';
+// The signing secret comes only from the settings file (22 Dec 2026: the written-in fallback was public on GitHub).
+// Read when used, so the order the files load in doesn't matter.
+const jwtSecret = () => {
+  const s = process.env.JWT_SECRET;
+  if (!s) throw new Error("JWT_SECRET is missing: add it to the server's .env / .env.production file");
+  return s;
+};
 
 const authenticateToken = async (req, res, next) => {
   try {
@@ -14,7 +20,7 @@ const authenticateToken = async (req, res, next) => {
     const token = authHeader.slice(7);
 
     try {
-      const decoded = jwt.verify(token, JWT_SECRET);
+      const decoded = jwt.verify(token, jwtSecret());
 
       // Handle different token structures for backward compatibility
       const userId = decoded.userId?.userId || decoded.userId || decoded.id;
@@ -148,7 +154,7 @@ const generateToken = (payload) => {
     }
   }
 
-  return jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '24h' });
+  return jwt.sign(tokenPayload, jwtSecret(), { expiresIn: '24h' });
 };
 
 export {

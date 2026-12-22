@@ -9,16 +9,23 @@ if (nodeEnv === 'production') {
   dotenv.config(); // defaults to .env
 }
 
+// Required settings (22 Dec 2026, GitHub clean-up): no address or secret is written in the code any more.
+// A missing one stops the server here, naming it, instead of quietly using a value that was public on GitHub.
+const envFile = nodeEnv === 'production' ? '.env.production' : '.env';
+for (const name of ['MONGODB_URI', 'JWT_SECRET']) {
+  if (!process.env[name]) throw new Error(`${name} is missing: add it to the server's ${envFile} file`);
+}
+
 export const config = {
   // Environment
   NODE_ENV: process.env.NODE_ENV || 'development',
   PORT: parseInt(process.env.PORT || '5000', 10),
   
   // Database
-  MONGODB_URI: process.env.MONGODB_URI || 'mongodb+srv://jeeturadicalloop:Mjvesqnj8gY3t0zP@cluster0.by2xy6x.mongodb.net/manuerp',
+  MONGODB_URI: process.env.MONGODB_URI,
   
   // JWT
-  JWT_SECRET: process.env.JWT_SECRET || 'fallback-secret-key',
+  JWT_SECRET: process.env.JWT_SECRET,
   
   // CORS Origins
   CORS_ORIGINS: nodeEnv === 'production' 
