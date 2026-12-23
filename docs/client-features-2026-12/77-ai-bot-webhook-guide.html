@@ -67,7 +67,7 @@ footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--rule);font-si
   <p class="kicker">Integration guide · for the AI Bot's developer</p>
   <h1>Pushing leads from the AI Bot into the ERP</h1>
   <p class="dek">The bot sends each lead it has reviewed to one address on the ERP. The ERP makes the lead, hands it to a salesperson by its own rules, and answers with the lead's code. Send whatever fields the bot knows; only a lead id and a mobile or email are required.</p>
-  <div class="status"><strong>Version 1 of the contract, 18 Dec 2026.</strong> Built and tested on the ERP's test server; the address below goes live with the next ERP deploy. The field names and answers here are what it accepts, so the bot side can be built now.</div>
+  <div class="status"><strong>Version 1.1 of the contract, 23 Dec 2026.</strong> The address is live on the ERP. <strong>New in 1.1:</strong> <code>leadDate</code> may carry the time the buyer enquired (<code>2026-12-18T14:35:00+05:30</code>), so each lead shows its real time; a date only still works. The time option goes live with the ERP's next update. Everything else is as in version 1 (18 Dec 2026).</div>
   <div class="endpoint"><b>POST</b>https://&lt;ERP API address&gt;/api/leads/ai-bot-webhook</div>
   <nav class="scroll" aria-label="Sections">
     <a href="#how">How it works</a><a href="#auth">The key</a><a href="#fields">Fields</a><a href="#examples">Examples</a><a href="#answers">Answers</a><a href="#retries">Retries</a><a href="#checklist">Checklist</a>
@@ -246,7 +246,7 @@ footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--rule);font-si
 
 <footer>
   <span>ERP feature 77 · <code>server/docs/client-features-2026-12/77-ai-bot-lead-webhook-logic.md</code></span>
-  <span>Version 1 · 18 Dec 2026</span>
+  <span>Version 1.1 · 23 Dec 2026</span>
 </footer>
 
 </main>

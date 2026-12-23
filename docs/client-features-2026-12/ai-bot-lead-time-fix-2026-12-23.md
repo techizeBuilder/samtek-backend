@@ -13,7 +13,7 @@
 - **Part 1, a time is accepted:** `leadDate` may be a date and time, `2026-12-23T14:35:00+05:30` (seconds, the zone and a space instead of `T` optional; no zone = India time) → that exact moment. Up to 10 minutes ahead is allowed (clocks); later → `failed` "in the future"; an impossible day (30 Feb) → `failed` (not rolled to March).
 - **Part 2, a day only:** the day it arrived → **the moment it arrived**; an earlier day → **12:00 noon** that day (the time isn't known; F1's rule for Add Lead). No `leadDate` → the moment it's saved (unchanged).
 - **A retried lead** (feature 50, `services/integrations/failedLeads.js`) uses the time it **first** arrived.
-- **The guide** (`77-ai-bot-webhook-guide.html`): `leadDate` "Best: the date and time", the example with a time. The published copy (artifact of 18 Dec) is not reachable from this account: send the client the updated file or a new page.
+- **The guide** (`77-ai-bot-webhook-guide.html`): `leadDate` "Best: the date and time", the example with a time. Version 1.1 (23 Dec). The 18 Dec page was not reachable from this account; **the new page: https://claude.ai/artifact/XoCbKtPavNGRemUGb7SdB9** (private until the user shares it).
 
 **The leads already saved** (`scripts/fixAiBotLeadTimes.mjs`, new): AI Bot leads whose `leadDate` is still exactly India midnight (a date edited by hand since is left): its day = the day it arrived → the arrival time; an earlier day → 12:00 noon. Backup, a `leadTimeBatch` mark, a history line "Lead Date Corrected … (correction <batch>)", and `--undo`.
 
