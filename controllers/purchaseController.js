@@ -1210,7 +1210,8 @@ export const getPurchaseInventoryItems = async (req, res) => {
       const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$and = [
         { $or: scope.$or },
-        { $or: [{ name: { $regex: escapedSearch, $options: 'i' } }, { code: { $regex: escapedSearch, $options: 'i' } }] }
+        // 22 Dec 2026 (client): the variant too ("18 INCH" finds VACM18), as feature 68 did on the other screens
+        { $or: [{ name: { $regex: escapedSearch, $options: 'i' } }, { code: { $regex: escapedSearch, $options: 'i' } }, { 'machineDetails.variant': { $regex: escapedSearch, $options: 'i' } }] }
       ];
       delete filter.$or;
     }
@@ -1220,7 +1221,7 @@ export const getPurchaseInventoryItems = async (req, res) => {
     const fabValueOf = { $reduce: { input: { $ifNull: ['$dimensionVariants', []] }, initialValue: 0, in: { $add: ['$$value', { $multiply: [{ $ifNull: ['$$this.subStock', 0] }, { $ifNull: ['$$this.weightPerPieceKg', 0] }, { $ifNull: ['$$this.weightUnitPrice', 0] }] }] } } };
     const [items, [totals = { total: 0, stockValue: 0 }] = []] = await Promise.all([
       Item.find(filter)
-        .select('_id name code category subCategory unit qty purchaseCost weightUnitPrice fabricationRef dimensionVariants mrp salePrice profitPercent discountPercent productKind updatedAt pricePending purchaseCostKind purchaseCostAt leadTime')
+        .select('_id name code category subCategory unit qty purchaseCost weightUnitPrice fabricationRef dimensionVariants mrp salePrice profitPercent discountPercent productKind updatedAt pricePending purchaseCostKind purchaseCostAt leadTime specification machineDetails.variant machineDetails.productionRate') // 22 Dec 2026 (client): variant / rate / spec tell same-named items apart
         .sort({ name: 1, _id: 1 })
         .skip((page - 1) * limit)
         .limit(limit)

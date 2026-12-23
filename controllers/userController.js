@@ -100,17 +100,21 @@ const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // matching a Date field. Returns null if it can't be parsed, so the filter
 // is safely skipped rather than crashing.
 const parseMonthYearRange = (value) => {
+  // HR filters (22 Dec 2026): the month in India time (the server's own clock may be UTC: 5½ hours off at each edge).
+  const ist = (y, m) => new Date(`${y + Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, '0')}-01T00:00:00+05:30`);
   const mmYYYY = value.match(/^(\d{1,2})\/(\d{4})$/);
   if (mmYYYY) {
     const month = parseInt(mmYYYY[1], 10) - 1;
     const year = parseInt(mmYYYY[2], 10);
-    return { $gte: new Date(year, month, 1), $lt: new Date(year, month + 1, 1) };
+    if (month < 0 || month > 11) return null;
+    return { $gte: ist(year, month), $lt: ist(year, month + 1) };
   }
   const yyyyMM = value.match(/^(\d{4})-(\d{1,2})$/);
   if (yyyyMM) {
     const year = parseInt(yyyyMM[1], 10);
     const month = parseInt(yyyyMM[2], 10) - 1;
-    return { $gte: new Date(year, month, 1), $lt: new Date(year, month + 1, 1) };
+    if (month < 0 || month > 11) return null;
+    return { $gte: ist(year, month), $lt: ist(year, month + 1) };
   }
   const asDate = new Date(value);
   if (!isNaN(asDate.getTime())) {
@@ -134,6 +138,46 @@ export const getNextEmployeeId = async (req, res) => {
 
 // Feature 39 (1 Dec 2026): the unit names in use in the caller's company, for Roles & Permissions' Operating
 // Unit filter (people carry a plain unit name). The Super Admin passes ?companyId=.
+// GET /api/users/filter-options (22 Dec 2026): what the HR Employee list's dropdowns offer, from the company's own records:
+// designations, departments, reporting managers (people someone reports to), units, employment types. The same people
+// as the full list (HR / Company Admin / Super Admin / Manager); the Super Admin picks the company with ?companyId.
+export const getEmployeeFilterOptions = async (req, res) => {
+  try {
+    const u = req.user;
+    if (!(isSuperAdmin(u) || adminTier(u) || u.role === 'Manager')) return res.status(403).json({ success: false, message: 'Access denied' });
+    const raw = u.companyId || (isSuperAdmin(u) && mongoose.isValidObjectId(String(req.query.companyId || '')) ? req.query.companyId : null);
+    const empty = { success: true, designations: [], departments: [], managers: [], units: [], employmentTypes: ['Full-Time', 'Part-Time', 'Intern', 'Contract'], roles: [] };
+    if (!raw || !mongoose.isValidObjectId(String(raw._id || raw))) return res.json(empty);
+    const cid = new mongoose.Types.ObjectId(String(raw._id || raw));
+    const scope = { companyId: { $in: [cid, String(cid)] } };
+    const [designations, departments, mgrIds, units, types, roles, customRoles] = await Promise.all([
+      Designation.find(scope).select('name').lean(),
+      Department.find(scope).select('name').lean(),
+      User.distinct('reportingManager', scope),
+      User.distinct('unit', scope),
+      User.distinct('employeeType', scope),
+      User.distinct('role', scope), // 23 Dec 2026: the Role filter (built-in roles people have)
+      User.distinct('customRoleName', scope), // and the company's own roles (feature 34): getUsers' role filter takes both
+    ]);
+    // 23 Dec 2026: the Add User form's four types always, then any other spelling found on older records
+    const ADD_USER_TYPES = ['Full-Time', 'Part-Time', 'Intern', 'Contract'];
+    const managers = await User.find({ _id: { $in: mgrIds.filter(Boolean) }, ...scope }).select('fullName username').lean();
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const texts = (list) => [...new Set(list.map((x) => String(x || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    res.json({
+      success: true,
+      designations: designations.map((d) => ({ id: String(d._id), name: d.name })).sort(byName),
+      departments: departments.map((d) => ({ id: String(d._id), name: d.name })).sort(byName),
+      managers: managers.map((m) => ({ id: String(m._id), name: m.fullName || m.username || '—' })).sort(byName),
+      units: texts(units),
+      employmentTypes: [...ADD_USER_TYPES, ...texts(types).filter((t) => !ADD_USER_TYPES.includes(t))],
+      roles: texts([...roles, ...customRoles]),
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Could not load the filter options' });
+  }
+};
+
 export const getUnitNames = async (req, res) => {
   try {
     const u = req.user;
@@ -263,6 +307,24 @@ export const getUsers = async (req, res) => {
       const range = parseMonthYearRange(joiningDate);
       if (range) query.joiningDate = range;
     }
+    // HR filters (22 Dec 2026): Probation Ends / Confirmation / Termination-Resigned by month, Employment Status, and the
+    // reporting manager by id (the page's dropdowns). These were sent by the page but never applied.
+    for (const f of ['probationEndDate', 'confirmationDate', 'terminationDate']) {
+      const v = req.query[f];
+      if (typeof v === 'string' && v.trim()) { const range = parseMonthYearRange(v.trim()); if (range) query[f] = range; }
+    }
+    const empStatus = String(req.query.employmentStatus || '').toUpperCase();
+    const stillHere = [{ isResigned: { $ne: true } }, { isTerminated: { $ne: true } }];
+    const statusRule = {
+      RESIGNED: [{ isResigned: true }],
+      TERMINATED: [{ isTerminated: true }],
+      CONFIRMED: [{ employmentStatus: 'CONFIRMED' }, ...stillHere],
+      PROBATION: [{ employmentStatus: { $ne: 'CONFIRMED' } }, ...stillHere], // missing = on probation (the profile's rule)
+    }[empStatus];
+    if (statusRule) query.$and = (query.$and || []).concat(statusRule);
+    if (!query.reportingManager && mongoose.isValidObjectId(String(req.query.reportingManagerId || ''))) {
+      query.reportingManager = new mongoose.Types.ObjectId(String(req.query.reportingManagerId));
+    }
 
     if (designation) {
       const ids = await Designation.find({ name: new RegExp(escapeRegex(designation), 'i') }).distinct('_id');
@@ -350,6 +412,25 @@ export const getUsers = async (req, res) => {
         .lean(),
       User.countDocuments(query)
     ]);
+
+    // HR list (22 Dec 2026): the names the table shows (Designation, Department, Manager), added beside the ids: other
+    // pages read this list and expect designationId / departmentId / reportingManager as they are.
+    {
+      const idsOf = (k) => [...new Set(users.map((u) => (u[k] ? String(u[k]._id || u[k]) : '')).filter((x) => mongoose.isValidObjectId(x)))];
+      const [des, deps, mgrs] = await Promise.all([
+        Designation.find({ _id: { $in: idsOf('designationId') } }).select('name').lean(),
+        Department.find({ _id: { $in: idsOf('departmentId') } }).select('name').lean(),
+        User.find({ _id: { $in: idsOf('reportingManager') } }).select('fullName username').lean(),
+      ]);
+      const nm = (rows, f) => new Map(rows.map((r) => [String(r._id), f(r)]));
+      const dN = nm(des, (r) => r.name), pN = nm(deps, (r) => r.name), mN = nm(mgrs, (r) => r.fullName || r.username);
+      for (const u of users) {
+        const k = (x) => (x ? String(x._id || x) : '');
+        u.designationName = dN.get(k(u.designationId)) || '';
+        u.departmentName = pN.get(k(u.departmentId)) || '';
+        u.reportingManagerName = mN.get(k(u.reportingManager)) || '';
+      }
+    }
 
     // 4. Get Summary for the restricted scope
     const stats = await User.aggregate([

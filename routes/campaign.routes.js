@@ -19,6 +19,7 @@ import { funnelReport } from '../services/salesFunnel/funnel.js';
 import { checkBudgetBell, bellTo, companyAdmins } from '../services/campaigns/alerts.js'; // slice 4
 import User from '../models/User.js';
 import { campaignChanges, changesOwner, ownerOf, OWNER_ROLES, HISTORY_KEEP } from '../services/campaigns/editHistory.js'; // feature 53
+import { pageIdsByDay, inOrder } from '../services/marketing/expenseOrder.js'; // F10
 import { FUNNEL_PERIODS, RangeError400 } from '../services/salesFunnel/ranges.js';
 import { agencyForCampaign, AgencyError } from '../services/marketing/agencies.js'; // feature 62
 import MarketingAgency from '../models/MarketingAgency.js';
@@ -359,7 +360,8 @@ router.post('/:id/spend', can('edit'), async (req, res) => {
     const spreadGroup = rows.length > 1 ? String(new mongoose.Types.ObjectId()) : undefined;
     const saved = await MarketingExpense.insertMany(rows.map((r) => ({
       companyId: c.companyId, campaignId: c._id, category, amount: r.amount, date: r.date, addedBy: req.user._id,
-      notes: notes || (spreadGroup ? `${c.name}: spread ${b.fromMonth} – ${b.toMonth}` : c.name), ...(spreadGroup ? { spreadGroup } : {}),
+      // F9 (22 Dec 2026): an empty note stays empty (it repeated the campaign's name, already shown as the entry's tag); a spread says so.
+      notes: notes || (spreadGroup ? `Spread ${b.fromMonth} – ${b.toMonth}` : ''), ...(spreadGroup ? { spreadGroup } : {}),
     })));
     await checkBudgetBell(c._id, rows.map((r) => r.date)); // slice 4
     res.status(201).json({ success: true, expenses: saved.length, total: Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100 });
@@ -373,7 +375,7 @@ router.get('/:id/spend', can('view'), async (req, res) => {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const q = { companyId: c.companyId, campaignId: c._id };
     const [rows, total, sum] = await Promise.all([
-      MarketingExpense.find(q).sort({ date: -1 }).skip((page - 1) * 50).limit(50).populate('addedBy', 'fullName username').lean(),
+      pageIdsByDay(q, (page - 1) * 50, 50).then(async (ids) => inOrder(ids, await MarketingExpense.find({ _id: { $in: ids } }).populate('addedBy', 'fullName username').lean())), // F10: day order
       MarketingExpense.countDocuments(q),
       MarketingExpense.aggregate([{ $match: { ...q, ...COUNTED } }, { $group: { _id: null, s: { $sum: '$amount' } } }]), // feature 62 slice 2: approved spend only
     ]);
@@ -392,7 +394,10 @@ async function decide(req, res, status) {
     }
     const reason = text(req.body?.reason, 300, 'Reason');
     if (status === 'rejected' && !reason) throw new Bad('Say why it is rejected.');
-    const r = c.budgetRequest;
+    // F8 (22 Dec 2026): a plain copy. Clearing c.budgetRequest below reuses the same object, so reading it afterwards
+    // gave an empty amount (the bell said "₹0 a month approved").
+    const br = c.budgetRequest;
+    const r = { amount: br.amount, requestedBy: br.requestedBy, requestedByName: br.requestedByName, requestedAt: br.requestedAt };
     c.budgetHistory.push({ amount: r.amount, from: c.monthlyBudget, status, reason, requestedByName: r.requestedByName, requestedAt: r.requestedAt, decidedByName: who(req.user), decidedAt: new Date() });
     if (status === 'approved') c.monthlyBudget = r.amount;
     const asker = r.requestedBy;

@@ -6,6 +6,7 @@ import { checkPermission } from './middleware/permissions.js';
 
 import {
   getUsers,
+  getEmployeeFilterOptions,
   getUnitNames,
   getUserById,
   createUser,
@@ -414,6 +415,7 @@ const gateEmployeeEdit = (req, res, next) => {
 
 router.get('/users', verifyToken, getUsers);
 router.get('/users/unit-names', verifyToken, getUnitNames); // feature 39: before /users/:id
+router.get('/users/filter-options', verifyToken, getEmployeeFilterOptions); // HR Employee list dropdowns (22 Dec 2026): before /users/:id
 router.get('/users/generate-employee-id', verifyToken, getNextEmployeeId);
 // Feature 31 (25 Nov 2026): Head roles from HR wait for the Company Admin (checked in the controller).
 router.get('/users/head-approvals', verifyToken, listHeadApprovals);

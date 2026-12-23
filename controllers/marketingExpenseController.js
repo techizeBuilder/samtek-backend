@@ -3,6 +3,7 @@ import MarketingExpense, { MARKETING_EXPENSE_CATEGORIES, COUNTED } from '../mode
 import Campaign from '../models/Campaign.js';
 import { checkBudgetBell } from '../services/campaigns/alerts.js'; // feature 47 slice 4
 import { refuseHandAdsCost, AdsError } from '../services/ads/adsSpend.js'; // feature 66 slice 2
+import { pageIdsByDay, inOrder, formDate } from '../services/marketing/expenseOrder.js'; // F10
 
 const cid = (req) => req.user.companyId;
 
@@ -49,7 +50,7 @@ export const createMarketingExpense = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Amount must be greater than 0' });
     }
 
-    const when = date ? new Date(date) : new Date();
+    const when = date ? formDate(date) : new Date(); // F10: a form's day → 12:00 India, as Add spend saves it
     try { await refuseHandAdsCost(cid(req), campaignId, category, [when]); } catch (e) { if (adsRefused(res, e)) return; throw e; } // feature 66 slice 2
 
     const expense = await MarketingExpense.create({
@@ -98,15 +99,15 @@ export const getMarketingExpenses = async (req, res) => {
     const limitNum = parseInt(limit);
     const skip = (pageNum - 1) * limitNum;
 
+    // F10 (22 Dec 2026): in day order (the India day, then newest added first), whatever time of day each was saved with.
+    const pageIds = await pageIdsByDay(query, skip, limitNum);
     const [expenses, total, totalAmountAgg] = await Promise.all([
-      MarketingExpense.find(query)
+      MarketingExpense.find({ _id: { $in: pageIds } })
         .populate('addedBy', 'fullName username')
         .populate('campaignId', 'name platform')
         .populate('agency', 'name') // feature 62 slice 2
-        .sort({ date: -1, createdAt: -1 })
-        .skip(skip)
-        .limit(limitNum)
-        .lean(),
+        .lean()
+        .then((docs) => inOrder(pageIds, docs)),
       MarketingExpense.countDocuments(query),
       MarketingExpense.aggregate([
         { $match: { ...query, ...COUNTED } }, // feature 62 slice 2: approved spend only
@@ -208,7 +209,7 @@ export const updateMarketingExpense = async (req, res) => {
       if (!(amountNum > 0)) return res.status(400).json({ success: false, message: 'Amount must be greater than 0' });
       expense.amount = amountNum;
     }
-    if (date !== undefined) expense.date = new Date(date);
+    if (date !== undefined) expense.date = formDate(date); // F10
     if (notes !== undefined) expense.notes = notes;
     const campaignId = await campaignFrom(req, req.body.campaignId);
     if (campaignId === 'bad') return res.status(400).json({ success: false, message: 'Not one of your company’s campaigns.' });
