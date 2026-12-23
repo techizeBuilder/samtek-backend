@@ -45,6 +45,9 @@ const campaignSchema = new mongoose.Schema({
   // bell counted from, the month the CPL jump was checked for.
   alerts: { budgetMonths: { type: [String], default: [] }, noLeadsFor: { type: Date, default: null }, cplMonth: { type: String, default: null },
     cplJump: { type: new mongoose.Schema({ month: String, text: String }, { _id: false }), default: null } }, // feature 59: last month's jump, for the Marketing Dashboard
+  // F12 (23 Dec 2026): set while "Link past leads" runs on this campaign, so a second run waits (one at a time, across
+  // server processes); older than 10 minutes counts as left over from a crash.
+  linkingAt: { type: Date, default: null },
 }, { timestamps: true });
 
 campaignSchema.index({ companyId: 1, name: 1 }, { unique: true });

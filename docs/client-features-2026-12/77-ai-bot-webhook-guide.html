@@ -139,7 +139,7 @@ footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--rule);font-si
 
         <tr class="group"><td colspan="4">The lead and the AI's review</td></tr>
         <tr><td><span class="key">source</span></td><td><span class="opt">optional</span></td><td>Where the lead first came from</td><td class="notes">e.g. "IndiaMART", "WhatsApp", "Website", "Call". Blank → "AI Bot". The lead is marked "via AI Bot" either way.</td></tr>
-        <tr><td><span class="key">leadDate</span></td><td><span class="opt">optional · date</span></td><td>When the buyer enquired</td><td class="notes"><code>YYYY-MM-DD</code> (India date). Blank → the day the ERP receives it. A future date, or any other format, makes that lead <code>failed</code>.</td></tr>
+        <tr><td><span class="key">leadDate</span></td><td><span class="opt">optional · date and time</span></td><td>When the buyer enquired</td><td class="notes"><strong>Best: the date and time</strong>, <code>2026-12-18T14:35:00+05:30</code> (seconds and the zone optional; no zone = India time). A date only, <code>YYYY-MM-DD</code>, still works: today → the time the ERP receives it; an earlier day → 12:00 noon that day. Blank → the time the ERP receives it. A future time, or any other format, makes that lead <code>failed</code>.</td></tr>
         <tr><td><span class="key">label</span></td><td><span class="opt">optional</span></td><td>The AI's warmth label</td><td class="notes">One of <code>Hot</code>, <code>Warm</code>, <code>Cold</code> (any case). Anything else is ignored.</td></tr>
         <tr><td><span class="key">summary</span></td><td><span class="opt">optional</span></td><td>The AI's review of the lead</td><td class="notes">Saved as a note "by AI Bot" on the lead, for the salesperson. Up to 5,000 characters.</td></tr>
         <tr><td><span class="key">notes</span></td><td><span class="opt">optional · list</span></td><td>More notes</td><td class="notes">A list of strings, each saved as its own note "by AI Bot".</td></tr>
@@ -171,7 +171,7 @@ footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--rule);font-si
   <span class="k">"budget"</span><span class="p">:</span> <span class="s">"2-3 Lakh"</span><span class="p">,</span>
   <span class="k">"purchaseTimeline"</span><span class="p">:</span> <span class="s">"Within 1 month"</span><span class="p">,</span>
   <span class="k">"source"</span><span class="p">:</span> <span class="s">"IndiaMART"</span><span class="p">,</span>
-  <span class="k">"leadDate"</span><span class="p">:</span> <span class="s">"2026-12-18"</span><span class="p">,</span>
+  <span class="k">"leadDate"</span><span class="p">:</span> <span class="s">"2026-12-18T14:35:00+05:30"</span><span class="p">,</span>
   <span class="k">"label"</span><span class="p">:</span> <span class="s">"Hot"</span><span class="p">,</span>
   <span class="k">"summary"</span><span class="p">:</span> <span class="s">"Runs a flour mill; wants a second chakki before Holi. Asked for price with motor. Ready to visit."</span>
 <span class="p">}</span></pre></div>

@@ -36,7 +36,7 @@ function indiaMidnight(s) {
 }
 
 /** One lead from the bot → the Lead's fields (or why it can't be made). */
-export function aiBotLead(input, now = new Date(), { retry = false } = {}) {
+export function aiBotLead(input, now = new Date(), { retry = false, receivedAt = null } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, error: 'A lead must be an object' };
   const botLeadId = text(input.botLeadId, 101);
   if (!botLeadId) return { ok: false, error: 'botLeadId is required' };
@@ -52,11 +52,25 @@ export function aiBotLead(input, now = new Date(), { retry = false } = {}) {
   // Dates: an India day; a wrong one fails the lead (the guide says so) rather than guessing.
   const today = indiaDay(now);
   let leadDate = null, followUp = null;
-  const ld = text(input.leadDate, 20);
+  // F18 (23 Dec 2026): leadDate keeps a time. Before, a day was stored as midnight, so every AI Bot lead read 12:00 AM.
+  // - A date and time ("2026-12-23T14:35", seconds / a zone optional; no zone = India time) → that exact moment.
+  // - A day only: the day it arrived → the moment it arrived (a retry: when it first arrived); an earlier day → 12:00
+  //   noon that day (the time isn't known; the F1 rule for Add Lead). No leadDate → the moment it's saved (as before).
+  const arrival = receivedAt ? new Date(receivedAt) : now;
+  const ld = text(input.leadDate, 40);
   if (ld) {
-    leadDate = indiaMidnight(ld);
-    if (!leadDate) return { ok: false, error: 'leadDate must be a date as YYYY-MM-DD' };
-    if (ld > today) return { ok: false, error: 'leadDate is in the future' };
+    if (/^\d{4}-\d{2}-\d{2}$/.test(ld)) {
+      const mid = indiaMidnight(ld);
+      if (!mid) return { ok: false, error: 'leadDate must be a date as YYYY-MM-DD, or a date and time like 2026-12-23T14:35:00+05:30' };
+      if (ld > today) return { ok: false, error: 'leadDate is in the future' };
+      leadDate = ld === indiaDay(arrival) ? new Date(arrival) : new Date(mid.getTime() + 12 * 3600 * 1000);
+    } else if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?$/.test(ld)) {
+      const iso = ld.replace(' ', 'T');
+      const t = Date.parse(/(Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}+05:30`);
+      if (!Number.isFinite(t) || !indiaMidnight(iso.slice(0, 10))) return { ok: false, error: 'leadDate must be a date as YYYY-MM-DD, or a date and time like 2026-12-23T14:35:00+05:30' };
+      if (t > now.getTime() + 10 * 60 * 1000) return { ok: false, error: 'leadDate is in the future' }; // 10 min for clocks a little ahead
+      leadDate = new Date(t);
+    } else return { ok: false, error: 'leadDate must be a date as YYYY-MM-DD, or a date and time like 2026-12-23T14:35:00+05:30' };
   }
   const fu = text(input.nextFollowUpDate, 20);
   if (fu) {

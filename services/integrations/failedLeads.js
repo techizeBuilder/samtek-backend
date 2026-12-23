@@ -66,7 +66,7 @@ async function attempt(doc) {
     ({ fields } = facebookLeadFields(got.leadData, doc.externalId, p.changeValue || {}));
     dedupeQuery = { facebookLeadId: doc.externalId };
   } else if (doc.channel === 'aiBot') { // feature 77: the bot's lead as it was sent (never its key)
-    const b = aiBotLead(p, new Date(), { retry: true });
+    const b = aiBotLead(p, new Date(), { retry: true, receivedAt: doc.createdAt }); // F18: a day-only leadDate takes the first arrival's time
     if (!b.ok) return { ok: false, error: b.error };
     fields = b.fields; door = 'aibot';
     const picks = (await productMatcher(C))(fields.productRequired);

@@ -416,11 +416,21 @@ router.post('/:id/budget/reject', (req, res) => decide(req, res, 'rejected'));
 router.post('/:id/budget/withdraw', (req, res) => decide(req, res, 'withdrawn'));
 
 // POST /:id/link: "Link past leads" (its automatic links redone; hand links kept)
+// F12 (23 Dec 2026): one run per campaign at a time. Two at once (seen: 7 ms apart) each counted only its own leads, so
+// the message said "4865 linked" for 7,454. The campaign is marked in the database while it runs (works across server
+// processes); a mark older than 10 minutes is taken as left over from a crash.
 router.post('/:id/link', can('edit'), async (req, res) => {
+  let marked = false, cid = null;
   try {
     const c = await own(req, res); if (!c) return;
+    cid = c._id;
+    const now = new Date();
+    const r = await Campaign.updateOne({ _id: c._id, $or: [{ linkingAt: null }, { linkingAt: { $lt: new Date(now.getTime() - 10 * 60 * 1000) } }] }, { $set: { linkingAt: now } });
+    if (!r.modifiedCount) return res.status(409).json({ success: false, message: 'Already linking this campaign: try again in a moment.' });
+    marked = true;
     res.json({ success: true, ...(await linkPastLeads(c.toObject())) });
   } catch (err) { fail(res, err, 'link'); }
+  finally { if (marked) await Campaign.updateOne({ _id: cid }, { $set: { linkingAt: null } }).catch(() => {}); }
 });
 
 export default router;
