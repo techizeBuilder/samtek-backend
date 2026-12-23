@@ -28,3 +28,7 @@
 - `f18-script` 10/10 (made-up dev leads: dry run, run, the edited and non-bot leads untouched, history line, a second run finds none, undo).
 - Regression: `f77-aibot` 42/42 (its midnight check updated to noon for an earlier day), `f50-retry` 35/35.
 - Backups before the change: scratchpad `pre-f18/`.
+
+## Production run (23 Dec 2026, after the deploy)
+- Dry run, then the run: **63 leads** corrected (15 → their arrival time, 48 → 12:00 noon). Batch **`f18-20261223-164022`**; backup `D:/cs/db-backups/f18-aibottimes-f18-20261223-164022/leads.ejson`; undo `node scripts/fixAiBotLeadTimes.mjs --undo f18-20261223-164022 --db prod --yes`. A second dry run finds 0.
+- The two newest AI Bot leads (23 Dec 3:42 / 3:50 PM) had arrived at midnight: before the deploy, or the deploy lacks backend `94add77`. Check the next AI Bot lead shows its real time; if more arrive at midnight, run the script again (it picks up only midnight leads).

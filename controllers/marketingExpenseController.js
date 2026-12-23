@@ -80,6 +80,12 @@ export const getMarketingExpenses = async (req, res) => {
 
     if (category) query.category = category;
     // Feature 47 slice 3: ?campaign=<id> | none
+    // F20 (23 Dec 2026): ?origin=google | meta | agency | hand: where an entry came from (the platforms' locked entries,
+    // an agency's bill, or typed by hand).
+    const origin = String(req.query.origin || '');
+    if (origin === 'google' || origin === 'meta') query['ads.platform'] = origin;
+    else if (origin === 'agency') query.agency = { $ne: null };
+    else if (origin === 'hand') { query['ads.extId'] = { $exists: false }; query.agency = null; }
     if (req.query.campaign === 'none') query.campaignId = null;
     else if (req.query.campaign && mongoose.isValidObjectId(String(req.query.campaign))) query.campaignId = new mongoose.Types.ObjectId(String(req.query.campaign));
 

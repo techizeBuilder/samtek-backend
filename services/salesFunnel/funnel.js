@@ -28,13 +28,16 @@ import {
   NOT_GIVEN, NOT_ASSIGNED, OTHER, sourceKey, productGroupOf, stateOf, capacityKgHr, capacityRange, CAPACITY_RANGES, median, pct,
 } from './clean.js';
 import { keyOf } from '../leads/buyerKey.js'; // feature 51
+import { Item } from '../../models/Inventory.js'; // feature 80
+import { productLabel } from '../../utils/productLabel.js'; // feature 80
 import { LABELS } from '../leads/warmth.js'; // feature 55
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const DAY = 86400000;
 export const DEAD_ORDER = ['cancelled', 'rejected', 'rejected_by_service'];
 // campaign / platform: feature 47 slice 3 (the lead's campaign, and that campaign's platform), with spend.
-export const DIMENSIONS = ['source', 'product', 'capacity', 'region', 'industry', 'salesperson', 'campaign', 'platform', 'indiamartType']; // feature 52: + IndiaMART's enquiry type
+export const DIMENSIONS = ['source', 'product', 'capacity', 'region', 'industry', 'salesperson', 'campaign', 'platform', 'indiamartType', 'productPicked']; // feature 52: + IndiaMART's enquiry type; feature 80: + the Product Master product picked
+export const NO_PICK = 'No product picked'; // feature 80
 export const NO_CAMPAIGN = 'No campaign';
 // Feature 56 (14 Dec 2026): a lead now lost for one of these was never a real enquiry, so lead quality leaves it out.
 // docs/client-features-2026-12/56-valid-leads-report-footer-logic.md (decisions A, B, D).
@@ -88,6 +91,7 @@ function flagStages({ stages, settings, reasons }, orderLeadIds, quotedIds) {
       createdAt: 1, source: 1, productRequired: 1, state: 1, city: 1, assignedTo: 1, responseMinutes: 1, campaignId: 1, enquiryType: 1,
       nurtureReason: 1, nurture: { $eq: ['$result', 'Nurture'] }, // feature 54
       firstLabel: 1, lastLabel: 1, // feature 55
+      productPicks: 1, // feature 80
       // The qualification's industry / capacity (slice 1), else what the website form sent (lead.industry, lead.capacity).
       industry: { $cond: [{ $gt: ['$qualification.industry', ''] }, '$qualification.industry', { $ifNull: ['$industry', ''] }] },
       capQ: { $cond: [{ $gt: ['$qualification.capacity', ''] }, '$qualification.capacity', { $ifNull: ['$capacity', ''] }] },
@@ -148,7 +152,18 @@ const RAW_KEY = {
   campaign: '$campaignId',
   platform: '$campaignId', // cleaned to the campaign's platform
   indiamartType: '$enquiryType', // feature 52
+  productPicked: '$_pp', // feature 80: one document per distinct Product pick (PICK_STAGES below)
 };
+// Feature 80 (23 Dec 2026): docs/client-features-2026-12/80-funnel-product-master-breakdown-logic.md.
+// A lead counts under each Product Master product it picked (decision A1), each id once; plants are left out (D2), so a
+// lead with no Product pick keeps one document with no _pp and lands in the "No product picked" row (C1).
+const PICK_STAGES = [
+  { $addFields: { _pp: { $setUnion: [{ $map: { input: { $filter: { input: { $ifNull: ['$productPicks', []] }, cond: { $eq: ['$$this.kind', 'Product'] } } }, in: '$$this.id' } }] } } },
+  { $unwind: { path: '$_pp', preserveNullAndEmptyArrays: true } },
+];
+const preStages = (dim) => (dim === 'productPicked' ? PICK_STAGES : []);
+/** The distinct Product pick ids of a lead (as strings). */
+const productPickIds = (l) => [...new Set((l.productPicks || []).filter((p) => p?.kind === 'Product' && p.id).map((p) => String(p.id)))];
 
 /** The clean row label of a raw key, per breakdown. */
 function cleaner(dim, ctx, names, camps = new Map()) {
@@ -162,6 +177,7 @@ function cleaner(dim, ctx, names, camps = new Map()) {
     case 'industry': return (k) => String(k || '').trim() || NOT_GIVEN;
     case 'salesperson': return (k) => (k ? (names.get(String(k)) ? String(k) : 'unknown') : 'none');
     case 'indiamartType': return (k) => String(k || '').trim() || NOT_INDIAMART; // feature 52
+    case 'productPicked': return (k) => (k ? String(k) : 'none'); // feature 80
     default: return () => OTHER;
   }
 }
@@ -201,8 +217,8 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
   const camps = new Map(campList.map((c) => [String(c._id), c]));
   const orderLeadIds = [...new Set(orders.map((o) => String(o.leadId)))].map(oid);
 
-  const groupFacet = (dim) => [{ $group: { _id: RAW_KEY[dim], ...SUMS } }];
-  const lostFacet = (dim) => [{ $match: { lost: true } }, { $group: { _id: { k: RAW_KEY[dim], r: '$reason' }, n: { $sum: 1 } } }];
+  const groupFacet = (dim) => [...preStages(dim), { $group: { _id: RAW_KEY[dim], ...SUMS } }];
+  const lostFacet = (dim) => [{ $match: { lost: true } }, ...preStages(dim), { $group: { _id: { k: RAW_KEY[dim], r: '$reason' }, n: { $sum: 1 } } }];
   const [agg] = await Lead.aggregate([
     { $match: match },
     ...flagStages(ctx, orderLeadIds, quotedIds),
@@ -212,7 +228,7 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
       ...Object.fromEntries(DIMENSIONS.filter((d) => d !== 'platform').flatMap((d) => [[d, groupFacet(d)], [`${d}Lost`, lostFacet(d)]])),
       lostReasons: [{ $match: { lost: true } }, { $group: { _id: '$reason', n: { $sum: 1 } } }, { $sort: { n: -1 } }],
       nurtureReasons: [{ $match: { nurture: true } }, { $group: { _id: '$nurtureReason', n: { $sum: 1 } } }, { $sort: { n: -1 } }], // feature 54
-      won: [{ $match: { won: true } }, { $project: { createdAt: 1, source: 1, productRequired: 1, state: 1, industry: 1, assignedTo: 1, capQ: 1, capU: 1, campaignId: 1, enquiryType: 1 } }],
+      won: [{ $match: { won: true } }, { $project: { createdAt: 1, source: 1, productRequired: 1, state: 1, industry: 1, assignedTo: 1, capQ: 1, capU: 1, campaignId: 1, enquiryType: 1, productPicks: 1 } }],
       response: [{ $match: { responseMinutes: { $ne: null } } }, { $group: { _id: '$assignedTo', m: { $push: '$responseMinutes' } } }],
     } },
   ]).allowDiskUse(true);
@@ -245,6 +261,10 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
   const ownerIds = [...new Set(agg.salesperson.map((r) => r._id).filter(Boolean).map(String))];
   const people = ownerIds.length ? await User.find({ _id: { $in: ownerIds }, companyId: cid }).select('fullName username').lean() : [];
   const names = new Map(people.map((u) => [String(u._id), u.fullName || u.username || 'Unknown']));
+  // Feature 80: the picked products' current labels (one query, bounded by the products picked in the period).
+  const pickIds = [...new Set(agg.productPicked.map((r) => r._id).filter(Boolean).map(String))];
+  const pickItems = pickIds.length ? await Item.find({ _id: { $in: pickIds }, $or: [{ store: String(cid) }, { companyId: cid }] }).select('name machineDetails.variant').lean() : [];
+  const pickLabel = new Map(pickItems.map((i) => [String(i._id), productLabel(i)]));
 
   // Rows per breakdown: merge the raw rows into the clean ones.
   const breakdowns = {};
@@ -269,6 +289,14 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
     }
     for (const r of agg[`${src}Lost`]) { const row = rowOf(r._id.k); row.reasons[r._id.r || OTHER] = (row.reasons[r._id.r || OTHER] || 0) + r.n; }
     for (const l of agg.won) {
+      if (dim === 'productPicked') { // feature 80: the money counts under each product the lead picked
+        const k = String(l._id), ids = productPickIds(l);
+        for (const id of ids.length ? ids : [null]) {
+          const row = rowOf(id);
+          row.billed += leadBilled.get(k) || 0; row.collected += leadPaid.get(k) || 0; row.ordersBilled += leadOrdersBilled.get(k) || 0;
+        }
+        continue;
+      }
       const raw = dim === 'capacity' ? { q: l.capQ, u: l.capU, p: l.capQ ? null : l.productRequired }
         : dim === 'product' ? l.productRequired : dim === 'region' ? l.state : dim === 'salesperson' ? l.assignedTo
           : dim === 'campaign' || dim === 'platform' ? l.campaignId : dim === 'indiamartType' ? l.enquiryType : l[dim];
@@ -300,6 +328,7 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
         const best = [...(spell.get(row.key) || new Map()).entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
         label = String(best || '').trim() || NOT_GIVEN;
       } else if (dim === 'salesperson') label = row.key === 'none' ? NOT_ASSIGNED : names.get(row.key) || 'Someone no longer here';
+      else if (dim === 'productPicked') label = row.key === 'none' ? NO_PICK : pickLabel.get(row.key) || 'Removed product'; // feature 80
       const top = Object.entries(row.reasons).sort((a, b) => b[1] - a[1])[0];
       const { reasons, sums, ...rest } = row;
       const quality = qualityOf(sums, row.leads); // feature 55
@@ -311,7 +340,9 @@ export async function funnelReport(companyId, { period = 'month', from, to, filt
       ? (a, b) => CAPACITY_RANGES.indexOf(a.key) - CAPACITY_RANGES.indexOf(b.key)
       : dim === 'campaign' || dim === 'platform'
         ? (a, b) => (a.label === NO_CAMPAIGN) - (b.label === NO_CAMPAIGN) || (b.spend || 0) - (a.spend || 0) || b.leads - a.leads || a.label.localeCompare(b.label)
-        : (a, b) => b.leads - a.leads || a.label.localeCompare(b.label));
+        : dim === 'productPicked' // feature 80: "No product picked" last
+          ? (a, b) => (a.key === 'none') - (b.key === 'none') || b.leads - a.leads || a.label.localeCompare(b.label)
+          : (a, b) => b.leads - a.leads || a.label.localeCompare(b.label));
   }
 
   // The funnel and the KPIs.

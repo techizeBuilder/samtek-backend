@@ -68,3 +68,6 @@
   1. `node scripts/clearFakeMobiles.mjs --all --db prod`: a dry run (prod writes need `--yes`). Read the counts per number / source.
   2. `node scripts/clearFakeMobiles.mjs --all --db prod --yes`: prints the batch and the undo command.
   3. **Undo, if ever needed:** `node scripts/clearFakeMobiles.mjs --undo <batch> --db prod --yes`.
+
+## Production run (23 Dec 2026, after the deploy)
+- Dry run, then the run: **17 leads emptied** (9999999999 Website ×6 + 1 of another company, 0000000000 IndiaMart ×5, 9999999999 IndiaMart ×2, 0000000000 CRM test ×1 (the AI Bot test lead LD-13866), 1111111111 Direct Visit ×1, 9999999999 Google Ads ×1). Batch **`f2-20261223-164018`**; backup `D:/cs/db-backups/f2-fakemobiles-f2-20261223-164018/leads.ejson`; undo `node scripts/clearFakeMobiles.mjs --undo f2-20261223-164018 --db prod --yes`. A second dry run finds 0.
