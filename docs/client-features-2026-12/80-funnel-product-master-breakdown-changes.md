@@ -51,3 +51,12 @@
 3. Download the CSV on this tab: the first column is "Product picked", and the Total counts each lead once.
 4. Leads → a lead with **no product picked**, at a stage before Product Qualified → change the stage to Product Qualified. The message "Stage updated · no product picked" shows; **Pick product** opens the picker.
 5. The same with a lead that **has** a product picked: only "Stage updated successfully" shows.
+
+## Browser test log
+| Date | Steps | Result | Notes |
+|---|---|---|---|
+| 24 Dec | 1, 3 | Passed | Dev test-1, 1–24 Dec: "3 in 2" 1 (LD-13448) · No product picked 174 · Total 175; the note and ⓘ under the table. CSV: first column "Product picked", Total 175 once, label and valid-lead columns, the footer |
+| 24 Dec | 4 (reminder) | Passed | LD-13451 (stage N/A, no pick): Product Qualified first refused by feature 47's qualification rule (expected); after Qualification (50 kg/hr, 31–90 days) → Product Qualified + Warm → "Stage updated · no product picked" with Pick product |
+| 24 Dec | 2, 4 (pick) | Passed | LD-13451 picked Aata machine – 200kg/h + 3 in 2 → 3 in 2: 2 leads, Aata machine – 200kg/h: 1, No product picked 173, Total 175 (rows 176); database matches |
+| 24 Dec | 5 | Passed | LD-13448 (3 in 2 picked) → Product Qualified: only "Stage updated successfully" |
+| | | **Feature 80 browser-PASSED** | |

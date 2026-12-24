@@ -7,6 +7,7 @@
 // subChildPartDetails). Not machine-scoped, not Child-Part-scoped — created
 // once, referenced by code wherever a Child Part uses it (that reference
 // wiring is the next build pass, not this one).
+import { DESIGN_FILE_REQUIRED } from '../config/bomRules.js'; // 24 Dec 2026
 import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
 import { Item } from '../models/Inventory.js';
 import { renameSubChildPartLines } from '../services/bom/lineNames.js'; // rename fix, 21 Dec 2026
@@ -217,7 +218,7 @@ function validateDimensionVariant(sourceItem, sourceDimensionVariantId, keepId =
 export const createSubChildPart = async (req, res) => {
   try {
     const { name, code, image, specification, sourceItemId, sourceQty, sourceUnit, sourceDimensionVariantId, processDefinition } = req.body;
-    const err = validateBody(req.body, { requireImage: true });
+    const err = validateBody(req.body, { requireImage: DESIGN_FILE_REQUIRED }); // 24 Dec 2026: config/bomRules.js
     if (err) return res.status(400).json({ success: false, message: err });
 
     const codeTrim = code.trim();
@@ -302,8 +303,8 @@ export const updateSubChildPart = async (req, res) => {
       item.name = name.trim();
     }
     if (image !== undefined) {
-      if (!image) return res.status(400).json({ success: false, message: 'A Design File (image or PDF) is required.' });
-      item.image = image;
+      if (!image && DESIGN_FILE_REQUIRED) return res.status(400).json({ success: false, message: 'A Design File (image or PDF) is required.' });
+      item.image = image || ''; // 24 Dec 2026: may be cleared while the Design File is optional (config/bomRules.js)
     }
     if (specification !== undefined) item.specification = specification.trim();
 

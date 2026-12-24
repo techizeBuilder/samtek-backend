@@ -21,6 +21,7 @@
 // the OLD model embedded copies of a shared part across machines; a Child
 // Part Master's subChildParts[] line is a reference to the single canonical
 // Sub Child Part Master record, so there's nothing to keep in sync.
+import { DESIGN_FILE_REQUIRED } from '../config/bomRules.js'; // 24 Dec 2026
 import { sizePricePerKg, sizesOfValues, setSizePrice, inheritedPrice } from '../services/fabricationPrice.js'; // feature 70
 import { Item } from '../models/Inventory.js';
 import ChildPartBOM from '../models/ChildPartBOM.js';
@@ -308,7 +309,7 @@ export const getChildPartMaster = async (req, res) => {
 export const createChildPartMaster = async (req, res) => {
   try {
     const { name, code, image, specification } = req.body;
-    const err = validateChildPartBody(req.body, { requireImage: true });
+    const err = validateChildPartBody(req.body, { requireImage: DESIGN_FILE_REQUIRED }); // 24 Dec 2026: config/bomRules.js
     if (err) return res.status(400).json({ success: false, message: err });
 
     const codeTrim = code.trim();
@@ -364,8 +365,8 @@ export const updateChildPartMaster = async (req, res) => {
       item.name = name.trim();
     }
     if (image !== undefined) {
-      if (!image) return res.status(400).json({ success: false, message: 'A Design File (image or PDF) is required.' });
-      item.image = image;
+      if (!image && DESIGN_FILE_REQUIRED) return res.status(400).json({ success: false, message: 'A Design File (image or PDF) is required.' });
+      item.image = image || ''; // 24 Dec 2026: may be cleared while the Design File is optional (config/bomRules.js)
     }
     if (specification !== undefined) item.specification = specification.trim();
     await item.save();
