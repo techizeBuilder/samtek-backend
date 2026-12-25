@@ -111,6 +111,7 @@ const salesDamagesAdd = checkPermission('sales', 'damages', 'add');
 const salesDamagesEdit = checkPermission('sales', 'damages', 'edit');
 const salesDamagesDelete = checkPermission('sales', 'damages', 'delete');
 const salesOrdersView = checkPermission('sales', 'orders', 'view');
+const salesMarketingContentView = checkPermission('sales', 'marketingContent', 'view'); // F27 (24 Dec 2026): its own tick
 const salesOrdersAdd = checkPermission('sales', 'orders', 'add');
 const salesOrdersEdit = checkPermission('sales', 'orders', 'edit');
 const salesOrdersDelete = checkPermission('sales', 'orders', 'delete');
@@ -175,9 +176,9 @@ salesRouter.put('/price-list-format', salesOrdersView, savePriceListFormat);
 salesRouter.put('/price-list-format/mine', salesOrdersView, saveMyPriceListFormat);
 salesRouter.delete('/price-list-format/mine', salesOrdersView, clearMyPriceListFormat);
 // Feature 60 slice 3 (15 Dec 2026): the Marketing Content page's Material window (no lead), the permission of its product search.
-salesRouter.get('/material', salesOrdersView, salesMaterial);
-salesRouter.get('/material/products', salesOrdersView, materialProducts);
-salesRouter.post('/material/send', salesOrdersView, salesMaterialSend);
+salesRouter.get('/material', salesMarketingContentView, salesMaterial);
+salesRouter.get('/material/products', salesMarketingContentView, materialProducts);
+salesRouter.post('/material/send', salesMarketingContentView, salesMaterialSend);
 salesRouter.get('/plants', salesOrdersView, getSalesPlants);
 salesRouter.post('/create-item', salesOrdersAdd, itemUpload.fields([{ name: 'image', maxCount: 1 }, { name: 'brochure', maxCount: 1 }]), createSalespersonItem);
 // Security S5 (30 Nov 2026): a sale's invoice only within the caller's company.

@@ -26,8 +26,8 @@ const fileOnly = (req, res, next) => upload.single('file')(req, res, (err) => {
 });
 const fileOf = (req) => {
   if (!req.file?.buffer?.length) throw new ImportError(400, 'Choose the filled-in file to upload.');
-  // multer reads the name as latin1; a Hindi / accented name is UTF-8.
-  const fileName = Buffer.from(String(req.file.originalname || ''), 'latin1').toString('utf8').split(/[\\/]/).pop();
+  // F24 (24 Dec 2026): names now arrive as UTF-8 (config/uploadNames.js), so no hand conversion here.
+  const fileName = String(req.file.originalname || '').split(/[\\/]/).pop();
   return { buffer: req.file.buffer, fileName };
 };
 const handle = (fn) => async (req, res) => {

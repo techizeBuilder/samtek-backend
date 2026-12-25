@@ -13,7 +13,7 @@ export async function runStartupUpdates() {
     }
     // HR permissions that were impossible to give (2026-11-11): once per user.
     try {
-        const { backfillHrPermissions, grantHrFeatureOnce, grantModuleFeatureOnce, ORDER_TRACKING_GRANTS, SALES_FUNNEL_GRANTS, CAMPAIGNS_GRANTS, AGENCIES_GRANTS, EXPENSES_GRANTS, EVENT_FLYER_GRANTS, separatePurchaseOnce } = await import('./hrPermissionBackfill.js');
+        const { backfillHrPermissions, grantHrFeatureOnce, grantModuleFeatureOnce, ORDER_TRACKING_GRANTS, MARKETING_CONTENT_GRANTS, SALES_FUNNEL_GRANTS, CAMPAIGNS_GRANTS, AGENCIES_GRANTS, EXPENSES_GRANTS, EVENT_FLYER_GRANTS, separatePurchaseOnce } = await import('./hrPermissionBackfill.js');
         await backfillHrPermissions();
         await grantHrFeatureOnce('manpowerScore', 'hrManpowerScoreGrantedAt'); // feature 10, 2026-11-13
         await grantHrFeatureOnce('kra', 'hrKraGrantedAt'); // feature 25, 2026-11-23
@@ -34,6 +34,7 @@ export async function runStartupUpdates() {
         await copyApiSettingsToCompaniesOnce(); // feature 37: the shared integrations copied into the companies they fed, once
         await grantModuleFeatureOnce('orderTracking', 'orderTrackingGrantedAt', ORDER_TRACKING_GRANTS); // feature 12, 2026-11-14
         await grantModuleFeatureOnce('salesFunnel', 'salesFunnelGrantedAt', SALES_FUNNEL_GRANTS); // feature 47 slice 2, 2026-12-09
+        await grantModuleFeatureOnce('marketingContent', 'marketingContentGrantedAt', MARKETING_CONTENT_GRANTS); // F27, 2026-12-24
         await grantModuleFeatureOnce('campaigns', 'campaignsGrantedAt', CAMPAIGNS_GRANTS); // feature 47 slice 3, 2026-12-09
         await grantModuleFeatureOnce('agencies', 'agenciesGrantedAt', AGENCIES_GRANTS); // feature 62, 2026-12-15
         await grantModuleFeatureOnce('expenses', 'expensesGrantedAt', EXPENSES_GRANTS); // feature 62 slice 2, 2026-12-15 (security row 16)

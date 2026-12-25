@@ -52,7 +52,21 @@ export function partsFor(user) {
 }
 
 const campaignsOf = (C) => Campaign.find({ companyId: C }).select('name platform startDate endDate paused monthlyBudget owner createdBy alerts budgetRequest.status').lean();
-const liveBudget = (camps, now) => camps.filter((c) => statusOf(c, now) === 'Live').reduce((a, c) => a + (c.monthlyBudget || 0), 0);
+// F25 (24 Dec 2026): the budget of a period = each campaign's monthly budget for the months it ran inside the period
+// (a campaign started in December adds nothing to November), set against the spend of those same campaigns (a campaign
+// with no budget has nothing to be over). → { budget, budgetedSpend } (byCampaign: Map(id → spend in the period)).
+export function periodBudget(camps, byCampaign, start, end) {
+  let budget = 0, budgetedSpend = 0;
+  for (const c of camps) {
+    if (!(c.monthlyBudget > 0) || c.paused) continue; // feature 59: a paused campaign's budget is not counted (nor its spend here)
+    const s = c.startDate && new Date(c.startDate) > start ? new Date(c.startDate) : start;
+    const e = c.endDate && new Date(c.endDate) < end ? new Date(c.endDate) : end;
+    if (s > e) continue; // did not run in the period
+    budget += c.monthlyBudget * monthsTouched(s, e);
+    budgetedSpend += byCampaign.get(String(c._id)) || 0;
+  }
+  return { budget, budgetedSpend: Math.round(budgetedSpend * 100) / 100 };
+}
 
 /** The lines that need somebody, only those that apply: [{ kind, tone, text, link? }]. */
 async function attentionFor(user, parts, { C, camps, spend, now }) {
@@ -188,7 +202,7 @@ export async function marketingDashboard(user, now = new Date()) {
   ]);
   if (meta?.problems?.length) attention.unshift(...meta.problems);
   if (google?.problems?.length) attention.unshift(...google.problems);
-  const budget = liveBudget(camps, now);
+  const { budget, budgetedSpend } = periodBudget(camps, spent.byCampaign, R.start, R.end); // F25
   return {
     period: { start: R.start, end: R.end },
     can: { funnel: parts.funnel, campaigns: parts.campaigns, tasks: parts.team, library: parts.library, approval: parts.library, happy: parts.library, agencies: parts.agencies },
@@ -199,7 +213,7 @@ export async function marketingDashboard(user, now = new Date()) {
       sources: cur.breakdowns.source.slice(0, 8).map((r) => ({ name: r.label, leads: r.leads, qualified: r.qualified, quality: r.leadQuality })),
     } : {}),
     ...(parts.spend ? {
-      spend: { ...pair(cur.kpis.spend, prev.kpis.spend), other: cur.generalSpend, budget, used: pctOf(cur.kpis.spend, budget) },
+      spend: { ...pair(cur.kpis.spend, prev.kpis.spend), other: cur.generalSpend, budget, budgetedSpend, used: pctOf(budgetedSpend, budget) },
       cpl: pair(cur.kpis.cpl, prev.kpis.cpl), qualifiedCpl: pair(cur.kpis.qualifiedCpl, prev.kpis.qualifiedCpl),
     } : {}),
     ...(machines ? { machines: machines.map((m) => ({ name: String(m.name || '').trim() || 'Not given', count: m.n })) } : {}),
@@ -213,11 +227,11 @@ export async function marketingDashboard(user, now = new Date()) {
 /** The Company Admin's Marketing card, for the dashboard's period (GET /api/company-dashboard/marketing). */
 export async function marketingCard(companyId, period = 'month', now = new Date()) {
   const R = periodRanges(period, now);
-  const [r, camps] = await Promise.all([funnelReport(companyId, { range: { start: R.start, end: R.end } }), campaignsOf(oid(companyId))]);
-  const budget = liveBudget(camps, now) * monthsTouched(R.start, R.end);
+  const [r, camps, spent] = await Promise.all([funnelReport(companyId, { range: { start: R.start, end: R.end } }), campaignsOf(oid(companyId)), spendByCampaign(oid(companyId), R.start, R.end)]);
+  const { budget, budgetedSpend } = periodBudget(camps, spent.byCampaign, R.start, R.end); // F25
   return {
     period: { key: R.key, start: R.start, end: R.end },
-    spend: r.kpis.spend, budget, used: pctOf(r.kpis.spend, budget),
+    spend: r.kpis.spend, budget, budgetedSpend, used: pctOf(budgetedSpend, budget),
     leads: r.funnel.leads, qualified: r.funnel.qualified, orders: r.funnel.won,
     billed: r.funnel.billed, collected: r.funnel.collected, roas: r.kpis.roas,
   };

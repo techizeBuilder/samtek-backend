@@ -101,6 +101,13 @@ export async function grantModuleFeatureOnce(key, stampField, grants, { companyI
   return { updated: pending.length };
 }
 
+// F27 (24 Dec 2026): Sales → Marketing Content got its own tick (before, its menu asked for the Marketing module, which
+// Sales never has, while the server let in "My Orders" holders). Given once to every Sales role, so nobody loses it;
+// the Company Admin can then turn it off per person.
+export const MARKETING_CONTENT_GRANTS = [
+  { roles: ['Sales Head', 'Sales Employee', 'Sales'], module: 'sales', actions: { view: true } },
+];
+
 // Feature 47 slice 2 (9 Dec 2026): the Sales Funnel page, View, to the two heads (decision H). Others by a tick.
 export const SALES_FUNNEL_GRANTS = [
   { roles: ['Sales Head'], module: 'sales', actions: { view: true } },

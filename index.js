@@ -1,3 +1,4 @@
+import './config/uploadNames.js'; // F24: uploaded file names as UTF-8 (before any route file)
 import { createServer } from "http";
 // Import environment configuration
 import { config } from "./config/environment.js";
