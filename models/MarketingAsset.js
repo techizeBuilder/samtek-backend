@@ -10,6 +10,7 @@ export const ASSET_KINDS = ['Photo', 'Video', 'Brochure', 'Spec sheet', 'Ad desi
 
 const MarketingAssetSchema = new mongoose.Schema({
   fileName:      { type: String, required: true, trim: true }, // the title
+  titleFromFile: { type: Boolean, default: undefined }, // F29 (25 Dec 2026): the title was copied from the file's name (none typed)
   originalName:  { type: String, default: '' },
   fileType:      { type: String, enum: ['PDF','DOC','DOCX','JPG','JPEG','PNG','WEBP','MP4','MOV','LINK'], required: true },
   fileUrl:       { type: String, default: '' },

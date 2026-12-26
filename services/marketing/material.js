@@ -45,17 +45,26 @@ const nameOf = (user) => user.fullName || user.username || 'someone';
 const STOP = new Set(['machine', 'machines', 'plant', 'with', 'and', 'for', 'the', 'per', 'type', 'new', 'best', 'price', 'automatic', 'fully', 'semi', 'commercial', 'india', 'samtek', 'inch', 'model', 'heavy', 'duty', 'kg', 'hr', 'hp']);
 const wordsOf = (s) => [...new Set(String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !STOP.has(w)))].slice(0, 12);
 
-/** Up to 5 products whose names share the most words with the lead's product text. */
-export async function suggestProducts(user, textOfLead) {
+/**
+ * Up to 5 products for a lead. F30 (25 Dec 2026): first the products picked on the lead (feature 68, by id, in their
+ * order), exactly; then the rest from the words of its product text (typed titles, old leads), as before.
+ */
+export async function suggestProducts(user, textOfLead, picks = []) {
+  const shape = (i) => ({ id: String(i._id), name: i.name, code: i.code || '' });
+  const pickIds = [...new Set((picks || []).filter((p) => p?.kind === 'Product' && p.id).map((p) => String(p.id)))].slice(0, 5);
+  const picked = pickIds.length ? await Item.find({ _id: { $in: pickIds }, store: storeOf(user), type: 'Product' }).select('name code').lean() : [];
+  const byId = new Map(picked.map((i) => [String(i._id), i]));
+  const first = pickIds.map((id) => byId.get(id)).filter(Boolean).map(shape);
   const words = wordsOf(textOfLead);
-  if (!words.length) return [];
+  if (!words.length || first.length >= 5) return first;
   const items = await Item.find({ store: storeOf(user), type: 'Product', $or: words.map((w) => ({ name: new RegExp(esc(w), 'i') })) })
     .select('name code').limit(200).lean();
-  return items
+  const taken = new Set(first.map((x) => x.id));
+  return [...first, ...items
+    .filter((i) => !taken.has(String(i._id)))
     .map((i) => { const n = String(i.name || '').toLowerCase(); return { i, score: words.filter((w) => n.includes(w)).length }; })
     .sort((a, b) => b.score - a.score || String(a.i.name).length - String(b.i.name).length)
-    .slice(0, 5)
-    .map(({ i }) => ({ id: String(i._id), name: i.name, code: i.code || '' }));
+    .map(({ i }) => shape(i))].slice(0, 5);
 }
 
 /** Products by name or code (the window's search). */
@@ -114,7 +123,7 @@ const buyerOf = (lead) => (lead ? {
 
 /** The window's content. lead: the lead (or null on Marketing Content); productId: the product picked. */
 export async function materialFor(user, { lead = null, productId = '' } = {}) {
-  const suggestions = lead ? await suggestProducts(user, lead.productRequired) : [];
+  const suggestions = lead ? await suggestProducts(user, lead.productRequired, lead.productPicks) : []; // F30: the picks first
   const pid = productId || suggestions[0]?.id || '';
   const item = pid ? await ownItem(user, pid) : null;
   const C = companyOf(user);
@@ -238,7 +247,7 @@ export async function askMarketing(user, lead, body = {}) {
 
 /** The lead the lead-card addresses work on (own company; ownLeadParam already checked who may open it). */
 export async function leadFor(user, id) {
-  const lead = isId(id) ? await Lead.findOne({ _id: id, companyId: companyOf(user) }).select('companyId leadCode contactPerson companyName mobile email productRequired assignedTo observer').lean() : null;
+  const lead = isId(id) ? await Lead.findOne({ _id: id, companyId: companyOf(user) }).select('companyId leadCode contactPerson companyName mobile email productRequired productPicks assignedTo observer').lean() : null; // F30: + productPicks
   if (!lead) bad('Lead not found.', 404);
   return lead;
 }

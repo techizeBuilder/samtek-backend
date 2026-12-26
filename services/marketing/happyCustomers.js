@@ -39,18 +39,38 @@ export function rangeOf({ from, to } = {}, now = new Date()) {
 
 const instQuery = (C, R) => ({ company: C, 'feedback.rating': { $gte: MIN_STARS }, 'feedback.collectedAt': { $gte: R.start, $lte: R.end } });
 const compQuery = (C, R) => ({ companyId: C, 'closure.isSatisfied': true, 'closure.closedAt': { $gte: R.start, $lte: R.end } });
-const INST_FIELDS = 'customerName customerContact customerEmail machineName machineCode orderId feedback.rating feedback.comments feedback.collectedAt';
 const COMP_FIELDS = 'customer.name customer.mobileNumber customer.email machine.machineType machine.model tokenId closure.feedbackComments closure.closedAt';
 
-const instRow = (d) => {
-  const c = text(d.feedback?.comments, 2000);
-  return { source: 'installation', id: String(d._id), customer: d.customerName || '', phone: d.customerContact || '', email: d.customerEmail || '',
-    machine: d.machineName || d.machineCode || '', stars: d.feedback?.rating ?? null, comment: c, ownWords: !!c, at: d.feedback?.collectedAt || null, ref: d.orderId || '' };
+// F32 (25 Dec 2026): one row per customer and order, not per installed machine (an order of 2 Aata machines and a
+// generator was 3 rows). Grouped in the database over the period: the newest machine's id is the row's id (what Marketing
+// marks), the machines in one line, the lowest rating, the customer's words joined.
+const machinesText = (names) => {
+  const n = new Map(); for (const x of names) { const k = String(x || '').trim() || 'Machine'; n.set(k, (n.get(k) || 0) + 1); }
+  return [...n].map(([k, c]) => (c > 1 ? `${k} ×${c}` : k)).join(', ');
 };
+const instRow = (g) => {
+  const c = [...new Set((g.comments || []).map((x) => text(x, 2000)).filter(Boolean))].join(' · ').slice(0, 2000);
+  return { source: 'installation', id: String(g.rep), units: (g.ids || []).map(String), customer: g.customer || '', phone: g.phone || '', email: g.email || '',
+    machine: machinesText(g.machines || []), stars: g.stars ?? null, comment: c, ownWords: !!c, at: g.at || null, ref: g.ref || '' };
+};
+/** The installation groups of a period: [{ rep, ids, customer, phone, email, machines, stars, comments, at, ref }], newest first. */
+const instGroups = (iq, idMatch, { limit } = {}) => DispatchOrder.aggregate([
+  { $match: iq },
+  { $sort: { 'feedback.collectedAt': -1, _id: -1 } },
+  { $group: {
+    _id: { o: { $ifNull: ['$orderId', '$_id'] }, c: '$customerName' },
+    rep: { $first: '$_id' }, ids: { $push: '$_id' }, customer: { $first: '$customerName' }, phone: { $first: '$customerContact' }, email: { $first: '$customerEmail' },
+    machines: { $push: { $ifNull: ['$machineName', '$machineCode'] } }, stars: { $min: '$feedback.rating' }, comments: { $push: '$feedback.comments' },
+    at: { $max: '$feedback.collectedAt' }, ref: { $first: '$orderId' },
+  } },
+  ...(idMatch ? [{ $match: { ids: idMatch } }] : []),
+  { $sort: { at: -1, rep: -1 } },
+  { $facet: { rows: limit ? [{ $limit: limit }] : [], n: [{ $count: 'n' }] } },
+]);
 const compRow = (t) => {
   const c = text(t.closure?.feedbackComments, 2000), own = !!c && c !== AUTO_TEXT;
   return { source: 'complaint', id: String(t._id), customer: t.customer?.name || '', phone: t.customer?.mobileNumber || '', email: t.customer?.email || '',
-    machine: [t.machine?.machineType, t.machine?.model].filter(Boolean).join(' · '), stars: null, comment: own ? c : '', ownWords: own, at: t.closure?.closedAt || null, ref: t.tokenId || '' };
+    machine: [...new Set([t.machine?.machineType, t.machine?.model].map((x) => String(x || '').trim()).filter(Boolean))].join(' · '), /* 25 Dec 2026: once when type = model */ stars: null, comment: own ? c : '', ownWords: own, at: t.closure?.closedAt || null, ref: t.tokenId || '' };
 };
 
 /** The ids Marketing has a record for: { installation: [], complaint: [] } (of one status, or any). */
@@ -62,27 +82,30 @@ async function recordedIds(C, status = null) {
 /** GET /library/happy?from&to&status&page → { rows, total, page, pages, range } */
 export async function listHappy(user, { from, to, status, page } = {}, now = new Date()) {
   const C = companyOf(user), R = rangeOf({ from, to }, now);
-  const iq = instQuery(C, R), cq = compQuery(C, R);
+  const cq = compQuery(C, R);
+  let instIds = null; // F32: an order counts as marked when any of its machines is
   if (status) {
     if (!STATUSES.includes(status)) bad('Unknown status.');
-    if (status === 'To ask') { const ids = await recordedIds(C); iq._id = { $nin: ids.installation }; cq._id = { $nin: ids.complaint }; }
-    else { const ids = await recordedIds(C, status); iq._id = { $in: ids.installation }; cq._id = { $in: ids.complaint }; }
+    if (status === 'To ask') { const ids = await recordedIds(C); instIds = { $nin: ids.installation }; cq._id = { $nin: ids.complaint }; }
+    else { const ids = await recordedIds(C, status); instIds = { $in: ids.installation }; cq._id = { $in: ids.complaint }; }
   }
   const pg = Math.min(MAX_PAGE, Math.max(1, parseInt(page, 10) || 1)), need = pg * PAGE;
-  const [inst, comp, ni, nc] = await Promise.all([
-    DispatchOrder.find(iq).select(INST_FIELDS).sort({ 'feedback.collectedAt': -1, _id: -1 }).limit(need).lean(),
+  const [[ig], comp, nc] = await Promise.all([
+    instGroups(instQuery(C, R), instIds, { limit: need }),
     ServiceTicket.find(cq).select(COMP_FIELDS).sort({ 'closure.closedAt': -1, _id: -1 }).limit(need).lean(),
-    DispatchOrder.countDocuments(iq), ServiceTicket.countDocuments(cq),
+    ServiceTicket.countDocuments(cq),
   ]);
-  const rows = [...inst.map(instRow), ...comp.map(compRow)].sort((a, b) => new Date(b.at) - new Date(a.at)).slice((pg - 1) * PAGE, pg * PAGE);
-  // What Marketing did, for this page's rows only.
-  const recs = rows.length ? await MarketingHappyCustomer.find({ company: C, $or: SOURCES.map((s) => ({ source: s, sourceId: { $in: rows.filter((r) => r.source === s).map((r) => oid(r.id)) } })) })
+  const ni = ig?.n?.[0]?.n || 0;
+  const rows = [...(ig?.rows || []).map(instRow), ...comp.map(compRow)].sort((a, b) => new Date(b.at) - new Date(a.at)).slice((pg - 1) * PAGE, pg * PAGE);
+  // What Marketing did, for this page's rows only (an order: any of its machines, its own row's id first).
+  const idsOf = (r) => (r.units?.length ? r.units : [r.id]);
+  const recs = rows.length ? await MarketingHappyCustomer.find({ company: C, $or: SOURCES.map((s) => ({ source: s, sourceId: { $in: rows.filter((r) => r.source === s).flatMap(idsOf).map(oid) } })) })
     .populate('asset', 'fileName status kind').lean() : [];
   const rec = new Map(recs.map((r) => [`${r.source}:${r.sourceId}`, r]));
   const total = ni + nc;
   return {
-    rows: rows.map((r) => {
-      const m = rec.get(`${r.source}:${r.id}`);
+    rows: rows.map(({ units, ...r }) => {
+      const m = [r.id, ...(units || [])].map((x) => rec.get(`${r.source}:${x}`)).find(Boolean);
       return { ...r, status: m?.status || 'To ask', note: m?.note || '', byName: m?.byName || '', statusAt: m?.at || null,
         testimonial: m?.asset ? { id: String(m.asset._id), title: m.asset.fileName, status: m.asset.status || 'Approved' } : null };
     }),
@@ -134,11 +157,12 @@ export async function linkTestimonial(user, source, id, { asset, consent, note }
 /** The Marketing Dashboard: happy customers since `since` that Marketing hasn't acted on. */
 export async function notAskedCount(C, since, now = new Date()) {
   const R = { start: since, end: now };
-  const [inst, comp] = await Promise.all([
-    DispatchOrder.find(instQuery(C, R)).select('_id').limit(500).lean(),
+  const [[ig], comp] = await Promise.all([
+    instGroups(instQuery(C, R), null, { limit: 500 }), // F32: per customer and order
     ServiceTicket.find(compQuery(C, R)).select('_id').limit(500).lean(),
   ]);
-  const ids = [...inst, ...comp].map((d) => d._id);
-  if (!ids.length) return 0;
-  return ids.length - await MarketingHappyCustomer.countDocuments({ company: C, sourceId: { $in: ids } });
+  const groups = [...(ig?.rows || []).map((g) => g.ids), ...comp.map((d) => [d._id])];
+  if (!groups.length) return 0;
+  const done = new Set((await MarketingHappyCustomer.find({ company: C, sourceId: { $in: groups.flat() } }).select('sourceId').lean()).map((r) => String(r.sourceId)));
+  return groups.filter((ids) => !ids.some((id) => done.has(String(id)))).length;
 }

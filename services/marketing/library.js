@@ -86,6 +86,10 @@ export async function view(user, rows) {
   const agNames = new Map((agIds.length ? await MarketingAgency.find({ _id: { $in: agIds } }).select('name').lean() : []).map((x) => [String(x._id), x.name]));
   const decides = new Set();
   for (const r of rows) if (r.status === 'Waiting' && await approvesNow(user, r)) decides.add(String(r._id));
+  // F28 (25 Dec 2026): what "send" really does. The Marketing Head sending somebody else's file approves it (their send is
+  // their approval): a photo goes public at once, a Company Admin type goes on to the Company Admin. The page words it so.
+  const toAdmin = user.role === 'Marketing Head' && rows.some((r) => ['Draft', 'Sent back'].includes(r.status)) ? new Set(await adminKinds(companyOf(user))) : new Set();
+  const sendAsOf = (r) => (user.role !== 'Marketing Head' || String(r.uploadedBy?._id || r.uploadedBy) === String(user._id) ? 'send' : toAdmin.has(r.kind) ? 'approveToAdmin' : 'approve');
   return rows.map((r) => {
     const url = addressOf(r), as = markOf(r.kind), mine = (r.products || []).map((p) => byId.get(String(p))).filter(Boolean);
     return {
@@ -94,7 +98,7 @@ export async function view(user, rows) {
       url: isApproved(r) || r.link ? url : null, status: r.status || 'Approved', waitingFor: r.status === 'Waiting' ? r.waitingFor : null,
       sentBack: r.status === 'Sent back' && r.sentBack ? { name: r.sentBack.name, at: r.sentBack.at, comment: r.sentBack.comment } : null,
       approvals: (r.approvals || []).map((x) => ({ name: x.name, role: x.role, at: x.at })), posts: (r.published || []).map((x) => ({ id: String(x._id), platform: x.platform, url: x.url, at: x.at, byName: x.byName })),
-      canApprove: decides.has(String(r._id)), canSend: ['Draft', 'Sent back'].includes(r.status) && (String(r.uploadedBy?._id || r.uploadedBy) === String(user._id) || user.role === 'Marketing Head'), general: !!r.general, tags: r.tags || [], note: r.description || '',
+      canApprove: decides.has(String(r._id)), canSend: ['Draft', 'Sent back'].includes(r.status) && (String(r.uploadedBy?._id || r.uploadedBy) === String(user._id) || user.role === 'Marketing Head'), sendAs: sendAsOf(r), rev: new Date(r.updatedAt || r.createdAt || 0).getTime(), /* F29: changes when the file is swapped */ general: !!r.general, tags: r.tags || [], note: r.description || '',
       products: mine.map((i) => ({ id: String(i._id), name: i.name, code: i.code, marked: !!as && i[MARKS[as].field] === url })),
       markAs: as, uploadedBy: r.uploadedBy?.fullName || '', createdAt: r.createdAt,
       sentCount: r.shareCount || 0, lastSentAt: r.lastSharedAt || null, // slice 3: sent to buyers
@@ -158,7 +162,7 @@ export async function addFiles(user, body = {}, files = []) {
     if (!files.length) bad('Choose a file.');
     const wrong = files.find((f) => !ACCEPTS[kind].includes(getFileType(f.mimetype)));
     if (wrong) bad(`${kind} takes ${ACCEPTS[kind].filter((x) => x !== 'LINK').join(', ')}; "${text(wrong.originalname, 60)}" is something else.`);
-    docs = files.map((f, i) => ({ ...common, fileName: title ? (files.length > 1 ? `${title} ${i + 1}` : title) : text(path.parse(f.originalname).name, 120) || kind, originalName: text(f.originalname, 200), fileType: getFileType(f.mimetype), fileUrl: `${DRAFT_DIR}${f.filename}` })); // no leading slash, as the Sales Requests pages read it
+    docs = files.map((f, i) => ({ ...common, fileName: title ? (files.length > 1 ? `${title} ${i + 1}` : title) : text(path.parse(f.originalname).name, 120) || kind, titleFromFile: !title, originalName: text(f.originalname, 200), fileType: getFileType(f.mimetype), fileUrl: `${DRAFT_DIR}${f.filename}` })); // no leading slash, as the Sales Requests pages read it
   }
   // Slice 2: where it stands. An approved one (the Marketing Head's own) goes public at once.
   const state = await nextState(user, kind, { send: !(body.send === 'false' || body.send === false) });
@@ -203,7 +207,7 @@ async function usesOf(user, a) {
 export async function editFile(user, id, body = {}) {
   const a = await own(user, id), uses = await usesOf(user, a);
   let again = false; // needs the Company Admin again
-  if (body.title !== undefined) { const t = text(body.title, 120); if (!t) bad('Give it a title.'); a.fileName = t; }
+  if (body.title !== undefined) { const t = text(body.title, 120); if (!t) bad('Give it a title.'); if (t !== a.fileName) a.titleFromFile = false; a.fileName = t; } // F29: a changed title is a typed one
   if (body.kind !== undefined && body.kind !== a.kind) {
     if (!ASSET_KINDS.includes(String(body.kind)) || !ACCEPTS[body.kind].includes(a.fileType)) bad('This file can\'t be of that type.');
     if (uses.length) bad(`It is the ${MARK_NAME[markOf(a.kind)]} of ${uses[0].name}: mark another file there first.`);
@@ -234,6 +238,9 @@ export async function replaceFile(user, id, body = {}, files = []) {
   if (!['Draft', 'Sent back'].includes(a.status)) bad('Only a draft, or a file that was sent back, can be swapped.');
   if (String(a.uploadedBy) !== String(user._id) && user.role !== 'Marketing Head') throw new LibraryError(403, 'Only the person who added it, or the Marketing Head, swaps the file.');
   const old = a.fileUrl;
+  // F29: a title copied from the old file's name follows the new file (one typed stays). Files from before the mark: the
+  // title still equals the old file's name.
+  const fromFile = a.titleFromFile === true || (a.titleFromFile == null && !!a.originalName && a.fileName === text(path.parse(a.originalName).name, 120));
   if (text(body.link, 500)) {
     if (files.length || !ACCEPTS[a.kind].includes('LINK')) bad('Give one file.');
     Object.assign(a, { link: readLink(body.link), fileUrl: '', fileType: 'LINK', originalName: '' });
@@ -242,6 +249,7 @@ export async function replaceFile(user, id, body = {}, files = []) {
     const type = getFileType(files[0].mimetype);
     if (!ACCEPTS[a.kind].includes(type)) bad(`${a.kind} takes ${ACCEPTS[a.kind].filter((x) => x !== 'LINK').join(', ')}.`);
     Object.assign(a, { link: '', fileUrl: `${DRAFT_DIR}${files[0].filename}`, fileType: type, originalName: text(files[0].originalname, 200) });
+    if (fromFile) { const t = text(path.parse(files[0].originalname).name, 120); if (t) Object.assign(a, { fileName: t, titleFromFile: true }); }
   }
   await a.save(); log(user, 'Edit', `${a.fileName}: file swapped`, a._id);
   if (old && old !== a.fileUrl && old.startsWith(DRAFT_DIR)) fs.promises.unlink(onDisk(old)).catch(() => { /* already gone */ });
