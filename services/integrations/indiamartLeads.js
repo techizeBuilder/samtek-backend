@@ -77,6 +77,8 @@ const SPELLINGS = {
   'whatsapp enquiry': 'WhatsApp enquiry',
 };
 const spelled = (v) => { const t = String(v || '').trim(); return SPELLINGS[t.toLowerCase()] || (ENQUIRY_TYPES[t.toUpperCase()] || ''); };
+/** A code or a known spelling → this ERP's type; anything else is kept as sent (the AI Bot's enquiryType, guide 1.2). */
+export const enquiryTypeText = (v) => spelled(v) || String(v || '').trim();
 /** An older lead's type from its history notes ('' when not found). Pure. */
 export function enquiryTypeFromNotes(history = []) {
   for (const h of history || []) {

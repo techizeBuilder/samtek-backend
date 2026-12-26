@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ads and search set-up</title>
+<meta name="claude:search" content="A set-up guide for connecting a company's Meta ads, Google Ads and Google Search Console to its ERP with read-only access. It gives the exact buttons to press in numbered steps, how to check who owns each account, and what to do when the connection test fails. Three routes lead to one block on a pale blue page. Also called an API access guide or an onboarding checklist.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Space+Grotesk:wght@500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--soft:light-dark(#c6e4ee,#0d3343);--line:light-dark(#a9d0de,#1d4a5c);--mute:light-dark(#33535f,#a5c8d5);--pink:#ff2e7e;--deep:#06222e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Inter,"Segoe UI",Arial,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Space Grotesk","Segoe UI",Arial,sans-serif;font-weight:500;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05}
+h2{font-size:clamp(25px,3.2vw,34px);line-height:1.12}
+h3{font-size:17.5px;line-height:1.35;margin:0 0 4px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:inherit;overflow-wrap:anywhere;text-decoration-color:var(--pink);text-decoration-thickness:2px;text-underline-offset:3px}
+a:focus-visible{outline:3px solid var(--pink);outline-offset:3px;border-radius:4px}
+.band{padding:clamp(30px,4.5vw,60px) max(5vw,16px)}
+.in{max-width:1120px;margin:0 auto}
+
+.top{display:grid;gap:30px;padding-block:clamp(26px,4vw,56px)}
+.say{padding-inline:max(5vw,16px)}
+.say p{margin-top:16px;font-size:18px}
+.facts{list-style:none;margin:20px 0 0;padding:0;display:grid;gap:10px}
+.facts li{padding-top:10px;border-top:2px solid var(--ink)}
+.map{display:grid;grid-template-columns:minmax(0,1fr) auto;padding-right:max(5vw,16px)}
+.map a{grid-column:1;display:block;padding:12px 0 14px max(5vw,16px);text-decoration:none}
+.map strong{display:block;font:500 21px/1.2 "Space Grotesk","Segoe UI",Arial,sans-serif}
+.map small{font-size:14.5px;color:var(--mute)}
+.map i{display:flex;justify-content:space-around;align-items:center;height:34px;margin:8px 0 0 calc(-1*max(5vw,16px));position:relative;font-style:normal}
+.map i::before{content:"";position:absolute;inset:11px 0;background:var(--ink)}
+.map .now i::before{background:var(--pink)}
+.map i b{position:relative;width:30px;height:30px;border-radius:50%;background:var(--bg);border:3px solid var(--ink);display:grid;place-items:center;font-size:14px;line-height:1}
+.map .now i b{border-color:var(--pink)}
+.map div{grid-column:2;grid-row:1/4;background:var(--deep);color:#dff1f7;border:2px solid var(--ink);border-radius:0 16px 16px 0;width:clamp(74px,13vw,124px);display:grid;place-items:center;text-align:center;font:500 clamp(20px,2.6vw,28px)/1.1 "Space Grotesk","Segoe UI",Arial,sans-serif}
+@media(min-width:940px){.top{grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);align-items:center;gap:46px}.map{order:-1;padding-right:0}.say{padding-left:0}}
+
+.dark{background:light-dark(#06222e,#0a2c3b);color:#dff1f7;--ink:#dff1f7;--mute:#a5c8d5;--line:#1d4a5c}
+.head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:14px}
+.tag{font-weight:600;font-size:14.5px;padding:4px 12px;border-radius:99px;border:2px solid var(--ink)}
+.tag.now{background:var(--pink);border-color:var(--pink);color:#06222e}
+ol.steps{list-style:none;counter-reset:s;margin:22px 0 0;padding:0;display:grid;gap:0 44px}
+@media(min-width:860px){ol.steps.two{grid-template-columns:repeat(2,minmax(0,1fr))}ol.steps.two>li:last-child:nth-child(odd){grid-column:1/-1}}
+ol.steps>li{counter-increment:s;position:relative;padding:18px 0 14px 54px;border-top:1px solid var(--line)}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:18px;width:36px;height:36px;border-radius:50%;border:3px solid var(--ink);display:grid;place-items:center;font-weight:700;font-size:16px;line-height:1}
+.now-steps ol.steps>li::before{border-color:var(--pink)}
+ol.steps p{margin-bottom:8px}
+ol.steps ul{margin:0 0 8px;padding-left:20px}ol.steps ul li{margin-bottom:4px}
+.note{color:var(--mute)}
+table{width:100%;border-collapse:collapse;margin:18px 0 20px;font-size:16px}
+th{text-align:left;font-size:14.5px;padding:8px 18px 8px 0;border-bottom:2px solid var(--ink)}
+td{padding:13px 18px 13px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{font-weight:700}
+.pair{display:grid;gap:34px 56px}
+@media(min-width:860px){.pair{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.pair ul{margin:14px 0 0;padding-left:20px}
+.pair li{margin-bottom:10px;padding-left:4px}
+.pair li::marker{color:var(--pink)}
+@media(max-width:640px){table{font-size:15.5px}.stack thead{display:none}.stack tr{display:block;padding-block:12px;border-bottom:1px solid var(--line)}.stack td{display:block;border:0;padding:2px 0}.stack td:first-child{font-size:17px}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="say">
+    <h1>Connect your ads and Google search to the ERP</h1>
+    <p>Three connections, all made inside your company's own accounts. The ERP then reads your campaigns, spend and leads from Meta and Google Ads every morning, so nobody has to type them in.</p>
+    <ul class="facts">
+      <li><b>Read only.</b> The ERP can't change an ad, spend money or see a password.</li>
+      <li><b>Who does it:</b> someone with full control of your company's accounts. An agency can sit with you and help, but everything is made in your account, not in theirs.</li>
+    </ul>
+  </div>
+  <nav class="map" aria-label="The three connections">
+    <a class="now" href="#meta"><strong>Meta ads</strong><small>Facebook and Instagram. Start today.</small><i aria-hidden="true"><b>1</b><b>2</b><b>3</b><b>4</b><b>5</b></i></a>
+    <a href="#google-ads"><strong>Google Ads</strong><small>When the ERP's address is ready.</small><i aria-hidden="true"><b>1</b><b>2</b></i></a>
+    <a href="#search-console"><strong>Google Search Console</strong><small>For SEO. The same address.</small><i aria-hidden="true"><b>1</b><b>2</b></i></a>
+    <div>Your<br>ERP</div>
+  </nav>
+</header>
+
+<section class="band" id="owner" style="background:var(--soft)">
+  <div class="in">
+    <h2>First check that the accounts are really yours</h2>
+    <p style="margin-top:12px">Others run your ads, so look at this once before you connect anything. An account that belongs to an agency goes away with the agency.</p>
+    <table class="stack">
+      <thead><tr><th>Account</th><th>What it should say</th><th>Where to look</th></tr></thead>
+      <tbody>
+        <tr><td>Meta</td><td>The ad account belongs to your company's business portfolio, and your own login has full control of that portfolio.</td><td><a href="https://business.facebook.com/settings">business.facebook.com</a> → <b>Business Settings → Accounts → Ad Accounts</b> → your ad account. Your own access: <b>Users → People</b>.</td></tr>
+        <tr><td>Google Ads</td><td>Your own email is in the list as <b>Admin</b>.</td><td><a href="https://ads.google.com">ads.google.com</a> → <b>Admin → Access and security → Users</b>.</td></tr>
+        <tr><td>Search Console</td><td>You are a <b>verified owner</b>.</td><td><a href="https://search.google.com/search-console">search.google.com/search-console</a> → your website → <b>Settings → Ownership verification</b>.</td></tr>
+      </tbody>
+    </table>
+    <p>If one of them says something else, stop there and tell us first.</p>
+    <p><b>When an agency leaves later,</b> remove its people and its links in these same places. Leave the ERP's own access as it is, so the history stays with you and the ERP goes on reading.</p>
+  </div>
+</section>
+
+<section class="band now-steps" id="meta">
+  <div class="in">
+    <div class="head"><h2>Meta ads (Facebook and Instagram)</h2><span class="tag now">Start today</span></div>
+    <p>You make a small app and a "system user" for the ERP, let it look at your ad account, and give the ERP its token (a long code that works like a key).</p>
+    <ol class="steps two">
+      <li><h3>Make the app</h3>
+        <p>Open <a href="https://developers.facebook.com/apps/creation/">developers.facebook.com/apps/creation</a> with the Facebook login that manages your business. The first time, Meta registers you as a developer: accept its terms and confirm your phone number and email.</p>
+        <p>Type a name (for example ERP reports) and your email → <b>Next</b> → choose <b>Measure ad performance data with Marketing API</b> → <b>Next</b> → choose your company's business portfolio → <b>Next</b> → <b>Next</b> → <b>Go to dashboard</b>. Don't publish it; it isn't needed.</p></li>
+      <li><h3>Add the system user</h3>
+        <p><a href="https://business.facebook.com/settings">business.facebook.com</a> → <b>Business Settings → Users → System Users → Add</b>. Name: ERP. Role: <b>Employee</b>.</p>
+        <p class="note">If Meta doesn't let you add one, use the one that is already there.</p></li>
+      <li><h3>Give it the app and the ad account</h3>
+        <p>In <b>System Users</b>, click ERP → <b>Assign assets</b>. Pick two things:</p>
+        <ul><li><b>Apps</b> → your new app → <b>Manage app</b>.</li><li><b>Ad accounts</b> → your ad account → only the option to view performance.</li></ul>
+        <p>Then press the <b>Assign assets</b> button.</p>
+        <p class="note">It can take a few minutes. Reload the page until ERP shows both. If the ad account isn't offered there: <b>Accounts → Ad Accounts</b> → your ad account → <b>Add people</b> → ERP.</p></li>
+      <li><h3>Make the token</h3>
+        <p>Still on ERP: <b>Generate token</b> → choose the app → expiry <b>Never</b> → tick only <b>ads_read</b> → <b>Generate token</b> → copy it.</p>
+        <p class="note">Meta shows it only once, so do the next step straight away. If Meta offers only 60 days, take that and tell us: it then has to be renewed.</p></li>
+      <li><h3>Paste it into the ERP</h3>
+        <p>Log in as Company Admin → <b>Company Settings → Integrations → Meta ads reporting</b>. Fill in the ad account id (in Ads Manager's account menu, or the number after <b>act=</b> in the address) and the token → <b>Save</b> → <b>Test connection</b>.</p>
+        <p>When it says Connected, turn on <b>Meta ads reporting switched on</b> → <b>Save</b>. The first reading brings the last 90 days: the next morning at 6:40, or at once with <b>Pull now</b>.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band dark" id="google-ads">
+  <div class="in">
+    <div class="head"><h2>Google Ads</h2><span class="tag">When the ERP's address is ready</span></div>
+    <p>The ERP has its own Google email address. You find it in the ERP under <b>Company Settings → Integrations → Google Ads reporting</b>, with a copy button. If that page says "Not set up for the ERP yet", our part isn't finished: we will tell you when it is.</p>
+    <ol class="steps two">
+      <li><h3>Add the address in Google Ads</h3>
+        <p><a href="https://ads.google.com">ads.google.com</a> → <b>Admin → Access and security → Users</b> → the <b>+</b> button → paste the address → <b>Read only</b> → <b>Add account</b>.</p>
+        <p class="note">Google may ask a second Admin of your account to approve it.</p></li>
+      <li><h3>Fill in your account number in the ERP</h3>
+        <p><b>Google Ads reporting</b> → the 10-digit number at the top right of Google Ads → <b>Save</b> → <b>Test connection</b>. When it says Connected, turn on <b>Google Ads reporting switched on</b> → <b>Save</b>.</p>
+        <p class="note">Leave "Manager account number" empty unless we ask for it.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="search-console">
+  <div class="in">
+    <div class="head"><h2>Google Search Console</h2><span class="tag">The same address</span></div>
+    <p>This shows what people type in Google before they reach your website, and how high you come. The ERP's page for it is still being built. You can give the access as soon as the address is ready; Google keeps the last 16 months, so nothing is lost meanwhile.</p>
+    <ol class="steps two">
+      <li><h3>Add the address in Search Console</h3>
+        <p><a href="https://search.google.com/search-console">search.google.com/search-console</a> → pick your website at the top left → <b>Settings → Users and permissions → Add user</b> → paste the address → permission <b>Restricted</b> → <b>Add</b>.</p>
+        <p class="note">Only an owner sees "Users and permissions".</p></li>
+      <li><h3>Send us the website's name as shown there</h3>
+        <p>Exactly as it stands at the top left, for example example.com or https://www.example.com/. The two are not the same for Google.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="problems" style="background:var(--soft)">
+  <div class="in">
+    <h2>If the test doesn't say Connected</h2>
+    <table class="stack">
+      <thead><tr><th>The ERP says</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td>Meta refused the token</td><td>Make a new token (Meta, step 4) and save it.</td></tr>
+        <tr><td>The System User has no access to this ad account</td><td>Do Meta step 3 again, then make a new token with ads_read ticked.</td></tr>
+        <tr><td>No ad account with this id</td><td>Check the number in Ads Manager.</td></tr>
+        <tr><td>Our email is not added to this Google Ads account yet</td><td>Do Google Ads step 1. If it is done, a second Admin may still have to approve it.</td></tr>
+        <tr><td>No Google Ads account with this number</td><td>Check the 10 digits at the top right of Google Ads.</td></tr>
+        <tr><td>This is a manager account</td><td>Give the number of the account that runs the ads, and put this one under "Manager account number".</td></tr>
+        <tr><td>Anything else</td><td>Send us a photo of the message. The token stays hidden on that page.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="band dark" id="care">
+  <div class="in pair">
+    <div>
+      <h2>Please don't</h2>
+      <ul>
+        <li>Send the token or a password by WhatsApp or email. The token goes only into the ERP, and no password is needed anywhere.</li>
+        <li>Switch on <b>Facebook Ads</b>, <b>Google Ads</b> or <b>IndiaMART</b> on the same Integrations page. Those bring leads, and your leads already come through your AI tool: the same lead could arrive twice. For the figures you need only the two pages that end in "reporting".</li>
+      </ul>
+    </div>
+    <div>
+      <h2>When it's done, tell us</h2>
+      <ul>
+        <li>Whether the Meta token was made with Never or with 60 days.</li>
+        <li>Your website's name in Search Console, as shown there.</li>
+        <li>Whether you advertise from more than one ad account on Meta or Google, and which agency runs which. The ERP reads one of each today, and we will add the others.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>

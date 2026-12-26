@@ -7,7 +7,7 @@ import ApiSettings from '../models/ApiSettings.js';
 import { integrationsOf, companiesWithKey, companiesWith } from '../services/integrations/companyIntegrations.js';
 import { fetchIndiamartLeads, indiamartQueryIdOf, indiamartLeadFields } from '../services/integrations/indiamartLeads.js';
 import { recordRun } from '../services/integrations/integrationHealth.js'; // feature 50
-import { aiBotLead, productMatcher, MAX_LEADS as AI_BOT_MAX } from '../services/integrations/aiBotLeads.js'; // feature 77
+import { aiBotLead, addMissingAd, productMatcher, MAX_LEADS as AI_BOT_MAX } from '../services/integrations/aiBotLeads.js'; // feature 77
 import { relatedOf, buyerCheck } from '../services/leads/relatedLeads.js'; // feature 51
 import { isNoNumber, NO_NUMBER_MESSAGE, cleanMobile } from '../services/leads/buyerKey.js'; // F2
 import { applySourceLock } from '../services/leads/sourceLock.js'; // feature 52
@@ -15,6 +15,7 @@ import { detailsLine } from '../services/leads/fieldAudit.js'; // feature 53
 import { moneyOf, seesLeadMoney } from '../services/leads/leadMoney.js'; // feature 57
 import { pickCampaign } from '../services/campaigns/match.js'; // feature 52
 import { websiteLeadFields, googleAdsLeadFields, fetchFacebookLead, facebookLeadFields } from '../services/integrations/leadBuilders.js'; // feature 50 (b)
+import { facebookBody } from '../services/integrations/facebookBody.js'; // 26 Dec 2026: Facebook's long numbers, exact
 import { keepFailed, websitePayload, listFailed, retryNow, dismiss as dismissFailed, FailedLeadError } from '../services/integrations/failedLeads.js'; // feature 50 (b)
 import CallLog from '../models/CallLog.js';
 import GlobalAdminSettings from '../models/GlobalAdminSettings.js';
@@ -500,7 +501,8 @@ export const getLeads = async (req, res) => {
           { email: { $regex: s, $options: 'i' } },
           { leadCode: { $regex: s, $options: 'i' } },
           ...(/^\d+$/.test(String(search).trim()) ? [{ legacyLeadId: Number(String(search).trim()) }] : []), // the old system's lead number (feature 45)
-          { productRequired: { $regex: s, $options: 'i' } }
+          { productRequired: { $regex: s, $options: 'i' } },
+          ...['campaignName', 'adSetName', 'adName', 'formName'].map((k) => ({ [`adRef.${k}`]: { $regex: s, $options: 'i' } })) // the ad it came from (26 Dec 2026)
         ]
       });
     }
@@ -2093,9 +2095,11 @@ export const receiveWebsiteWebhook = async (req, res) => {
 // GET CALL LOGS FOR A LEAD
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // ─── AI BOT WEBHOOK (feature 77, 18 Dec 2026; no login — the company's AI Bot pushes the leads it reviewed) ───
-// The contract: docs/client-features-2026-12/77-ai-bot-webhook-guide.html (v1). The key: X-Api-Key or ?q=; one key =
+// The contract: docs/client-features-2026-12/77-ai-bot-webhook-guide.html (1.2). The key: X-Api-Key or ?q=; one key =
 // one company. Body: one lead, or { leads: [...] } (≤ 100). Each lead → created | exists (same botLeadId) | failed
 // (its data) | queued (couldn't save now; kept and retried, feature 50). 200 with the results in the order sent.
+// Guide 1.2 (26 Dec 2026): a lead may carry its `ad`. Its answer then says adSaved, and warnings name what was left out;
+// a lead sent again gets the ad details it still misses.
 export const receiveAiBotWebhook = async (req, res) => {
   let C = null;
   try {
@@ -2117,28 +2121,33 @@ export const receiveAiBotWebhook = async (req, res) => {
     const match = await productMatcher(C);
     const results = [], made = [];
     let failedCount = 0;
-    const existing = async (botLeadId) => Lead.findOne({ companyId: C, botLeadId }).select('_id leadCode').lean();
+    const existing = async (botLeadId) => Lead.findOne({ companyId: C, botLeadId }).select('_id leadCode adRef').lean();
+    const answer = (b, r, { saved, warning } = {}) => {
+      const warnings = [...b.warnings, ...(warning ? [warning] : [])];
+      results.push({ botLeadId: b.botLeadId, ...r, ...(b.adSent && saved !== undefined ? { adSaved: saved } : {}), ...(warnings.length ? { warnings } : {}) });
+    };
+    const answerExists = async (b, lead) => answer(b, { result: 'exists', leadCode: lead.leadCode }, b.fields.adRef ? await addMissingAd(lead, b.fields.adRef) : { saved: false });
     for (const raw of list) {
       const sentId = typeof raw?.botLeadId === 'string' || typeof raw?.botLeadId === 'number' ? String(raw.botLeadId).trim() : '';
       const b = aiBotLead(raw);
       if (!b.ok) { failedCount++; results.push({ botLeadId: sentId, result: 'failed', message: b.error }); continue; }
       const there = await existing(b.botLeadId);
-      if (there) { results.push({ botLeadId: b.botLeadId, result: 'exists', leadCode: there.leadCode }); continue; }
+      if (there) { await answerExists(b, there); continue; }
       const picks = match(b.fields.productRequired);
       const fields = picks.length ? { ...b.fields, productPicks: picks } : b.fields;
       try {
         const [lead] = await fanOutLeadToCompanies({ companyIds: [C], assignedUserIds: people, dedupeQuery: null, door: 'aibot', buildFields: () => fields });
         made.push(lead);
-        results.push({ botLeadId: b.botLeadId, result: 'created', leadCode: lead.leadCode });
+        answer(b, { result: 'created', leadCode: lead.leadCode }, { saved: !!b.fields.adRef });
       } catch (e) {
         // Two calls with the same bot id at once: the unique index lets one through; the other is "exists".
         const again = e?.code === 11000 ? await existing(b.botLeadId) : null;
-        if (again) { results.push({ botLeadId: b.botLeadId, result: 'exists', leadCode: again.leadCode }); continue; }
+        if (again) { await answerExists(b, again); continue; }
         console.error(`[ai-bot] lead ${b.botLeadId} not saved for company ${C}, kept for retry:`, e.message);
         const { api_key, q, ...payload } = raw; // eslint-disable-line no-unused-vars
         await keepFailed({ companyId: C, channel: 'aiBot', externalId: b.botLeadId, payload, buyer: { name: b.fields.contactPerson, mobile: b.fields.mobile }, error: e.message });
         await recordRun({ companyIds: [C], channel: 'aiBot', how: 'push', ok: false, error: `The lead could not be saved: ${e.message}` });
-        results.push({ botLeadId: b.botLeadId, result: 'queued', message: 'Received; it will be saved shortly' });
+        answer(b, { result: 'queued', message: 'Received; it will be saved shortly' });
       }
     }
     await recordRun({ companyIds: [C], channel: 'aiBot', how: 'push', ok: true, created: made, skipped: failedCount });
@@ -2348,7 +2357,7 @@ export const verifyFacebookWebhook = async (req, res) => {
 };
 
 export const receiveFacebookWebhook = async (req, res) => {
-  const body = req.body || {};
+  const body = facebookBody(req); // its long numbers (lead, form, ad) as text, digit for digit
 
   // Facebook needs HTTP 200 back within a few seconds or it treats the
   // subscription as failing — acknowledge immediately, then process.

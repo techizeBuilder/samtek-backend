@@ -161,7 +161,12 @@ const leadSchema = new mongoose.Schema({
   campaignId: { type: mongoose.Schema.Types.ObjectId, ref: 'Campaign', default: undefined },
   campaignBy: { type: String, enum: ['auto', 'hand'], default: undefined },
   campaignAt: { type: Date, default: undefined },
-  adRef: { campaignId: String, campaignName: String, formId: String, adId: String },
+  // 26 Dec 2026 (AI Bot guide 1.2): + platform ('meta' | 'google'), the ad set (Google: ad group), the names and Google's
+  // click id. The numbers are text: Meta's are longer than a JavaScript number can hold.
+  adRef: {
+    platform: String, campaignId: String, campaignName: String, adSetId: String, adSetName: String,
+    adId: String, adName: String, formId: String, formName: String, gclid: String,
+  },
   // Feature 51 (12 Dec 2026): the buyer — the mobile's last 10 digits ('' = none / a placeholder), and, set once when
   // the lead is made, how many earlier leads of the company the same buyer had and the latest of them.
   // services/leads/buyerKey.js; scripts/backfillMobileKeys.mjs fills old leads (mobileKeyBatch = its undo).

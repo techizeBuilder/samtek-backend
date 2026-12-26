@@ -1,7 +1,7 @@
 # Feature 77: leads pushed in by the AI Bot (a webhook) (logic note)
 18 Dec 2026.
 - **The request (the user):** the company sells an **AI Bot** (a separate program, by subscription). Leads land in the bot's own leads page first; the AI reviews and organizes them, then **pushes each lead into this ERP**. The ERP needs an address (a webhook) that takes **every lead field the Leads page has**, so the bot can send whatever it knows.
-- **Status:** **A–I DECIDED 18 Dec (the user): all as recommended.** **D2 decided the same day: the AI's label in its own field.** **BUILT 18 Dec** ([changes](77-ai-bot-lead-webhook-changes.md)); browser test next. **The guide for the bot's developer:** [77-ai-bot-webhook-guide.html](77-ai-bot-webhook-guide.html).
+- **Status:** **A–I DECIDED 18 Dec (the user): all as recommended.** **D2 decided the same day: the AI's label in its own field.** **BUILT 18 Dec** ([changes](77-ai-bot-lead-webhook-changes.md)); browser test next. **The guide for the bot's developer:** [77-ai-bot-webhook-guide.html](77-ai-bot-webhook-guide.html), **version 1.2 since 26 Dec** (the lead's ad: [what changed](77-ai-bot-webhook-1-2-changes.md)).
 
 ## Today (code read 18 Dec)
 - **Push webhooks already in the ERP** (`routes/leadRoutes.js`, no login, a key in `?q=`): Website, IndiaMART, Google Ads, Facebook, IVR (`controllers/leadController.js`).
@@ -44,4 +44,12 @@
 - **Field names = the Lead's own names** (camelCase): `botLeadId` (required, ≤ 100 chars), `mobile` / `email` (one required; mobile: `+91`, spaces, dashes removed), `contactPerson` (blank → "AI Bot Lead"), `companyName` (blank → the contact person), `designation`, `alternateMobile`, `alternateEmail`, `address`, `city`, `state`, `pincode`, `country` (blank → India), `website`, `contacts[]` (`contactPerson` required in each), `customerType`, `gstNumber`, `pan`, `iec`, `tan`, `cin`, `profile`, `reference`, `productRequired` (blank → "General Enquiry"), `describeRequirements`, `industry`, `capacity`, `budget`, `purchaseTimeline`, `source` (blank → "AI Bot"), `leadDate` (`YYYY-MM-DD` India day, not future; blank → today), `label` (Hot / Warm / Cold, any case; else ignored), `summary` (a note by "AI Bot", ≤ 5,000), `notes[]` (strings, a note each), `nextFollowUpDate` (`YYYY-MM-DD`, today or later).
 - **Text:** trimmed; cut at 1,000 characters (5,000 for `summary`, `describeRequirements`). Empty string = not sent. Unknown fields ignored.
 - **Answers:** 200 `{ success, results: [{ botLeadId, result: created | exists | queued | failed, leadCode?, message? }] }` in the order sent; 400 not JSON / no lead; 401 key; 413 > 100. `queued` = feature 50's kept-for-retry.
-- **Guide:** [77-ai-bot-webhook-guide.html](77-ai-bot-webhook-guide.html) (also a claude.ai artifact, owner only, `8411677e-7cde-48f1-8137-d1053b8a1c77`). **A change to the contract → a new guide version.**
+- **Guide:** [77-ai-bot-webhook-guide.html](77-ai-bot-webhook-guide.html) (also a claude.ai artifact, owner only: https://claude.ai/artifact/XoCbKtPavNGRemUGb7SdB9). **A change to the contract → a new guide version.**
+
+## Added to the contract since
+- **1.1 (23 Dec):** `leadDate` may carry the time.
+- **1.2 (26 Dec), for the marketing rework ([81](81-marketing-rework-logic.md)):**
+  - **`ad`**, one object, saved as the lead's `adRef`: `platform` (`meta` / `google`), `campaignId`, `campaignName`, `adSetId`, `adSetName`, `adId`, `adName`, `formId`, `formName`, `gclid`. Numbers are text, digits only (Meta's are longer than a JavaScript number can hold). A part that can't be used is left out and named in `warnings`; it never fails the lead.
+  - **`enquiryType`**, for IndiaMART leads only: its `QUERY_TYPE` code, or the ERP's own word for it (feature 52).
+  - **The answers** get `adSaved` (only when an `ad` was sent) and `warnings`. Without them they are as in version 1.
+  - **Decision I (create only) has one exception:** the same lead sent again gets the ad details it still misses. Nothing else changes, and when a saved number differs, nothing is added.

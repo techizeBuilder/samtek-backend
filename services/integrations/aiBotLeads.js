@@ -1,14 +1,17 @@
 // Feature 77 (18 Dec 2026): a lead pushed in by the company's AI Bot → the Lead's fields.
-// The contract given to the bot's developer: docs/client-features-2026-12/77-ai-bot-webhook-guide.html (v1);
+// The contract given to the bot's developer: docs/client-features-2026-12/77-ai-bot-webhook-guide.html (1.2);
 // the decisions: 77-ai-bot-lead-webhook-logic.md. Change one → change the other.
-//   aiBotLead(input, now)   → { ok: false, error } | { ok: true, botLeadId, fields }
+//   aiBotLead(input, now)   → { ok: false, error } | { ok: true, botLeadId, fields, adSent, warnings }
+//   addMissingAd(lead, adRef) → the same lead sent again with its ad (guide 1.2)
 //   productMatcher(companyId) → (text) => productPicks [] (one query per call; exactly one match → linked)
 // Only the keys listed here are read: the ERP's own fields (status, owner, quotations, payments …) never come from the body.
 import mongoose from 'mongoose';
+import Lead from '../../models/Lead.js';
 import { Item } from '../../models/Inventory.js';
 import RDPlant from '../../models/RDPlant.js';
 import { productLabel, plantLabel } from '../../utils/productLabel.js';
 import { realMobile } from '../leads/buyerKey.js'; // F2
+import { enquiryTypeText } from './indiamartLeads.js';
 
 export const MAX_LEADS = 100;
 const IST_MS = 5.5 * 3600000;
@@ -33,6 +36,76 @@ function indiaMidnight(s) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
   const t = Date.parse(`${s}T00:00:00+05:30`);
   return Number.isFinite(t) && new Date(t + IST_MS).toISOString().slice(0, 10) === s ? new Date(t) : null;
+}
+
+// Guide 1.2 (26 Dec 2026): `ad` = the ad the buyer came from → Lead.adRef. A part that can't be used is left out and named
+// in the answer's warnings; it never fails the lead. docs/client-features-2026-12/77-ai-bot-webhook-1-2-changes.md
+const AD_NUMBERS = ['campaignId', 'adSetId', 'adId', 'formId'];
+const AD_TEXTS = ['campaignName', 'adSetName', 'adName', 'formName', 'gclid'];
+const AD_KEYS = ['platform', ...AD_NUMBERS, ...AD_TEXTS];
+const TELLS_CAMPAIGN = ['campaignId', 'adSetId', 'adId', 'gclid', 'campaignName'];
+const PLATFORM_NAMES = { meta: 'Facebook / Instagram', google: 'Google' };
+const platformOf = (v) => {
+  const t = text(v, 60).toLowerCase();
+  if (/meta|facebook|instagram|whatsapp|messenger|^(fb|ig)$/.test(t)) return 'meta';
+  return /google|youtube/.test(t) ? 'google' : '';
+};
+const isBlank = (v) => v === undefined || v === null || v === 0 || (typeof v === 'string' && /^\s*0?\s*$/.test(v)) || (Array.isArray(v) && !v.length);
+/** A campaign's / ad's number → its digits as text; '' when it can't be used (a longer plain number has already lost its last digits). */
+function adNumber(v) {
+  const s = typeof v === 'number' ? (Number.isSafeInteger(v) ? String(v) : '') : text(v).replace(/^[a-z]{1,2}:/i, ''); // Meta's sheets write "c:1202…"
+  return /^\d{1,30}$/.test(s) ? s : '';
+}
+function adDetails(input) {
+  const warnings = [];
+  const outside = [...AD_NUMBERS, ...AD_TEXTS].filter((k) => !isBlank(input[k]));
+  if (outside.length) warnings.push(`${outside.join(', ')}: not saved, because it must be inside "ad"`);
+  const { ad } = input;
+  if (isBlank(ad)) return { adSent: false, warnings };
+  if (typeof ad !== 'object' || Array.isArray(ad)) return { adSent: true, warnings: [...warnings, 'ad must be an object, for example { "platform": "meta", "adId": "..." }'] };
+  const filled = Object.keys(ad).filter((k) => !isBlank(ad[k]));
+  if (!filled.length) return { adSent: false, warnings }; // every part empty = not sent
+  const adRef = {};
+  for (const k of AD_NUMBERS.filter((x) => filled.includes(x))) {
+    const n = adNumber(ad[k]);
+    if (n) adRef[k] = n; else warnings.push(`ad.${k} not saved: send the whole number as text in quotes, digits only`);
+  }
+  for (const k of AD_TEXTS.filter((x) => filled.includes(x))) { const t = text(ad[k]); if (t) adRef[k] = t; }
+  const unknown = filled.filter((k) => !AD_KEYS.includes(k));
+  if (unknown.length) warnings.push(`ad: unknown field ${unknown.slice(0, 10).map((k) => k.slice(0, 40)).join(', ')} not saved (known: ${AD_KEYS.join(', ')})`);
+  const any = Object.keys(adRef).length > 0;
+  if (!TELLS_CAMPAIGN.some((k) => adRef[k])) warnings.push('ad: no campaignId, adSetId, adId or gclid, so the ERP cannot tell which campaign it was');
+  const platform = platformOf(ad.platform);
+  if (!platform) warnings.push('ad.platform must be "meta" or "google"');
+  else if (any) adRef.platform = platform;
+  return { adSent: true, adRef: any ? adRef : undefined, warnings };
+}
+/** "Facebook / Instagram, campaign Aata Chakki June, ad 1202…": the names, or the numbers where there is no name. */
+const adText = (a) => [PLATFORM_NAMES[a.platform],
+  ...[['campaign', 'campaign'], ['ad set', 'adSet'], ['ad', 'ad'], ['form', 'form']].map(([word, k]) => { const v = a[`${k}Name`] || a[`${k}Id`]; return v ? `${word} ${v}` : ''; }),
+  a.gclid ? 'Google click id' : ''].filter(Boolean).join(', ');
+
+/**
+ * The same lead sent again, now with its ad: what the lead still misses is added (and a history line); nothing else of the
+ * lead changes. When a number it already has differs, it stays as it is. → { saved, warning }
+ */
+export async function addMissingAd(lead, adRef, now = new Date()) {
+  const have = lead.adRef || {};
+  if (['platform', ...AD_NUMBERS, 'gclid'].some((k) => have[k] && adRef[k] && have[k] !== adRef[k])) {
+    return { saved: false, warning: 'This lead already has other ad details; they were not changed' };
+  }
+  const add = Object.entries(adRef).filter(([k]) => !have[k]);
+  if (add.length) {
+    await Lead.updateOne(
+      { _id: lead._id, ...Object.fromEntries(add.map(([k]) => [`adRef.${k}`, { $in: [null, ''] }])) }, // two calls at once: only one adds
+      {
+        $set: Object.fromEntries(add.map(([k, v]) => [`adRef.${k}`, v])),
+        $push: { history: { action: 'Ad Details Added', notes: `The AI Bot sent the ad this lead came from: ${adText({ ...have, ...Object.fromEntries(add) })}`, byName: 'AI Bot', timestamp: now } },
+      },
+      { timestamps: false }, // an old lead doesn't become "updated today"
+    );
+  }
+  return { saved: true };
 }
 
 /** One lead from the bot → the Lead's fields (or why it can't be made). */
@@ -90,6 +163,12 @@ export function aiBotLead(input, now = new Date(), { retry = false, receivedAt =
   const noteTexts = [text(input.summary, LONG), ...(Array.isArray(input.notes) ? input.notes.slice(0, 20).map((n) => text(n, LONG)) : [])].filter(Boolean);
   const aiLabel = LABELS[text(input.label, 20).toLowerCase()];
 
+  // Guide 1.2: the ad, and IndiaMART's own kind of enquiry (feature 52; its code or its name), which no other source has.
+  const { adRef, adSent, warnings } = adDetails(input);
+  const source = f.source || 'AI Bot';
+  let enquiryType = enquiryTypeText(text(input.enquiryType, 60));
+  if (enquiryType && !/india\s*mart/i.test(source)) { enquiryType = ''; warnings.push('enquiryType not saved: it is only for IndiaMART leads'); }
+
   const contactPerson = f.contactPerson || 'AI Bot Lead';
   const fields = {
     ...f,
@@ -98,19 +177,21 @@ export function aiBotLead(input, now = new Date(), { retry = false, receivedAt =
     mobile: mobile || undefined, // F2: no made-up 0000000000
     country: f.country || 'India',
     productRequired: f.productRequired || 'General Enquiry',
-    source: f.source || 'AI Bot',
+    source,
     status: 'New',
     stage: 'N/A',
     botLeadId,
     viaBot: true,
     ...(aiLabel ? { aiLabel } : {}),
+    ...(adRef ? { adRef } : {}),
+    ...(enquiryType ? { enquiryType } : {}),
     ...(leadDate ? { leadDate } : {}),
     ...(followUp ? { nextFollowUpDate: followUp } : {}),
     ...(contacts.length ? { contacts } : {}),
     ...(noteTexts.length ? { notes: noteTexts.map((content) => ({ content, userName: 'AI Bot', createdAt: now })) } : {}),
     history: [{ action: 'Lead Created', notes: `Created by the AI Bot (bot id ${botLeadId})${aiLabel ? `, AI label ${aiLabel}` : ''}`, byName: 'AI Bot', timestamp: now }],
   };
-  return { ok: true, botLeadId, fields };
+  return { ok: true, botLeadId, fields, adSent, warnings };
 }
 
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();

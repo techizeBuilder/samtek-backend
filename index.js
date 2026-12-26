@@ -21,6 +21,7 @@ function log(message, type = "log") {
 import connectDB from "./config/database.js";
 import ProfileUpdateRouter from "./routes/profileUpdate.routes.js";
 import { dropUploadsOnRefusal } from "./utils/safeUpload.js";
+import { keepFacebookText } from "./services/integrations/facebookBody.js";
 import { pauseMiddleware, pauseCronJobs } from "./services/platformBackup/pause.js";
 import { runStartupUpdates } from "./services/startupUpdates.js";
 const app = express();
@@ -50,7 +51,8 @@ app.use((req, res, next) => {
     next();
 });
 // Add body parsing and static file serving
-app.use(express.json({ limit: '50mb' }));
+// keepFacebookText (26 Dec 2026): Facebook's notifications are read with their long numbers exact.
+app.use(express.json({ limit: '50mb', verify: keepFacebookText }));
 // Security E7 (28 Nov 2026): a refused request (4xx) leaves no uploaded file on disk.
 app.use(dropUploadsOnRefusal);
 // Feature 40 (2 Dec 2026): while a Platform Backup restore runs, every /api request gets 503 (decision D).
